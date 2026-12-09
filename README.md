@@ -1,0 +1,183 @@
+# RustDAW
+
+A digital audio workstation built from scratch in Rust — real-time audio engine, plugin hosting, sequencing, mixing, and arrangement.
+
+> **Status:** Early Development
+
+---
+
+## Architecture Overview
+
+| Subsystem | Description |
+|-----------|-------------|
+| **Audio Engine** | Real-time audio graph, sample-accurate processing, multi-threaded rendering |
+| **Mixer** | Channel strips, inserts/sends, signal routing matrix, master bus |
+| **Plugin Host** | VST3/CLAP plugin scanning, loading, parameter automation, sandboxed processing |
+| **Piano Roll** | MIDI note editor, velocity/CC lanes, quantization, scale highlighting |
+| **Pattern Sequencer** | Pattern-based composition, per-pattern instrument assignment, swing/groove |
+| **Playlist / Arrangement** | Linear timeline, audio + pattern clips, automation lanes, markers |
+| **Audio Recording** | Multi-track recording, punch in/out, loop recording, comping |
+| **Sample Browser** | File browser, preview, drag-and-drop, tagging, favorites |
+| **Built-in Instruments** | Subtractive synth, sampler, drum machine |
+| **Built-in Effects** | EQ, compressor, reverb, delay, limiter, chorus, distortion |
+| **Transport** | Play/stop/record, tempo/time-sig, metronome, loop points |
+| **Project I/O** | Save/load project state, audio export (WAV/FLAC/MP3), MIDI import/export |
+| **UI Framework** | GPU-accelerated custom UI, resizable, theming, keyboard shortcuts |
+
+---
+
+## Progress
+
+### Core Engine
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Audio device abstraction (CPAL) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | CPAL or raw WASAPI/CoreAudio |
+| Real-time audio graph | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Lock-free node graph, topological sort |
+| Sample-accurate scheduling | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Sub-buffer event dispatch |
+| Multi-threaded rendering | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Work-stealing across cores |
+| Buffer management | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Pre-allocated ring buffers, no RT alloc |
+| Latency compensation | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Plugin delay compensation (PDC) |
+
+### Mixer
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Channel strip (gain, pan, mute, solo) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Insert effect slots | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Per-channel FX chain |
+| Send/return routing | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Aux buses |
+| Signal routing matrix | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Flexible I/O routing like a patchbay |
+| Master bus + limiter | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Metering (peak, RMS, LUFS) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+
+### Plugin Host
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| VST3 plugin scanning | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| VST3 audio processing | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| CLAP plugin support | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Plugin parameter automation | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Plugin state save/restore | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Preset management |
+| Plugin sandboxing | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Crash isolation via subprocess |
+| Plugin GUI hosting | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Embed plugin editor windows |
+
+### Sequencer & Piano Roll
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| MIDI note storage model | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Piano roll rendering | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Note editing (draw, select, move, resize) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Velocity / CC lanes | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Quantization | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Snap to grid, swing |
+| Pattern system | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Pattern-based sequencing |
+| Step sequencer view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Drum pattern mode |
+
+### Playlist / Arrangement
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Timeline with tracks | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Pattern clip placement | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Audio clip placement | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Automation clips / lanes | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Clip operations (split, merge, slip) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Markers / regions | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Time signature changes | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+
+### Audio Recording
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Input monitoring | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Multi-track recording | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Punch in/out | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Loop recording + comping | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+
+### Built-in Instruments
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Subtractive synthesizer | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Osc, filter, env, LFO |
+| Sampler | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Multi-layer, round-robin |
+| Drum machine | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Pad-based, per-pad FX |
+| FM synthesizer | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | 4-6 operator |
+
+### Built-in Effects
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Parametric EQ | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Compressor | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Reverb (algorithmic) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Delay | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Sync to tempo |
+| Limiter | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Lookahead brickwall |
+| Chorus / Flanger / Phaser | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Distortion / Saturation | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Convolution reverb | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | IR loader |
+
+### Transport & Project
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Play / Stop / Record | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Tempo / time signature | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Metronome | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Loop points | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Project save / load | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Custom binary + JSON |
+| Audio export (WAV/FLAC) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Offline render |
+| MP3 export | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Via LAME |
+| MIDI import / export | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+
+### UI
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Window framework | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | egui, iced, or custom wgpu |
+| Main layout (toolbar, browser, editors) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Mixer view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Piano roll view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Playlist view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Plugin browser / scanner UI | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Keyboard shortcuts | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Theming / skins | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Resizable / dockable panels | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+
+---
+
+## Tech Stack
+
+| Layer | Choice | Rationale |
+|-------|--------|-----------|
+| Language | Rust | Memory safety without GC, real-time safe, fearless concurrency |
+| Audio I/O | `cpal` | Cross-platform audio device abstraction |
+| MIDI | `midir` | Cross-platform MIDI I/O |
+| Plugin Hosting | Custom VST3/CLAP | Via `vst3-sys`, `clack-host` |
+| UI | TBD | `egui`/`iced`/custom `wgpu` — evaluating |
+| Audio DSP | Custom + `fundsp` | Filters, oscillators, envelopes |
+| File I/O | `hound`, `symphonia` | WAV/FLAC/MP3 decode |
+| Serialization | `serde` + `bincode` | Project files |
+| Threading | `crossbeam` | Lock-free channels for RT thread |
+
+---
+
+## Building
+
+```bash
+# Prerequisites: Rust 1.75+, ASIO SDK (Windows, optional)
+cargo build --release
+cargo run --release
+```
+
+---
+
+## Contributing
+
+This is an active work-in-progress. See the progress tables above for what needs work. PRs welcome for any "Not Started" component.
+
+---
+
+## License
+
+MIT
