@@ -1,0 +1,6 @@
+[package]
+name = "rustdaw-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

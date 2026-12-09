@@ -1,0 +1,19 @@
+[package]
+name = "rustdaw-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rustdaw"
+path = "src/main.rs"
+
+[dependencies]
+rustdaw-engine = { path = "../rustdaw-engine" }
+rustdaw-mixer = { path = "../rustdaw-mixer" }
+rustdaw-sequencer = { path = "../rustdaw-sequencer" }
+rustdaw-plugins = { path = "../rustdaw-plugins" }
+rustdaw-dsp = { path = "../rustdaw-dsp" }
+rustdaw-ui = { path = "../rustdaw-ui" }
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true

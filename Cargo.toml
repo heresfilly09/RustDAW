@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rustdaw-engine",
+    "crates/rustdaw-mixer",
+    "crates/rustdaw-sequencer",
+    "crates/rustdaw-plugins",
+    "crates/rustdaw-dsp",
+    "crates/rustdaw-ui",
+    "crates/rustdaw-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+cpal = "0.15"
+midir = "0.10"
+crossbeam = "0.8"
+serde = { version = "1", features = ["derive"] }
+bincode = "2"
+hound = "3.5"
+fundsp = "0.18"
+symphonia = { version = "0.5", features = ["all"] }
+egui = "0.28"
+eframe = "0.28"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"

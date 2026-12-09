@@ -1,0 +1,6 @@
+[package]
+name = "rustdaw-plugins"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

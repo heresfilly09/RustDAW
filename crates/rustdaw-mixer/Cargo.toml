@@ -1,0 +1,6 @@
+[package]
+name = "rustdaw-mixer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

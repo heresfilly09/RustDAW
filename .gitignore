@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+*.pdb
+*.exe
+*.dll
+*.so
+*.dylib
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+Cargo.lock
