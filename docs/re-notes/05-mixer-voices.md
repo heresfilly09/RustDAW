@@ -333,8 +333,8 @@ provides the output pointer and sample count:
   0x27EEF0 with `(source, end, output, count)`.
 - At 0x27F880 it reads `[buffer+0x48]` and dispatches to the copy body:
   - `1` -> 0x27DFE0 (word access);
-  - `2` -> 0x27E1F0 (dword access);
-  - other -> 0x27E3F0 (qword access).
+  - `2` -> 0x27E1F0 (dword access; empty/default, see 4.8);
+  - other -> 0x27E3F0 (qword access; 3 is the loaded 32-bit stereo case).
 - It stores the `[buffer+0x110]` write ceiling in the table at `[buffer+0x148]`
   (0x27F8DD), then calls `[buffer+0xF0]` at 0x27F8FC.
 
@@ -369,7 +369,7 @@ Buffer fields used by this path:
 | Offset | Width | Observed use |
 |--------|-------|--------------|
 | +0x40 | qword | source base read by all three copy bodies |
-| +0x48 | dword | copy-width selector (1 word, 2 dword, other qword) |
+| +0x48 | dword | frame-size shift; loaded stereo 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (both candidate until source identity is proven) |
 | +0x50 / +0x58 | qword | valid-range bounds |
 | +0x60 / +0x68 / +0x70 | dword | position and step used by the copy loop |
 | +0x76 | byte | selects silence instead of a sample copy |
@@ -379,6 +379,72 @@ Buffer fields used by this path:
 | +0x140 / +0x148 / +0x150 | qword | output pointer table |
 | +0xF0 | qword | callable pointer called at 0x27F8FC |
 | +0xF8 | qword | auxiliary object; vtable +0x20 called before dispatch, +0x18 after the copy |
+
+### 4.8 `+0x48` derivation and the first loaded-sample body
+
+`+0x48` is a frame-size shift, not a free constant. `0x2903C0` is the
+source-object setter:
+
+```
+[source+0x4C] = dl          channels
+[source+0x4D] = r8b         format code
+[source+0x50] = table[format] + channels - 1
+```
+
+The table at RVA 0xFE881B starts `01 02 03 00 00 01 05 02`. Its first three
+entries map format 0/1/2 to 1/2/3. `0x27D440` repeats the same calculation for
+the buffer at 0x27D46B-0x27D47D; `0x27DDA0` passes `source+0x4C` and
+`source+0x4D` from the source object.
+
+The empty sample object takes the default 2/0 path. `0x290030` calls 0x291EC0;
+that body calls 0x2903C0 with `dl = 2` and `r8b = 0` at 0x291ED6-0x291EDE.
+The initial source is therefore 2 channels and format 0:
+
+```
++0x48 = table[0] + 2 - 1 = 1 + 2 - 1 = 2
+```
+
+A loaded sample changes the format to 1. The sample loader 0x87CAA0 reads the
+source channel count at 0x87CB56, sets `r8b = 1` at 0x87CB5B, creates a new
+sample object with 0x290030 at 0x87CB7D, and calls 0x2903C0 with the channel
+count and format 1 at 0x87CB8D-0x87CB95. It then hands the object to 0x294AD0
+at 0x87D57C.
+
+0x294AD0 allocates 4 bytes per sample (`shl rcx, 2` at 0x294E8E) and preserves
+format 1: `0x294FB0` loads `source+0x4C`, `0x294FB5` sets `r8b = 1`, and
+0x294FB8 calls 0x2903C0. A loaded two-channel source therefore computes:
+
+```
++0x48 = table[1] + 2 - 1 = 2 + 2 - 1 = 3
+```
+
+`TMixVoiceAudioClip` passes `[self+0x0C]` to 0x27DDA0 at 0x92908C. This
+constructor body has no direct write to `+0x4C`/`+0x4D`; the values come from
+the source object. Its layout matches the sample object read by 0x27DDA0:
+fields +0x4C/+0x4D, +0x64/+0x6C and +0xEC/+0xF4. The engine sets
+`[self+0x0C]` outside this constructor, so the body below is the candidate
+actual for a loaded AudioClip, not a proof for every instance. A loaded 32-bit
+stereo source selects **0x27E3F0**:
+
+- read: 0x27E48C `mov rbx, qword ptr [r14 + rbx*8]`
+- write: 0x27E490 `mov qword ptr [rsi + r13*8], rbx`
+
+For an empty/default 2/0 source, `+0x48` is 2 and the first body is
+**0x27E1F0**: read 0x27E288 `mov ebx, dword ptr [r14 + rbx*4]`, write
+0x27E28C `mov dword ptr [rsi + r13*4], ebx`.
+
+The values are:
+
+| channels | format | table | `+0x48` | body |
+|----------|--------|-------|---------|------|
+| 2 | 1 | 2 | 3 | 0x27E3F0 (loaded 32-bit stereo; candidate actual) |
+| 2 | 0 | 1 | 2 | 0x27E1F0 (empty/default) |
+| 1 | 0 | 1 | 1 | 0x27DFE0 |
+| 1 | 1 | 2 | 2 | 0x27E1F0 |
+
+The formula and the loaded format-1 write are confirmed. The AudioClip source
+identity is still open, so the single loaded body remains candidate rather
+than runtime-proven.
 
 ## 5. Shared init/bind helper 0x927100
 
@@ -498,14 +564,14 @@ Hybrid/AudioClip slot 15:
   AudioClip also sets [instance+0x39C] = 1.0
 
 0x27D360 (buffer setup):
-  mode -> 0x27D270 -> +0x108 allocation, +0x118 size, +0x110 end
+  mode -> 0x27D270 -> +0x108 allocation, +0x118 size, +0x110 write ceiling
   -> +0xF0 table 0xFE6F08; 0x27D440 also handles +0xF8
 
 AudioClip slot 13 (0x926B90):
   self+0x2E8 -> 0x27EB90(buffer, output, count, 1)
   -> dispatch [+0x48]: 1 -> 0x27DFE0 (word)
-                       2 -> 0x27E1F0 (dword)
-                       other -> 0x27E3F0 (qword)
+                       2 -> 0x27E1F0 (dword; empty/default)
+                       other -> 0x27E3F0 (qword; 3 = loaded 32-bit stereo)
   -> [+0xF8] vtable+0x20 before dispatch (0x27EE55/0x27EEBE)
   -> [buffer+0x148] gets the +0x110 write ceiling; call [buffer+0xF0]
   -> after 0x27EB90: if [buffer+0xF8] != 0, [object.vtable+0x18]
@@ -552,6 +618,15 @@ Proven:
 - 0x27EB90 calls `[buffer+0xF8]` vtable +0x20 at 0x27EE55 (when
   `[buffer+0xA0] == 1`) or 0x27EEBE (otherwise), stores the returned double at
   `[buffer+8]`, and calls a global mix pointer at 0x27EEF0 on the second path.
+- The empty sample object sets `+0x48` to 2: 0x291EC0 calls 0x2903C0 with
+  2 channels and format 0, and 0x27D440 writes the result at 0x27D47D. This
+  selects 0x27E1F0; read 0x27E288, write 0x27E28C.
+- The loaded sample path sets format 1. 0x87CAA0 calls 0x2903C0 with the source
+  channel count and format 1 at 0x87CB8D-0x87CB95, then calls 0x294AD0 at
+  0x87D57C. 0x294AD0 allocates 4 bytes per sample at 0x294E8E and keeps format
+  1 at 0x294FB5-0x294FB8. For two channels, `+0x48 = 3`, selecting 0x27E3F0;
+  read 0x27E48C, write 0x27E490. The AudioClip source pointer is set outside
+  the constructor, so this is the candidate actual, not runtime-proven.
 
 Open:
 
@@ -570,6 +645,11 @@ Open:
   direction is proven; the exact region boundary is not.
 - The loop rate/interpolation around the copy bodies. The bodies read the
   position/step fields but the surrounding 0x27EB90 loop is not fully decoded.
+- Whether the AudioClip source `[self+0x0C]` is the object initialized by
+  0x290030 or the object loaded through 0x87CAA0/0x294AD0. The source pointer
+  is set outside the constructor and is not proven.
+- A runtime capture of `source+0x4C`/`source+0x4D` at 0x27DDA0, or of
+  `[buffer+0x48]` at 0x27F880, to prove the loaded 3 -> 0x27E3F0 body.
 - Whether the three copy widths are source formats, destination formats, or
   channel packing. The accesses and widths are proven; the format names are
   not.
@@ -627,3 +707,4 @@ Dumps:
 | `dumps/mixvoice-2e8-writer.disasm.txt` | slot 15 writers, 0x10320/0xF960/0xFB40 allocator, 0x27D070 initializer, wrappers |
 | `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
 | `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |
+| `dumps/mixvoice-48-resolution.disasm.txt` | 0x2903C0 setter, 0x291EC0 empty 2/0, 0x87CAA0 loader format 1, 0x294AD0 32-bit format 1, 0x27DDA0 source reads, 0x27D440 write, table 0xFE881B |
