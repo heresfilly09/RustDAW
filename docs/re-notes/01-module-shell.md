@@ -114,8 +114,8 @@ recovered at load time. The import *list* is still usable as an architecture map
 
 ## What is still unknown
 
-1. The returned object is `TFruityInstanceA`; its 20 slots and the application object it
-   forwards to are in `04-engine-instance.md`. The application object's class is open.
+1. The returned object is `TFruityInstanceA`; its 20 slots and the `TFruityInstanceW`
+   object it forwards to are in `04-engine-instance.md`. What 0xDC2790 does is open.
 2. Whether `.wd0` is keyed by the host, and what it holds (licence data or a code blob).
 3. The purpose of the obfuscated stubs in `.wd1`/`.wd3`: 873 functions, plus the entry point.
 4. The `r8` struct is the 0x38-byte host descriptor (`03-host-shell.md` §4). Only +8/+0xC
@@ -123,9 +123,9 @@ recovered at load time. The import *list* is still usable as an architecture map
 
 ## Next steps in this subsystem
 
-1. The instance class is mapped (`04-engine-instance.md`); next is the application object
-   at 0x11C60F0, then the remaining slots.
+1. The instance classes are mapped (`04-engine-instance.md`); next is 0xDC2790, then
+   W's remaining slots.
 2. Enumerate every `mov [reg], <addr>` of a `.data` slot to find the singleton objects the
    host can touch.
-3. The singleton is matched (`TFruityInstanceA`); next match the application object's VMT
-   against `rtti-classes.txt`.
+3. The singleton is matched (`TFruityInstanceA`); the W class is matched too. Next match
+   the 0x11DC110 object and 0xDC2790 against the class map.
