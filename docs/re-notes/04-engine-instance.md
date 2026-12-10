@@ -25,9 +25,10 @@ and unloads the DLL. Slot 0 is a **teardown chain**, not the application entry.
 with a string), resets globals
 (0xDC1120), frees list entries (0x126EA0, 0x126DF0), and frees a 502 x 10 global
 pointer table in 0xDC1CE0. A Frida trace of this build shows the create call blocking until the FL window
-closes: `CREATE_ENTRY`, the window open, no return for 11.1 s; after `WM_CLOSE`,
-create returned 0, A slot 0 ran for 1.09 s, and the process exited. This verifies
-the lifetime for this run. The host makes no other run call; slot 0 is teardown,
+closes. Create took 11.1 s in total, from `CREATE_ENTRY` to return. The window
+opened (seen by PowerShell, not in the JSONL log), `WM_CLOSE` closed it, then
+create returned 0; A slot 0 ran for 1.09 s; the process exited. This verifies the
+lifetime for this run. The host makes no other run call; slot 0 is teardown,
 the host calls it once, and a direct-call scan finds 0xDC2790 only from W slot 0.
 Log: `dumps/lifetime-trace-frida.jsonl`.
 
@@ -259,7 +260,7 @@ chain clears both slots and destroys both wrappers.
 | Host calls create once | proven | 0x6F37, the only `CreateFruityInstance` call |
 | Host calls slot 0 once | proven | 0x77B9, then `FreeLibrary` |
 | Slot 0 is teardown | proven | 0xDC2790's only direct caller is 0xE53561 in W slot 0 |
-| App lifetime is inside create | **verified (one run)** | Frida trace: no return for 11.1 s; returned 0 after `WM_CLOSE`; then A slot 0; log in `dumps/lifetime-trace-frida.jsonl` |
+| App lifetime is inside create | **verified (one run)** | Frida trace: create took 11.1 s; returned 0 after `WM_CLOSE`; then A slot 0; log in `dumps/lifetime-trace-frida.jsonl` |
 
 Runtime trace: `trace-host-lifetime.md`. The Frida log records create and A slot
 0. Window state came from PowerShell `Get-Process`; the JSONL log does not
