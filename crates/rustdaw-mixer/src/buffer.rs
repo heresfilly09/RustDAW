@@ -26,6 +26,8 @@ pub const STEP: usize = 0x70;
 pub const RESAMPLE: usize = 0x74;
 /// Byte offset of the silence flag.
 pub const SILENCE: usize = 0x76;
+/// Byte offset of the initializer entry value.
+pub const ENTRY_100: usize = 0x100;
 /// Byte offset of the mode/frame count.
 pub const MODE: usize = 0xE4;
 /// Byte offset of the allocation base.
@@ -49,7 +51,7 @@ pub const AUXILIARY_F8: usize = 0xF8;
 pub const BUFFER_MIN_BYTES: usize = 0x158;
 
 /// Format table at RVA `0xFE881B`, first three entries.
-pub const FORMAT_TABLE: [u8; 3] = [1, 2, 3];
+pub const FORMAT_TABLE: [u8; 8] = [1, 2, 3, 0, 0, 1, 5, 2];
 
 /// Copy body selected by the frame shift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +158,11 @@ impl SampleSource {
     /// The `+0x48` value: `table[format] + channels - 1`.
     pub const fn frame_shift(self) -> i32 {
         FORMAT_TABLE[self.format as usize] as i32 + self.channels as i32 - 1
+    }
+
+    /// Number of format codes represented by the dumped table.
+    pub const fn format_count() -> usize {
+        FORMAT_TABLE.len()
     }
 
     /// The copy body selected by this source.
@@ -284,6 +291,16 @@ impl Buffer {
     /// Set the silence flag.
     pub fn set_silence(&mut self, value: bool) {
         self.bytes[SILENCE] = u8::from(value);
+    }
+
+    /// Initializer entry value at `+0x100`.
+    pub fn entry_100(&self) -> u32 {
+        self.get_u32(ENTRY_100)
+    }
+
+    /// Set the initializer entry value at `+0x100`.
+    pub fn set_entry_100(&mut self, value: u32) {
+        self.put_u32(ENTRY_100, value);
     }
 
     /// Mode/frame count at `+0xE4`.
@@ -476,7 +493,7 @@ mod tests {
 
     #[test]
     fn format_table_and_empty_source_are_exact() {
-        assert_eq!(FORMAT_TABLE, [1, 2, 3]);
+        assert_eq!(FORMAT_TABLE, [1, 2, 3, 0, 0, 1, 5, 2]);
         assert_eq!(SampleSource::EMPTY.frame_shift(), 2);
         assert_eq!(SampleSource::EMPTY.copy_body(), CopyBody::Dword);
         assert_eq!(SampleSource::EMPTY.copy_body().address(), 0x27E1F0);
@@ -503,7 +520,16 @@ mod tests {
     #[test]
     fn invalid_sources_are_rejected() {
         assert_eq!(SampleSource::new(0, 0), Err(MixerError::InvalidChannels(0)));
-        assert_eq!(SampleSource::new(2, 3), Err(MixerError::InvalidFormat(3)));
+        assert_eq!(SampleSource::new(2, 8), Err(MixerError::InvalidFormat(8)));
+        assert_eq!(SampleSource::format_count(), 8);
+    }
+
+    #[test]
+    fn dumped_format_entries_are_kept() {
+        assert_eq!(FORMAT_TABLE, [1, 2, 3, 0, 0, 1, 5, 2]);
+        let format_3 = SampleSource::new(2, 3).unwrap();
+        assert_eq!(format_3.frame_shift(), 1);
+        assert_eq!(format_3.copy_body(), CopyBody::Word);
     }
 
     #[test]
@@ -576,11 +602,26 @@ mod tests {
         assert!(buffer.resample());
         assert!(buffer.silence());
         assert_eq!(buffer.mode(), 4);
+        buffer.set_entry_100(21);
+        assert_eq!(buffer.entry_100(), 21);
         assert_eq!(buffer.output_table(), 10);
         assert_eq!(buffer.output_table_end(), 11);
         assert_eq!(buffer.output_table_cursor(), 12);
         assert_eq!(buffer.callback(), 13);
         assert_eq!(buffer.auxiliary(), 14);
+    }
+
+    #[test]
+    fn buffer_fields_have_literal_offsets() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::LOADED_STEREO);
+        buffer.set_mode(7);
+        buffer.set_entry_100(0x11223344);
+        buffer.set_position(0x01020304);
+        assert_eq!(&buffer.raw()[0x48..0x4C], &3i32.to_le_bytes());
+        assert_eq!(&buffer.raw()[0xE4..0xE8], &7i32.to_le_bytes());
+        assert_eq!(&buffer.raw()[0x100..0x104], &0x11223344u32.to_le_bytes());
+        assert_eq!(&buffer.raw()[0x60..0x64], &0x01020304i32.to_le_bytes());
     }
 
     #[test]

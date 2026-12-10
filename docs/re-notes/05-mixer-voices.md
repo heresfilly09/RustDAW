@@ -674,9 +674,10 @@ Open:
 - `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, and the
   word/dword/qword copy primitive with the silence branch.
 
-The crate has unit tests for every table row, offset group and branch listed
-here. The full two-pass copy loop and the AudioClip source identity remain
-open.
+The crate has unit tests for the class/slot tables, the slot-8 reset, the
+documented initializer fields, the send/route records and the buffer geometry.
+The slot-15 factory, the shared bind helper, the full two-pass copy loop and
+the AudioClip source identity remain open.
 
 ## 10. Reproduction
 
