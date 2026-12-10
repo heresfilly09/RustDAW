@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pe_triage import Pe, resolve_indirection  # noqa: E402
 
 CACHE_DIR = Path(".cache")
+CACHE_FORMAT = 2
 DATA_SECTIONS = {".data", ".rdata", ".rsrc", ".wd0", ".wd2", ".idata"}
 
 
@@ -48,7 +49,7 @@ def _string_at(data: bytes, offset: int, limit: int = 96) -> str:
 
 
 def _thunk_target(data: bytes, pe: Pe, rva: int, hops: int = 8) -> int:
-    return resolve_indirection(pe, data, rva, hops)
+    return resolve_indirection(pe, data, rva, hops)[0]
 
 
 def cache_path(module: Path, digest: str) -> Path:
@@ -65,7 +66,11 @@ def build(module: Path, limit: int | None = None) -> dict:
     path = cache_path(module, digest)
     if path.exists() and limit is None:
         with path.open("rb") as handle:
-            return pickle.load(handle)
+            cached = pickle.load(handle)
+        if cached.get("format") == CACHE_FORMAT:
+            return cached
+        # An older index may use different keys: rebuild rather than answer wrongly.
+        path.unlink()
 
     md = Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
@@ -114,7 +119,7 @@ def build(module: Path, limit: int | None = None) -> dict:
         if index % 5000 == 0:
             print(f"  {index}/{len(table)} functions", file=sys.stderr)
 
-    index_data = {"digest": digest, "functions": functions, "image_base": pe.image_base}
+    index_data = {"format": CACHE_FORMAT, "digest": digest, "functions": functions, "image_base": pe.image_base}
     # A limited build is a benchmark, not an index: never let it replace the real cache.
     if limit is None:
         CACHE_DIR.mkdir(exist_ok=True)
@@ -156,7 +161,10 @@ def main(argv: list[str]) -> int:
         index = build(args.module, args.limit)
         print(f"functions indexed: {len(index['functions'])}")
         print(f"call edges:        {sum(len(f['calls']) for f in index['functions'].values())}")
-        print(f"data refs:         {sum(len(f['refs']) for f in index['functions'].values())}")
+        print(
+            "data refs:         "
+            f"{sum(len(f['refs']) for f in index['functions'].values())} (all into .data on this module)"
+        )
         return 0
 
     index = load(args.module)
@@ -184,11 +192,19 @@ def main(argv: list[str]) -> int:
         if not slots:
             print(f"  no import slot matches {args.value!r}")
             return 1
+        total = 0
         for slot, label in sorted(slots.items(), key=lambda kv: kv[1]):
             found = callers_of(index, slot)
+            total += len(found)
             print(f"  {label}  slot=0x{slot:x}  callers={len(found)}")
             for caller in found[: args.max_hits]:
                 print(f"     0x{caller:08x}  size={functions.get(caller, {}).get('size', '?')}")
+        if total == 0:
+            print(
+                "  note: zero is expected on this module. Code calls import gates in .idata, and\n"
+                "  those slots hold scrambled pointers, so no call site matches a descriptor slot.\n"
+                "  See docs/re-notes/00-triage.md section 9."
+            )
         return 0
 
     rva = int(args.value, 0)

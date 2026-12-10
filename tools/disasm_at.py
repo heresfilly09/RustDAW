@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from pe_triage import Pe  # noqa: E402
+from pe_triage import Pe, resolve_indirection  # noqa: E402
 
 MAX_INSN_PER_FUNCTION = 2000
 
@@ -57,21 +57,6 @@ class Disassembler:
         self.md = Cs(CS_ARCH_X86, CS_MODE_64)
         self.md.detail = True
 
-    def resolve_thunk(self, rva: int, hops: int = 8) -> tuple[int, int]:
-        """Follow 'jmp rel32' thunks (the .pdata jump table) to the real code.
-
-        Returns (final_rva, hops_taken). Each chained tag rel32 is 5 bytes.
-        """
-        taken = 0
-        while taken < hops:
-            offset = self.pe.offset_from_rva(rva)
-            if offset is None or self.pe.data[offset] != 0xE9:
-                break
-            rel = struct.unpack_from("<i", self.pe.data, offset + 1)[0]
-            rva = rva + 5 + rel
-            taken += 1
-        return rva, taken
-
     def _target_note(self, rva: int) -> str:
         section = self.pe.section_at(rva)
         note = section["name"] if section else "?"
@@ -80,10 +65,14 @@ class Disassembler:
             text = _printable_runs(self.pe.data, offset)
             if text:
                 note += f'  "{text}"'
-        resolved, hops = self.resolve_thunk(rva)
+        resolved, hops = resolve_indirection(self.pe, self.pe.data, rva)
         if hops:
             final = self.pe.section_at(resolved)
-            note += f" -> thunk x{hops} to 0x{resolved:x} ({final['name'] if final else '?'})"
+            where = final["name"] if final else "?"
+            if where == ".idata":
+                note += f" -> gate x{hops} to .idata slot 0x{resolved:x} (import, name hidden)"
+            else:
+                note += f" -> gate x{hops} to 0x{resolved:x} ({where})"
         return note
 
     def function(self, rva: int, label: str = "") -> tuple[list[str], list[int]]:
