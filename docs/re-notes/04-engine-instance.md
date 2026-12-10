@@ -138,8 +138,9 @@ which calls 0xDC2790 and destroys W. W clears its own slot before the A check, s
 this does not recurse.
 
 `0xDC2790` is a finalizer. It passes a two-qword callback record to 0x5254E0; the
-callback is 0xE4F490, which calls 0x525310 with a string. It calls the app object's +0x84 VMT slot
-0x20, resets globals in 0xDC1120, sets/clears two fields in 0x4693F0 and
+callback is 0xE4F490, which calls 0x525310 with a string. It calls the object at
+0x11DC110, field +0x84, VMT slot 0x20, resets globals in 0xDC1120, sets/clears
+two fields in 0x4693F0 and
 0x46A9A0, frees lists in 0x126EA0 and 0x126DF0, and frees the global pointer
 table in 0xDC1CE0. That table is 502 blocks of 10 pointers; each pointer is
 cleared and freed. The entry is called twice by W slot 0 (once before Destroy,
@@ -205,9 +206,9 @@ are not read.
 | Slot | Entry | Inputs / evidence | Reading |
 |------|-------|-------------------|---------|
 | 0 | 0xE53530 | calls 0xDC2790 twice, destroys W | teardown |
-| 1 | 0xE53580 | `edx` 1-3, `r9d`; no calls; branches | selector/query, unresolved |
+| 1 | 0xE53580 | selectors 1-5, `r9d`; calls 0x183424B-0x1834283 | unresolved |
 | 2 | 0xE536D0 | calls 0x204F50, 0x205090, 0x207430, 0x24C10, 0x46AE80 | object creation, partial |
-| 3 | 0xE53770 | `edx==2`, global +0xA9, returns bool | capability query, partial |
+| 3 | 0xE53770 | handles `edx` 1/2; call 0x45BBA0; returns 0 or -1 | flag query, partial |
 | 4 | 0xE53820 | string conversion; 0x12D60, 0x148E0 | unresolved |
 | 5 | 0xE53A00 | 191 insns; 0x41D390, 0xDCB300; consts 0xC/0x40 | unresolved |
 | 6 | 0xE58D90 | string conversion; 0x148E0, 0xDCB300 | unresolved |
