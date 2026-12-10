@@ -5,7 +5,8 @@ below is confirmed by evidence, not inference. Decompilation has started on the 
 surface: `01-module-shell.md` (engine packaging), `03-host-shell.md` (the `FL64.exe`
 caller and the exact `CreateFruityInstance` contract), `04-engine-instance.md` (the
 returned `TFruityInstanceA` and its 20-slot interface) and `05-mixer-voices.md` (the
-first `Mixer.Voices` class inventory).
+first `Mixer.Voices` class inventory). The living review map is
+`code-review-graph.md`.
 
 ## 1. Reference identification
 
@@ -63,6 +64,9 @@ The host calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/lifetime-trace-frida.jsonl` | runtime trace: create, A slot 0, process exit |
 | `dumps/mixvoice-classes.txt` | five `Mixer.Voices` class records and slot lists |
 | `dumps/mixvoice-bodies.disasm.txt` | base slots 0-3 and two subclass slot-0 bodies |
+| `dumps/mixvoice-base-and-init.disasm.txt` | base slots 4-16, Hybrid/GenPlug slot 0 and helpers |
+| `dumps/mixvoice-2e8-writer.disasm.txt` | slot 15 `+0x2E8` writers, 0x10320/0xF960/0xFB40 allocator, 0x27D070 initializer, wrappers |
+| `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
 | `tools/disasm_at.py` | capstone disassembly by RVA, gate resolution, string attribution |
 | `dumps/` | text output only; the module itself is tracked in `reference/` and the repository stays private |
@@ -202,11 +206,13 @@ but the behaviour is unread. Unknown means nothing yet.
 | `py -3` + `tools/pe_triage.py` | ready, standard library only, run on both the engine and `FL64.exe` |
 | `tools/disasm_at.py` | ready, needs `capstone` (installed for `py -3`) |
 | `tools/xref.py` | ready, needs `capstone`; index of 58,455 functions, 234,786 call edges, 47,197 refs into `.data`, cached per module MD5 and index format |
+| `tools/disp_refs.py` | ready, needs `capstone`; raw x86 memory-reference scan for a fixed displacement |
 | `tools/probe_calls.py` | ready, needs `capstone`; the call-resolution numbers above come from it |
 | `capstone` 5.0.7 | ready, global Python 3.12 |
 | `objdump` (GNU binutils) | ready |
 | Rust toolchain 1.100.1 | ready |
-| radare2 / Ghidra / IDA / borer / REA | **not present** — no decompiler, only disassembly |
+| Borer 0.2.12 | ready; CLI at `%LOCALAPPDATA%\Programs\borer\borer.exe`; workspace MCP alias `borer-workspace` |
+| radare2 / Ghidra / IDA / REA | **not present** — no decompiler, only disassembly |
 | Runtime probing | used for the host lifetime trace (Frida, one run); cdb cannot trace FL64 because it exits under cdb |
 
 Consequence: no pseudocode. Every finding has to come from disassembly, strings, and
@@ -285,6 +291,6 @@ the structures the binary actually shows; nothing wider is inferred.
 | Delphi VMT | Win64 header at −200…−8, class ref at slot 0; 3,504 classes pass the name and type-info checks | confirmed (`02-rtti-vmt.md`) |
 | `TTypeInfo` | kind 7, name, ClassType, ParentInfo, PropCount, UnitName; 3,504/3,504 validate | confirmed |
 
-Next: read the voice constructors and fields in `05-mixer-voices.md`, then
-`FP_PlugClass`. 0xDC2790 is a finalizer. The published-method table encoding is still
+Next: read the voice render path in `05-mixer-voices.md`, then `FP_PlugClass`.
+0xDC2790 is a finalizer. The published-method table encoding is still
 open; the virtual slots are enough to find every method body.
