@@ -67,6 +67,7 @@ The host calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/mixvoice-base-and-init.disasm.txt` | base slots 4-16, Hybrid/GenPlug slot 0 and helpers |
 | `dumps/mixvoice-2e8-writer.disasm.txt` | slot 15 `+0x2E8` writers, 0x10320/0xF960/0xFB40 allocator, 0x27D070 initializer, wrappers |
 | `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
+| `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
 | `tools/disasm_at.py` | capstone disassembly by RVA, gate resolution, string attribution |
 | `dumps/` | text output only; the module itself is tracked in `reference/` and the repository stays private |
