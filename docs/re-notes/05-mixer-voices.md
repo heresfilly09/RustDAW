@@ -196,7 +196,7 @@ The body calls `TMixVoice` slot 0 through the gate at 0x17934B2 (target
 
 The body is 2,945 bytes and continues into clip setup. It is not fully read.
 It reads `[self+0x0C]` at 0x92908C and passes it to 0x27DDA0. Section 4.8.1
-proves this is the sample object created by 0x290030.
+proves this is the sample object initialised by 0x290030.
 
 ### 4.4 `TMixVoiceAutomationClip` slot 0 (0x928630)
 
@@ -375,7 +375,7 @@ Buffer fields used by this path:
 | Offset | Width | Observed use |
 |--------|-------|--------------|
 | +0x40 | qword | source base read by all three copy bodies |
-| +0x48 | dword | frame-size shift; loaded stereo 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (both candidate until source identity is proven) |
+| +0x48 | dword | frame-size shift; loaded stereo 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (empty path runtime-proven in 4.8.1, loaded path static) |
 | +0x50 / +0x58 | qword | valid-range bounds |
 | +0x60 / +0x68 / +0x70 | dword | position and step used by the copy loop |
 | +0x76 | byte | selects silence instead of a sample copy |
@@ -411,7 +411,7 @@ The initial source is therefore 2 channels and format 0:
 ```
 
 A loaded sample changes the format to 1. The sample loader 0x87CAA0 reads the
-source channel count at 0x87CB56, sets `r8b = 1` at 0x87CB5B, creates a new
+source channel count at 0x87CB56, sets `r8b = 1` at 0x87CB5B, initialises a
 sample object with 0x290030 at 0x87CB7D, and calls 0x2903C0 with the channel
 count and format 1 at 0x87CB8D-0x87CB95. It then hands the object to 0x294AD0
 at 0x87D57C.
@@ -465,10 +465,10 @@ JSON lines to `tools/audioclip-source-run3.log` (local, untracked).
 | 0x928D30 entry, self | 0xCB78A50 | 0xCB78A50 |
 | `[self+0x0C]` | 0x61A0F10 | 0xADE2070 |
 | 0x27DDA0 source argument | 0x61A0F10 | 0xADE2070 |
-| buffer 0xB011180 `+0x48` after the call | 2 | 2 |
+| buffer 0xB011180 `+0x48` after the 0x27DDA0 chain | 2 | 2 |
 
-`[self+0x0C]` is the sample/source object, not a mixer channel. It is the
-object that 0x290030 creates, 0x2903C0 configures and 0x27DDA0 copies from.
+`[self+0x0C]` is the sample/source object, not a mixer channel. It is the object
+that 0x290030 initialises, 0x2903C0 configures and 0x27DDA0 copies from.
 The identity is confirmed for `TMixVoiceAudioClip`.
 
 0x87CAA0 and 0x294AD0 had zero hits: a playlist audio clip builds its source
@@ -818,8 +818,8 @@ Proven:
   channel count and format 1 at 0x87CB8D-0x87CB95, then calls 0x294AD0 at
   0x87D57C. 0x294AD0 allocates 4 bytes per sample at 0x294E8E and keeps format
   1 at 0x294FB5-0x294FB8. For two channels, `+0x48 = 3`, selecting 0x27E3F0;
-  read 0x27E48C, write 0x27E490. The AudioClip source pointer is set outside
-  the constructor, so this is the candidate actual, not runtime-proven.
+  read 0x27E48C, write 0x27E490. The source identity is runtime-proven
+  (4.8.1); the loaded format-1 body still needs a format-1 trace.
 
 Open:
 
@@ -839,11 +839,9 @@ Open:
   The copy body has two passes: the first writes backwards from `+0x110`, and
   the second writes forward from `+0x110`; `crates/rustdaw-mixer` models the
   width and the per-frame range clamp, not the two-pass scheduling.
-- Whether the AudioClip source `[self+0x0C]` is the object initialized by
-  0x290030 or the object loaded through 0x87CAA0/0x294AD0. The source pointer
-  is set outside the constructor and is not proven.
-- A runtime capture of `source+0x4C`/`source+0x4D` at 0x27DDA0, or of
-  `[buffer+0x48]` at 0x27F880, to prove the loaded 3 -> 0x27E3F0 body.
+- A runtime capture of a format-1 AudioClip source (`source+0x4C`/`source+0x4D`
+  at 0x27DDA0), or of `[buffer+0x48]` at 0x27F880, to prove the loaded
+  3 -> 0x27E3F0 body.
 - Whether the three copy widths are source formats, destination formats, or
   channel packing. The accesses and widths are proven; the format names are
   not.
@@ -867,7 +865,7 @@ Open:
 The crate has unit tests for the class/slot tables, the slot-8 reset, the
 documented initializer fields, the send/route records and the buffer geometry.
 The slot-15 factory, the shared bind helper, the full two-pass copy loop and
-the AudioClip source identity remain open.
+the loaded format-1 body remain open.
 
 ## 10. Reproduction
 

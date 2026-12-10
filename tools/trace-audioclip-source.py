@@ -7,7 +7,7 @@ Hooks, in `reference-engine.dll`:
   0x87CAA0  loaded-sample loader
   0x27D360  buffer setup, which writes +0x48 and +0xF0
 
-Writes JSON lines to tools/audioclip-source-frida.log:
+Writes JSON lines to tools/audioclip-source-<timestamp>.log:
     py -3 tools/trace-audioclip-source.py --seconds 150
 """
 
@@ -78,11 +78,13 @@ function install() {
         } catch (e) { return null; }
     }
 
-    let count = 0;
+    const counts = {};
+    const CAP_PER_HOOK = 200;
     function capped(name) {
-        count += 1;
-        if (count > 600) return false;
-        if (count === 600) ev("CAP", { name: name });
+        const n = (counts[name] || 0) + 1;
+        counts[name] = n;
+        if (n > CAP_PER_HOOK) return false;
+        if (n === CAP_PER_HOOK) ev("CAP", { name: name });
         return true;
     }
 
@@ -212,7 +214,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--log",
-        default=str(Path(__file__).with_name("audioclip-source-frida.log")),
+        default=str(
+            Path(__file__).with_name(time.strftime("audioclip-source-%Y%m%d-%H%M%S.log"))
+        ),
         help="JSONL log path",
     )
     parser.add_argument("--seconds", type=int, default=150, help="run time before kill")

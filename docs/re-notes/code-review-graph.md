@@ -158,9 +158,9 @@ The loaded sample path derives `+0x48` as 3 for stereo. 0x87CAA0 sets format
 samples and keeps format 1 at 0x294E8E/0x294FB8. 0x27D440 then writes
 `[buffer+0x48]` at 0x27D47D, so the candidate actual first body is 0x27E3F0.
 The empty/default path 0x291EC0 uses 2 channels and format 0, giving 2 and
-selecting 0x27E1F0. AudioClip passes `[self+0x0C]` to 0x27DDA0, but that
-pointer is set outside the constructor, so the loaded body is candidate until
-a runtime trace proves the source identity.
+selecting 0x27E1F0. AudioClip passes `[self+0x0C]` to 0x27DDA0; a runtime trace proved this is
+the sample object initialised by 0x290030 (05 section 4.8.1). The empty body
+is proven; the loaded format-1 body is still candidate.
 
 ## 3. Rust target
 
