@@ -4,7 +4,8 @@ Scope: `Mixer.Voices`. This note covers the five classes, all 17 slot
 addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors, the
 fields those bodies touch, the slot 15 writer of `+0x2E8`, the first proven
 audio-sample access through the AudioClip render bridge, the per-frame copy
-body, the `+0xF0` callback tables and the `+0xF8` stretch object.
+body, the two-pass staging fill, the loop wrap, the `+0xF0` callback tables
+and the `+0xF8` stretch object.
 
 Addresses are RVAs in `reference-engine.dll` (preferred base 0x400000). The living
 review map is in `code-review-graph.md`.
@@ -356,13 +357,14 @@ If `[buffer+0x76] != 0`, the same body writes zero to the destination instead
 (0x27E05B, 0x27E2AF and 0x27E46B). Those are the first writes on the silence
 branch; the table above gives the first source-data write.
 
-The source is `r14 = [buffer+0x40]`. The destination is `rsi = [buffer+0x110]`.
-The destination index is negated before the store (`neg r13d` at 0x27E070,
-0x27E282, 0x27E482), so the copy fills backwards from the `+0x110` write
-ceiling. 0x27D270 sets that pointer at 0x27D333:
-`+0x110 = +0x108 + ((mode - 1) << [+0x48])`.
-The allocation size is `2 * mode << [+0x48]`, so `+0x110` is not proven to be
-the allocation end; it is the backward write ceiling for this copy.
+The source is `r14 = [buffer+0x40]`. The destination starts at
+`rsi = [buffer+0x110]`. The destination index is negated before the store
+(`neg r13d` at 0x27E070, 0x27E282, 0x27E482), so the first pass fills
+backwards from `+0x110`. The second pass fills forwards from `+0x110 + 1`
+(0x27E10F, 0x27E318, 0x27E51D). 0x27D270 sets the pivot at 0x27D333:
+`+0x110 = +0x108 + ((mode - 1) << [+0x48])`. With `+0xE4 == mode` (0x27D281),
+the two passes fill exactly `[+0x108, +0x108 + 2 * mode)`, so `+0x110` is the
+pivot and not the allocation end. Section 4.9 gives the two-pass table.
 
 The first sample access on this path is therefore the format-selected copy
 body, not 0x27D4F0, 0x277F60, 0x27D360 or 0x27EB90. The `+0xF8` object is not
@@ -377,10 +379,16 @@ Buffer fields used by this path:
 | +0x40 | qword | source base read by all three copy bodies |
 | +0x48 | dword | frame-size shift; loaded stereo 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (empty path runtime-proven in 4.8.1, loaded path static) |
 | +0x50 / +0x58 | qword | valid-range bounds |
-| +0x60 / +0x68 / +0x70 | dword | position and step used by the copy loop |
+| +0x60 / +0x68 | qword | loop start and end written by 0x27DDA0; the copy bodies read the low dwords |
+| +0x70 | dword | loop-wrap counter; the first-pass wrap budget |
+| +0x74 | byte | loop flag; gates the loop points, the wrap and the end-of-source check |
 | +0x76 | byte | selects silence instead of a sample copy |
+| +0x77 | byte | tail/empty pad flag: empty range -> clear helper (0x27EBDC); at the loop end -> stage and cut (0x27F4A9) |
+| +0xB0 | qword | allocator context passed to 0x261860 |
+| +0xC0 / +0xC8 | qword | cached source range set by 0x27D200 |
+| +0x100 | dword | initializer entry value read at 0x27ED1A |
 | +0x108 | qword | allocation base |
-| +0x110 | qword | backward write ceiling / region pointer (candidate); not proven equal to the allocation end |
+| +0x110 | qword | pivot between the two passes; the block ends at `+0x110 + mode` elements |
 | +0x118 | dword | allocation size |
 | +0x140 / +0x148 / +0x150 | qword | output pointer table |
 | +0xF0 | qword | callable pointer called at 0x27F8FC |
@@ -481,56 +489,124 @@ table result in section 4.10.
 
 ### 4.9 The per-frame copy body
 
-All three bodies (0x27DFE0, 0x27E1F0, 0x27E3F0) run the same sequence with
-16/32/64-bit loads. The first pass walks backwards: the source index and the
-destination index both decrease, and the destination is written at
-`[+0x110] - i * width`.
+All three bodies (0x27DFE0, 0x27E1F0, 0x27E3F0) run one operation with
+16/32/64-bit accesses: they fill the whole staging block around a single
+source frame. The block is the allocation `[+0x108, +0x108 + 2 * mode)`.
+`+0xE4` is that same `mode`: 0x27D270 stores its mode argument at 0x27D281, and
+computes the pivot `+0x110 = +0x108 + ((mode - 1) << shift)` at 0x27D333.
+
+The body is called with one source frame position (`edx`). `i` is the frame
+offset from it:
+
+| pass | source frames | destination elements | last element |
+|------|---------------|----------------------|--------------|
+| 1, backwards | `edx - i`, `i = 0..mode-1` | `+0x110 - i` | `+0x110 - (mode - 1)` = allocation base |
+| 2, forwards | `edx + i`, `i = 1..mode` | `+0x110 + i` | `+0x110 + mode` = last allocation element |
+
+Without a wrap, the two passes copy the frames `edx - mode + 1 ..= edx + mode`,
+in ascending memory order, and fill `2 * mode` elements. The requested frame lands at the
+pivot, element `mode - 1`. There is no overlap and no gap. The second pass
+starts its destination index at 1 (0x27E31F/0x27E32A) and increments it
+(0x27E3D5); the first pass writes below the pivot (0x27E070, 0x27E27E,
+0x27E482).
+
+This closes the old boundary question: `+0x110` is the pivot between the two
+passes, not the allocation end. The backwards pass never writes below
+`+0x108`, and the forwards pass ends at `+0x110 + mode`, the last element.
+
+#### 4.9.1 The loop wrap, not a catch-up
+
+`+0x60` and `+0x68` are the loop window, not the play position. 0x27DDA0
+writes them as qwords (0x27DE90/0x27DEB8) and clamps them into
+`[+0x50, +0x58]`; the copy bodies read their low dwords. `+0x74` is the loop
+flag: 0x27DDA0 stores its byte argument there at 0x27DDBB, and when it is set
+the loop arguments may come from `source+0xEC`/`source+0xF4` (0x27DE48,
+0x27DE5C). A source without the flag uses the whole range as its loop.
+
+`+0x70` is the loop-wrap counter. 0x27DDA0 clears it (0x27DDB4); 0x27F466 adds
+one per time wrap and calls 0x27D200 when it becomes 1. The first pass spends
+it as a wrap budget and does not write it back.
+
+The old "catch-up loop" is a loop wrap in each direction:
 
 ```
-r11d = [buf+0x60]                  ; threshold for the catch-up loop
-r9d  = [buf+0x68] - r11d           ; delta added per catch-up step
-r8d  = [buf+0x70]                  ; step budget
-if r8d <= 0: r11d = 0x80000001     ; disables the catch-up loop
-r10d = edx                         ; source position for this call
-eax  = 0                           ; written-frame index
-edi  = [buf+0xE4]                  ; mode, the frame count
+first pass:
+  start  = low dword of [+0x60]           ; loop start
+  length = low dword of [+0x68] - start   ; loop length
+  budget = [+0x70]
+  if budget <= 0: threshold = 0x80000001  ; disables the wrap
+  while position < threshold:
+      position += length
+      budget -= 1
+      if budget <= 0: threshold = 0x80000001
 
-while edi != 0:
-    while r8d > 0 and r10d < r11d:
-        r10d += r9d; r8d -= 1
-        if r8d <= 0: r11d = 0x80000001
-    rsi = sign-extend(r10d)
-    if rsi < [buf+0x50]:           ; before the range
-        silence ? write 0 : copy source[[buf+0x50]]
-    else if rsi >= [buf+0x58]:     ; at or after the range end
-        silence ? write 0 : copy source[[buf+0x58] - 1]
-    else:
-        copy source[rsi]
-    r10d -= 1; eax += 1; edi -= 1
+second pass:
+  if [+0x74] == 0: threshold = 0x7FFFFFFF ; never reached
+  else:            threshold = low dword of [+0x68]  ; loop end
+  while position >= threshold:
+      position -= length
 ```
 
-Read as facts:
+The first pass walks backwards, so a position before the loop start is
+advanced by one loop length. The second pass walks forwards, so a position at
+or after the loop end is moved back by one loop length. `length` is the loop
+length, not a per-frame increment. When the budget runs out the first pass
+uses the sentinel `0x80000001`, not `i32::MIN` (0x27DFFB, 0x27E20B, 0x27E40B).
 
-- **Range clamp.** A frame before `+0x50` repeats the first valid frame
-  (0x27E066/0x27E07A). A frame at or after `+0x58` repeats the last valid
-  frame (0x27E0BF/0x27E0E0), one element lower in all three bodies. An
-  in-range frame reads its own index.
-- **Zero pad.** `+0x76 != 0` writes zero only for frames outside the range:
-  below at 0x27E047/0x27E05B, above at 0x27E08F/0x27E0A3, and the matching
-  dword and qword pairs. An in-range frame always reads the source; those
-  bodies have no `+0x76` test (0x27E0CC, 0x27E2D7, 0x27E4DC).
-- **Direction.** The destination index is negated (0x27E054/0x27E070,
-  0x27E264/0x27E27E, 0x27E464/0x27E482), so the pass fills backwards from
-  `+0x110`.
-- **Length.** The loop count is `[+0xE4]` frames, not the argument count.
-- **Two passes.** After the backwards pass the body resets the source index to
-  `edx + 1`, reads `+0x74` for the next threshold and starts a second pass
-  (0x27E10F, 0x27E318, 0x27E51D). Its role is not decoded yet.
-- **No state write.** The body does not store `+0x60`; the caller advances the
-  position.
+The bodies do not write `+0x60`, `+0x68` or `+0x70`. After each frame the
+position moves by one (`r10d -= 1` in pass 1, `r10d += 1` in pass 2), and the
+range clamp in section 4.8 still applies after the wrap.
 
-The Rust model keeps the branch as `FrameCopy::pick` and `FrameCopy::copy_frame`.
-The catch-up loop and the second pass stay out of the model.
+#### 4.9.2 The caller is a cache fill
+
+0x27EB90 does not call a body for every frame. Inside 0x27F3AA it walks the
+output frames and, for each one:
+
+1. Converts `[+8]` (the double play time) to a frame index `f` with 0xC660.
+2. If `+0x74` is clear and `f` is at or past the loop end, the block ends
+   here. With `+0x77` clear the count stops at this frame (0x27F4B6-0x27F4C2).
+   With `+0x77` set the caller records the cut-off `written + i`
+   (0x27F4C7-0x27F4D3), stages the rest, and clamps the result to it
+   (0x27F743-0x27F752). Otherwise it stores the fractional part `[+8] - f` in
+   the `+0x140` table (0x27F507).
+3. If `f` is inside the cached range `+0xC0..+0xC8` (0x27F53E-0x27F55C), the
+   `+0x148` table gets the direct pointer `[+0x40] + (f << shift)` (0x27F69C-0x27F6A0).
+4. Otherwise it calls the copy body with `f` (0x27F562-0x27F5B9) and stores the
+   pivot pointer `[+0x110]` in the `+0x148` table (0x27F5DC).
+
+So one body call stages `2 * mode` frames around `f`, and the following frames
+inside that block use direct pointers. It is a cache refill. 0x27D200 sets the
+bounds: `+0xC0 = anchor + mode - 1` and `+0xC8 = [+0x68] - mode`, where the
+anchor is the loop start when `+0x70 > 0` and the range start otherwise.
+`+0xD0`/`+0xD8` are the same range shrunk by three frames; those are the bounds
+0x27EB90 checks against the time and the block end (0x27F167, 0x27F1AC).
+
+#### 4.9.3 The 0x27EB90 staging
+
+Before the first body call, 0x27EB90 builds the working set:
+
+| step | address | effect |
+|------|---------|--------|
+| pointer table | 0x27EC59-0x27ECD2 | `count4 = (count + 3) & ~3`; allocate `count4 * 0x50` bytes through `[+0xB0]`; `+0x140` = base, `+0x148` = base + count4*8, `+0x150` = base + 2*count4*8 |
+| remaining count | 0x27EF11 | stack local `[rbp+0x100]` = argument count; not the buffer's `+0x100` |
+| result | 0x27EEF2 | return the argument count when the `+0xF8` object renders; the copy path returns the frames written |
+| empty range | 0x27EBCB-0x27EC1F | `[+0x50] >= [+0x58]`: if `+0x77` is set, call the clear helper with the output pointer and `count * 2` (stereo, or flag 1); return 0 either way |
+| source base | 0x27EF24, 0x27F11E, 0x27F6FF | save `[+0x40]`, set it from `[+0x98]` after 0x291930, restore it at the end |
+| path choice | 0x27ECF4 | `[+0xF8] != 0` -> the stretch SDK renders and the bodies are skipped; `== 0` -> the copy bodies run |
+
+`[+0xB0]` is the allocator context. For the AudioClip voice it comes from the
+slot 13 caller: 0x926C05-0x926C0C stores `arg3 + 0x88` there before the call.
+The same caller writes the output pointer from `arg3 + 0x60` to `*arg4`, calls
+the same clear helper with `2 * global count` (0x926BC9-0x926BDE), and passes
+the global block count to 0x27EB90 with flag 1. The return value is the written
+frame count (0x926C2B-0x926C32).
+
+The model follows this section: `Buffer::stage_block` runs both passes with
+the per-frame wrap, `Buffer::wrap_before_loop` and `Buffer::wrap_at_loop_end`
+hold the wrap arithmetic, `Buffer::set_cached_range` holds 0x27D200,
+`Buffer::needs_restage` holds the cache check, `Buffer::tail_action` holds the
+non-looping stop/cut branch, and `Buffer::staging_pivot`/`Buffer::staging_len`
+tie the block to `+0x110`/`+0xE4`.
 
 ### 4.10 The `+0xF0` copy callback
 
@@ -832,13 +908,6 @@ Open:
   but its public name is not recovered.
 - The `+0xF8` object's vtable +0x20 and +0x18 bodies. The object comes from a
   licensed time-stretch SDK, so the bodies are outside this image.
-- Whether `+0x110` is a per-channel ceiling or the allocation end. The copy
-  direction is proven; the exact region boundary is not.
-- The loop rate/interpolation around the copy bodies. The bodies read the
-  position/step fields but the surrounding 0x27EB90 loop is not fully decoded.
-  The copy body has two passes: the first writes backwards from `+0x110`, and
-  the second writes forward from `+0x110`; `crates/rustdaw-mixer` models the
-  width and the per-frame range clamp, not the two-pass scheduling.
 - A runtime capture of a format-1 AudioClip source (`source+0x4C`/`source+0x4D`
   at 0x27DDA0), or of `[buffer+0x48]` at 0x27F880, to prove the loaded
   3 -> 0x27E3F0 body.
@@ -847,6 +916,9 @@ Open:
   not.
 - The role of the object at `+0x2E8`; only its writes and buffer fields are
   proven.
+- The exact read pattern of the bucket-3 callbacks on the `+0x140` and
+  `+0x148` tables. The fill is proven: one fraction and one pointer per
+  frame. The consumers are not decoded.
 - Why the `+0x274` branch exists; this path sets `+0x228 = 1` before the test.
 
 ## 9. Rust translation

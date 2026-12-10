@@ -14,7 +14,7 @@ pub mod voice;
 
 pub use buffer::{
     callback_bucket, callback_index, Buffer, CallbackBucket, CopyBody, FrameCopy, FramePick,
-    SampleSource, BUFFER_MIN_BYTES, FORMAT_TABLE, MAX_ALLOCATION_MODE,
+    SampleSource, TailAction, BUFFER_MIN_BYTES, FORMAT_TABLE, MAX_ALLOCATION_MODE,
 };
 pub use layout::{
     Slot, VoiceKind, BASE_SLOT_ADDRESSES, CLASS_REF_TMIXVOICE, CLASS_REF_TMIXVOICE_AUDIOCLIP,
@@ -65,6 +65,13 @@ pub enum MixerError {
         /// Exclusive end frame.
         end: i64,
     },
+    /// A staging image smaller than the `2 * mode` fill.
+    StagingTooShort {
+        /// Required bytes.
+        needed: usize,
+        /// Available bytes.
+        available: usize,
+    },
 }
 
 impl fmt::Display for MixerError {
@@ -89,6 +96,12 @@ impl fmt::Display for MixerError {
             Self::InvalidFrameShift(shift) => write!(f, "invalid frame shift {shift}"),
             Self::InvalidRange { start, end } => {
                 write!(f, "invalid sample range {start}..{end}")
+            }
+            Self::StagingTooShort { needed, available } => {
+                write!(
+                    f,
+                    "staging block too short: need {needed} bytes, have {available}"
+                )
             }
         }
     }

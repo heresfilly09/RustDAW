@@ -1,8 +1,14 @@
-//! Mixer buffer geometry and sample-copy selection.
+//! Mixer buffer geometry, loop window and sample-copy selection.
 //!
 //! The buffer object is reached through voice `+0x2E8`. Only the documented
 //! prefix is modelled; `BUFFER_MIN_BYTES` is the last field used by this note,
 //! not a proven full object size.
+//!
+//! `+0x60`/`+0x68` are the loop window, not the play position: `0x27DDA0`
+//! stores them as qwords from the source loop points, and the copy bodies read
+//! their low dwords. The "catch-up" loops inside the copy bodies are loop
+//! wraps. The two copy passes fill one contiguous `2 * mode` staging block
+//! around the requested frame.
 //!
 //! Source: `docs/re-notes/05-mixer-voices.md` sections 4.6 through 4.9.
 
@@ -16,23 +22,35 @@ pub const FRAME_SHIFT: usize = 0x48;
 pub const RANGE_START: usize = 0x50;
 /// Byte offset of the high range bound.
 pub const RANGE_END: usize = 0x58;
-/// Byte offset of the position.
-pub const POSITION: usize = 0x60;
-/// Byte offset of the end position.
-pub const END_POSITION: usize = 0x68;
-/// Byte offset of the step.
-pub const STEP: usize = 0x70;
-/// Byte offset of the resample flag.
-pub const RESAMPLE: usize = 0x74;
+/// Byte offset of the loop start, stored as a qword by `0x27DDA0`.
+pub const LOOP_START: usize = 0x60;
+/// Byte offset of the loop end, stored as a qword by `0x27DDA0`.
+pub const LOOP_END: usize = 0x68;
+/// Byte offset of the loop-wrap counter.
+pub const LOOP_WRAPS: usize = 0x70;
+/// Byte offset of the loop flag.
+pub const LOOP: usize = 0x74;
 /// Byte offset of the silence flag.
 pub const SILENCE: usize = 0x76;
+/// Byte offset of the tail/empty pad flag.
+pub const PAD_TAIL: usize = 0x77;
+/// Byte offset of the allocator context passed to `0x261860`.
+pub const ALLOCATOR: usize = 0xB0;
+/// Byte offset of the cached source range start (`0x27D200`).
+pub const CACHE_START: usize = 0xC0;
+/// Byte offset of the cached source range end (`0x27D200`).
+pub const CACHE_END: usize = 0xC8;
+/// Byte offset of the cache check start, `+0xC0 + 3`.
+pub const CACHE_SAFE_START: usize = 0xD0;
+/// Byte offset of the cache check end, `+0xC8 - 3`.
+pub const CACHE_SAFE_END: usize = 0xD8;
 /// Byte offset of the initializer entry value.
 pub const ENTRY_100: usize = 0x100;
 /// Byte offset of the mode/frame count.
 pub const MODE: usize = 0xE4;
 /// Byte offset of the allocation base.
 pub const ALLOCATION: usize = 0x108;
-/// Byte offset of the backward write ceiling.
+/// Byte offset of the pivot between the two copy passes.
 pub const WRITE_CEILING: usize = 0x110;
 /// Byte offset of the allocation size.
 pub const ALLOCATION_SIZE: usize = 0x118;
@@ -54,6 +72,12 @@ pub const STRETCH_78: usize = 0x78;
 pub const MAX_ALLOCATION_MODE: i32 = 0x200;
 /// Byte offset of the auxiliary object.
 pub const AUXILIARY_F8: usize = 0xF8;
+
+/// Loop threshold written when the first pass has spent its budget.
+///
+/// The reference uses `0x80000001`, not `i32::MIN`, at `0x27DFFB`,
+/// `0x27E20B` and `0x27E40B`.
+pub const LOOP_DISABLED: i32 = 0x8000_0001u32 as i32;
 
 /// Smallest storage image that contains every field in this note.
 pub const BUFFER_MIN_BYTES: usize = 0x158;
@@ -292,44 +316,49 @@ impl Buffer {
         self.put_i64(RANGE_END, end);
     }
 
-    /// Current position.
-    pub fn position(&self) -> i32 {
-        self.get_i32(POSITION)
+    /// Loop start at `+0x60`.
+    pub fn loop_start(&self) -> i64 {
+        self.get_i64(LOOP_START)
     }
 
-    /// Set the current position.
-    pub fn set_position(&mut self, value: i32) {
-        self.put_i32(POSITION, value);
+    /// Loop end at `+0x68`, exclusive.
+    pub fn loop_end(&self) -> i64 {
+        self.get_i64(LOOP_END)
     }
 
-    /// End position.
-    pub fn end_position(&self) -> i32 {
-        self.get_i32(END_POSITION)
+    /// Set both loop bounds.
+    pub fn set_loop(&mut self, start: i64, end: i64) {
+        self.put_i64(LOOP_START, start);
+        self.put_i64(LOOP_END, end);
     }
 
-    /// Set end position.
-    pub fn set_end_position(&mut self, value: i32) {
-        self.put_i32(END_POSITION, value);
+    /// Loop length used by both copy passes: `+0x68 - +0x60`.
+    pub fn loop_length(&self) -> i64 {
+        self.loop_end().saturating_sub(self.loop_start())
     }
 
-    /// Step.
-    pub fn step(&self) -> i32 {
-        self.get_i32(STEP)
+    /// Loop-wrap counter at `+0x70`.
+    ///
+    /// `0x27DDA0` clears it. `0x27F466` adds one per time wrap and calls
+    /// `0x27D200` when it becomes 1. The first copy pass spends it as a wrap
+    /// budget and never writes it back.
+    pub fn loop_wraps(&self) -> i32 {
+        self.get_i32(LOOP_WRAPS)
     }
 
-    /// Set step.
-    pub fn set_step(&mut self, value: i32) {
-        self.put_i32(STEP, value);
+    /// Set the loop-wrap counter.
+    pub fn set_loop_wraps(&mut self, value: i32) {
+        self.put_i32(LOOP_WRAPS, value);
     }
 
-    /// Resample flag at `+0x74`.
-    pub fn resample(&self) -> bool {
-        self.bytes[RESAMPLE] != 0
+    /// Loop flag at `+0x74`.
+    pub fn looping(&self) -> bool {
+        self.bytes[LOOP] != 0
     }
 
-    /// Set the resample flag.
-    pub fn set_resample(&mut self, value: bool) {
-        self.bytes[RESAMPLE] = u8::from(value);
+    /// Set the loop flag.
+    pub fn set_looping(&mut self, value: bool) {
+        self.bytes[LOOP] = u8::from(value);
     }
 
     /// Silence flag at `+0x76`.
@@ -340,6 +369,30 @@ impl Buffer {
     /// Set the silence flag.
     pub fn set_silence(&mut self, value: bool) {
         self.bytes[SILENCE] = u8::from(value);
+    }
+
+    /// Tail/empty pad flag at `+0x77`.
+    ///
+    /// It has two observed uses. The empty-range branch calls the clear helper
+    /// when it is set (0x27EBDC). The non-looping tail branch stages the rest
+    /// of the block and clamps the result instead of stopping (0x27F4A9).
+    pub fn pad_tail(&self) -> bool {
+        self.bytes[PAD_TAIL] != 0
+    }
+
+    /// Set the tail/empty pad flag.
+    pub fn set_pad_tail(&mut self, value: bool) {
+        self.bytes[PAD_TAIL] = u8::from(value);
+    }
+
+    /// Allocator context at `+0xB0`.
+    pub fn allocator(&self) -> u64 {
+        self.get_u64(ALLOCATOR)
+    }
+
+    /// Set the allocator context.
+    pub fn set_allocator(&mut self, handle: u64) {
+        self.put_u64(ALLOCATOR, handle);
     }
 
     /// Initializer entry value at `+0x100`.
@@ -367,7 +420,7 @@ impl Buffer {
         self.get_u64(ALLOCATION)
     }
 
-    /// Write ceiling at `+0x110`.
+    /// Pivot between the two copy passes at `+0x110`.
     pub fn write_ceiling(&self) -> u64 {
         self.get_u64(WRITE_CEILING)
     }
@@ -380,8 +433,8 @@ impl Buffer {
     /// Apply the documented allocation fields from `0x27D270`.
     ///
     /// The mode must be at least 1. The byte size is
-    /// `2 * mode << shift`, rounded up to 32 bytes. The ceiling is
-    /// `base + ((mode - 1) << shift)`.
+    /// `2 * mode << shift`, rounded up to 32 bytes. The pivot is
+    /// `base + ((mode - 1) << shift)`. `0x27D281` also writes `+0xE4`.
     pub fn set_allocation(&mut self, base: u64, mode: i32) -> Result<(), MixerError> {
         if mode < 1 {
             return Err(MixerError::InvalidMode(mode));
@@ -407,6 +460,21 @@ impl Buffer {
         Ok(())
     }
 
+    /// Element index of the `+0x110` pivot, `mode - 1`.
+    pub fn staging_pivot(&self) -> usize {
+        let mode = self.mode();
+        if mode < 1 {
+            0
+        } else {
+            (mode - 1) as usize
+        }
+    }
+
+    /// Element count of the staging block, `2 * mode`.
+    pub fn staging_len(&self) -> usize {
+        (self.mode().max(0) as usize).saturating_mul(2)
+    }
+
     /// Selected copy body.
     pub fn copy_body(&self) -> CopyBody {
         CopyBody::from_shift(self.frame_shift())
@@ -430,6 +498,156 @@ impl Buffer {
         )
     }
 
+    /// Fill the whole staging allocation around one source frame.
+    ///
+    /// Working label. The copy bodies fill two halves of
+    /// `[+0x108, +0x108 + 2 * mode)`. The first pass copies `mode` frames at
+    /// and before `position` downwards from the `+0x110` pivot. The second
+    /// copies `mode` frames after it upwards from the pivot. The frame at
+    /// `position` lands at element `mode - 1`, so the block holds the frames
+    /// `position - mode + 1 ..= position + mode` in ascending order.
+    ///
+    /// The per-frame loop wrap runs before each frame, as in the reference.
+    /// The copy path works in 32-bit frame positions, so `position` is
+    /// truncated to `i32` like the body's `edx`. `source` and `output` are
+    /// staging data, not the final mix.
+    pub fn stage_block(
+        &self,
+        source: &[u8],
+        position: i64,
+        output: &mut [u8],
+    ) -> Result<(), MixerError> {
+        let mode = self.mode();
+        if mode < 1 {
+            return Err(MixerError::InvalidMode(mode));
+        }
+        let mode = mode as usize;
+        let width = self.copy_body().width();
+        let needed = mode.saturating_mul(2).saturating_mul(width);
+        if output.len() < needed {
+            return Err(MixerError::StagingTooShort {
+                needed,
+                available: output.len(),
+            });
+        }
+        let pivot = mode - 1;
+        let mut budget = self.loop_wraps();
+        let mut pos = position as i32;
+        for k in 0..mode {
+            let (wrapped, remaining) = self.wrap_before_loop(pos, budget);
+            budget = remaining;
+            self.copy_frame(source, wrapped as i64, output, pivot - k)?;
+            pos = wrapped.wrapping_sub(1);
+        }
+        let mut pos = (position as i32).wrapping_add(1);
+        for k in 1..=mode {
+            let wrapped = self.wrap_at_loop_end(pos);
+            self.copy_frame(source, wrapped as i64, output, pivot + k)?;
+            pos = wrapped.wrapping_add(1);
+        }
+        Ok(())
+    }
+
+    /// The first-pass wrap: add the loop length while the position is before
+    /// the loop start (`0x27DFFB`/`0x27E20B`/`0x27E40B`).
+    ///
+    /// A spent budget stops the wrap the way the `LOOP_DISABLED` sentinel does
+    /// in the reference.
+    ///
+    /// The reference spends at most `budget` (`+0x70`) steps, then sets its
+    /// threshold to `0x80000001` to stop. It returns the moved position and
+    /// the remaining budget. A non-positive loop length stops the wrap: the
+    /// reference would spend the budget instead, and `0x27DDA0` is expected to
+    /// store an end above the start.
+    pub fn wrap_before_loop(&self, position: i32, budget: i32) -> (i32, i32) {
+        let length = self.loop_length() as i32;
+        if length <= 0 || budget <= 0 {
+            return (position, budget);
+        }
+        let threshold = self.loop_start() as i32;
+        if position >= threshold {
+            return (position, budget);
+        }
+        // Same result as repeated wrapping adds, with the budget as the cap.
+        let span = (threshold as i64 - position as i64 + length as i64 - 1) / length as i64;
+        let steps = span.min(budget as i64) as i32;
+        (
+            position.wrapping_add(length.wrapping_mul(steps)),
+            budget - steps,
+        )
+    }
+
+    /// The second-pass wrap: subtract the loop length while the position is at
+    /// or after the loop end (`0x27E303`..`0x27E344`).
+    ///
+    /// The reference only wraps when `+0x74` is set; with the flag clear it
+    /// uses `0x7FFFFFFF` as the threshold, which no reachable position meets.
+    pub fn wrap_at_loop_end(&self, position: i32) -> i32 {
+        if !self.looping() {
+            return position;
+        }
+        let length = self.loop_length() as i32;
+        if length <= 0 {
+            return position;
+        }
+        let end = self.loop_end() as i32;
+        if position < end {
+            return position;
+        }
+        // Same result as repeated wrapping subtractions.
+        let steps = (position as i64 - end as i64) / length as i64 + 1;
+        position.wrapping_sub((length as i64 * steps) as i32)
+    }
+
+    /// Cached source range start at `+0xC0`.
+    pub fn cached_start(&self) -> i64 {
+        self.get_i64(CACHE_START)
+    }
+
+    /// Cached source range end at `+0xC8`.
+    pub fn cached_end(&self) -> i64 {
+        self.get_i64(CACHE_END)
+    }
+
+    /// Cache check start at `+0xD0`.
+    pub fn cache_safe_start(&self) -> i64 {
+        self.get_i64(CACHE_SAFE_START)
+    }
+
+    /// Cache check end at `+0xD8`.
+    pub fn cache_safe_end(&self) -> i64 {
+        self.get_i64(CACHE_SAFE_END)
+    }
+
+    /// True when the cached range cannot serve a block that starts at `first`
+    /// and ends at `last` (`0x27F167`/`0x27F1AC`).
+    ///
+    /// The reference compares the block start and end time against `+0xD0`
+    /// and `+0xD8`, which are the cached range shrunk by three frames.
+    pub fn needs_restage(&self, first: i64, last: i64) -> bool {
+        first >= self.cache_safe_start() || last >= self.cache_safe_end()
+    }
+
+    /// Set the cached source range with the exact `0x27D200` arithmetic.
+    ///
+    /// The anchor is the loop start once `+0x70` is non-zero, otherwise the
+    /// range start. Both bounds shift by `mode - 1` and `-mode`. The check
+    /// bounds are the same range shrunk by three frames at each end.
+    pub fn set_cached_range(&mut self) {
+        let mode = self.mode() as i64;
+        let anchor = if self.loop_wraps() > 0 {
+            self.loop_start()
+        } else {
+            self.range_start()
+        };
+        let start = anchor + mode - 1;
+        let end = self.loop_end() - mode;
+        self.put_i64(CACHE_START, start);
+        self.put_i64(CACHE_END, end);
+        self.put_i64(CACHE_SAFE_START, start + 3);
+        self.put_i64(CACHE_SAFE_END, end - 3);
+    }
+
     /// Output table pointer at `+0x140`.
     pub fn output_table(&self) -> u64 {
         self.get_u64(OUTPUT_TABLE)
@@ -450,6 +668,21 @@ impl Buffer {
         self.put_u64(OUTPUT_TABLE, start);
         self.put_u64(OUTPUT_TABLE_END, end);
         self.put_u64(OUTPUT_TABLE_CURSOR, cursor);
+    }
+
+    /// Classify one output frame against the non-looping tail branch
+    /// (0x27F3F6-0x27F4D3).
+    ///
+    /// The caller keeps its first `StageAndCut` and treats later frames as
+    /// `Continue`; the block result is clamped to that frame (0x27F743).
+    pub fn tail_action(&self, position: i32) -> TailAction {
+        if self.looping() || position < self.loop_end() as i32 {
+            TailAction::Continue
+        } else if self.pad_tail() {
+            TailAction::StageAndCut
+        } else {
+            TailAction::Stop
+        }
     }
 
     /// Callback pointer at `+0xF0`.
@@ -502,11 +735,21 @@ impl Buffer {
     }
 }
 
+/// What the render loop does at the end of a non-looping source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TailAction {
+    /// The frame is before the end; stage and count it.
+    Continue,
+    /// Stop before the frame; the block result ends here.
+    Stop,
+    /// Stage and count the frame, then clamp the block result to it.
+    StageAndCut,
+}
+
 /// One copy-body operation: copy one element or write silence.
 ///
-/// The full 0x27E3F0 body runs two passes and uses the position/step state.
-/// This type covers the proven read/write width and the per-frame range
-/// clamp. The silence flag zero-pads only frames outside the range.
+/// The two-pass staging fill is `Buffer::stage_block`. This type covers one
+/// frame: the proven read/write width, the range clamp and the silence pad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameCopy {
     /// Body selected by the frame shift.
@@ -631,6 +874,22 @@ impl FrameCopy {
 mod tests {
     use super::*;
 
+    fn ramp_source(frames: u32) -> Vec<u8> {
+        let mut source = vec![0u8; frames as usize * 4];
+        for frame in 0..frames {
+            let offset = frame as usize * 4;
+            source[offset..offset + 4].copy_from_slice(&frame.to_le_bytes());
+        }
+        source
+    }
+
+    fn dwords(bytes: &[u8]) -> Vec<u32> {
+        bytes
+            .chunks_exact(4)
+            .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+            .collect()
+    }
+
     #[test]
     fn format_table_and_empty_source_are_exact() {
         assert_eq!(FORMAT_TABLE, [1, 2, 3, 0, 0, 1, 5, 2]);
@@ -735,16 +994,28 @@ mod tests {
     }
 
     #[test]
+    fn write_ceiling_is_the_staging_pivot() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::LOADED_STEREO);
+        buffer.set_allocation(0x2000, 5).unwrap();
+        let pivot = (buffer.write_ceiling() - buffer.allocation()) >> buffer.frame_shift();
+        assert_eq!(pivot, buffer.staging_pivot() as u64);
+        assert_eq!(buffer.staging_pivot(), 4);
+        assert_eq!(buffer.staging_len(), 10);
+    }
+
+    #[test]
     fn every_documented_buffer_field_has_its_offset() {
         let mut buffer = Buffer::new();
         buffer.set_source(1);
         buffer.apply_source(SampleSource::LOADED_STEREO);
         buffer.set_range(-1, 99);
-        buffer.set_position(7);
-        buffer.set_end_position(8);
-        buffer.set_step(9);
-        buffer.set_resample(true);
+        buffer.set_loop(7, 8);
+        buffer.set_loop_wraps(9);
+        buffer.set_looping(true);
         buffer.set_silence(true);
+        buffer.set_pad_tail(true);
+        buffer.set_allocator(15);
         buffer.set_mode(4);
         buffer.set_output_table(10, 11, 12);
         buffer.put_u64(CALLBACK_F0, 13);
@@ -753,11 +1024,14 @@ mod tests {
         assert_eq!(buffer.frame_shift(), 3);
         assert_eq!(buffer.range_start(), -1);
         assert_eq!(buffer.range_end(), 99);
-        assert_eq!(buffer.position(), 7);
-        assert_eq!(buffer.end_position(), 8);
-        assert_eq!(buffer.step(), 9);
-        assert!(buffer.resample());
+        assert_eq!(buffer.loop_start(), 7);
+        assert_eq!(buffer.loop_end(), 8);
+        assert_eq!(buffer.loop_length(), 1);
+        assert_eq!(buffer.loop_wraps(), 9);
+        assert!(buffer.looping());
         assert!(buffer.silence());
+        assert!(buffer.pad_tail());
+        assert_eq!(buffer.allocator(), 15);
         assert_eq!(buffer.mode(), 4);
         buffer.set_entry_100(21);
         assert_eq!(buffer.entry_100(), 21);
@@ -774,11 +1048,155 @@ mod tests {
         buffer.apply_source(SampleSource::LOADED_STEREO);
         buffer.set_mode(7);
         buffer.set_entry_100(0x11223344);
-        buffer.set_position(0x01020304);
+        buffer.set_loop(0x01020304, 0x05060708);
         assert_eq!(&buffer.raw()[0x48..0x4C], &3i32.to_le_bytes());
         assert_eq!(&buffer.raw()[0xE4..0xE8], &7i32.to_le_bytes());
         assert_eq!(&buffer.raw()[0x100..0x104], &0x11223344u32.to_le_bytes());
-        assert_eq!(&buffer.raw()[0x60..0x64], &0x01020304i32.to_le_bytes());
+        assert_eq!(&buffer.raw()[0x60..0x68], &0x01020304u64.to_le_bytes());
+        assert_eq!(&buffer.raw()[0x68..0x70], &0x05060708u64.to_le_bytes());
+    }
+
+    #[test]
+    fn staging_block_fills_both_sides_of_the_pivot() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::EMPTY);
+        buffer.set_allocation(0x1000, 3).unwrap();
+        buffer.set_range(0, 100);
+        let source = ramp_source(100);
+        let mut output = [0xAAu8; 24];
+        buffer.stage_block(&source, 50, &mut output).unwrap();
+        assert_eq!(dwords(&output), vec![48, 49, 50, 51, 52, 53]);
+        assert_eq!(buffer.staging_pivot(), 2);
+    }
+
+    #[test]
+    fn staging_block_needs_the_whole_allocation() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::EMPTY);
+        buffer.set_allocation(0, 3).unwrap();
+        buffer.set_range(0, 10);
+        let source = ramp_source(10);
+        let mut short = [0u8; 23];
+        assert_eq!(
+            buffer.stage_block(&source, 5, &mut short),
+            Err(MixerError::StagingTooShort {
+                needed: 24,
+                available: 23
+            })
+        );
+        buffer.set_mode(0);
+        assert_eq!(
+            buffer.stage_block(&source, 5, &mut short),
+            Err(MixerError::InvalidMode(0))
+        );
+    }
+
+    #[test]
+    fn staging_block_wraps_the_source_at_the_loop() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::EMPTY);
+        buffer.set_allocation(0, 2).unwrap();
+        buffer.set_range(0, 40);
+        buffer.set_loop(10, 20);
+        buffer.set_looping(true);
+        buffer.set_loop_wraps(1);
+        let source = ramp_source(40);
+        let mut output = [0u8; 16];
+        buffer.stage_block(&source, 9, &mut output).unwrap();
+        // 9 is before the loop start, so the first pass spends its one wrap on
+        // 19. The next frame is 18 and the budget is gone. The backwards pass
+        // writes 19 at the pivot and 18 one element lower.
+        assert_eq!(dwords(&output), vec![18, 19, 10, 11]);
+    }
+
+    #[test]
+    fn backwards_pass_wraps_before_the_loop_start() {
+        let mut buffer = Buffer::new();
+        buffer.set_loop(10, 20);
+        assert_eq!(buffer.loop_length(), 10);
+        assert_eq!(buffer.wrap_before_loop(7, 4), (17, 3));
+        assert_eq!(buffer.wrap_before_loop(7, 1), (17, 0));
+        assert_eq!(buffer.wrap_before_loop(7, 0), (7, 0));
+        assert_eq!(buffer.wrap_before_loop(15, 4), (15, 4));
+    }
+
+    #[test]
+    fn forwards_pass_wraps_only_at_the_loop_end() {
+        let mut buffer = Buffer::new();
+        buffer.set_loop(10, 20);
+        assert_eq!(buffer.wrap_at_loop_end(25), 25);
+        buffer.set_looping(true);
+        assert_eq!(buffer.wrap_at_loop_end(25), 15);
+        assert_eq!(buffer.wrap_at_loop_end(20), 10);
+        assert_eq!(buffer.wrap_at_loop_end(19), 19);
+        assert_eq!(buffer.wrap_at_loop_end(31), 11);
+    }
+
+    #[test]
+    fn wrap_arithmetic_handles_extreme_positions() {
+        let mut buffer = Buffer::new();
+        buffer.set_loop(0, 1);
+        buffer.set_looping(true);
+        assert_eq!(buffer.wrap_at_loop_end(i32::MAX), 0);
+        assert_eq!(buffer.wrap_before_loop(i32::MIN, 3), (i32::MIN + 3, 0));
+        assert_eq!(buffer.wrap_before_loop(i32::MIN, i32::MAX), (-1, 0));
+    }
+
+    #[test]
+    fn degenerate_loop_is_not_wrapped() {
+        let mut buffer = Buffer::new();
+        buffer.set_loop(10, 10);
+        buffer.set_looping(true);
+        assert_eq!(buffer.wrap_before_loop(7, 5), (7, 5));
+        assert_eq!(buffer.wrap_at_loop_end(25), 25);
+        buffer.set_loop(20, 10);
+        assert_eq!(buffer.wrap_before_loop(7, 5), (7, 5));
+        assert_eq!(buffer.wrap_at_loop_end(25), 25);
+    }
+
+    #[test]
+    fn restage_check_uses_the_cached_bounds() {
+        let mut buffer = Buffer::new();
+        buffer.set_range(0, 100);
+        buffer.set_loop(40, 60);
+        buffer.set_mode(4);
+        buffer.set_cached_range();
+        assert_eq!(
+            (buffer.cache_safe_start(), buffer.cache_safe_end()),
+            (6, 53)
+        );
+        assert!(!buffer.needs_restage(5, 52));
+        assert!(buffer.needs_restage(6, 52));
+        assert!(buffer.needs_restage(5, 53));
+    }
+
+    #[test]
+    fn tail_action_follows_the_loop_and_pad_flags() {
+        let mut buffer = Buffer::new();
+        buffer.set_loop(10, 20);
+        assert_eq!(buffer.tail_action(19), TailAction::Continue);
+        assert_eq!(buffer.tail_action(20), TailAction::Stop);
+        buffer.set_pad_tail(true);
+        assert_eq!(buffer.tail_action(20), TailAction::StageAndCut);
+        buffer.set_looping(true);
+        assert_eq!(buffer.tail_action(100), TailAction::Continue);
+    }
+
+    #[test]
+    fn cached_range_anchors_on_the_loop_after_a_wrap() {
+        let mut buffer = Buffer::new();
+        buffer.set_range(0, 100);
+        buffer.set_loop(40, 60);
+        buffer.set_mode(4);
+        buffer.set_cached_range();
+        assert_eq!((buffer.cached_start(), buffer.cached_end()), (3, 56));
+        assert_eq!(
+            (buffer.cache_safe_start(), buffer.cache_safe_end()),
+            (6, 53)
+        );
+        buffer.set_loop_wraps(1);
+        buffer.set_cached_range();
+        assert_eq!((buffer.cached_start(), buffer.cached_end()), (43, 56));
     }
 
     #[test]

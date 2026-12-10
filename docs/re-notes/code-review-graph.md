@@ -72,7 +72,7 @@ flowchart LR
   aux["+0xF8 auxiliary object<br/>0x277F60 (candidate)"]
   fmt["+0xF0 copy callback table 0xFE6F08<br/>24 slots confirmed"]
   render["AudioClip slot 13<br/>0x926B90 render bridge<br/>role candidate"]
-  bufmix["0x27EB90<br/>render dispatch/copy<br/>role candidate"]
+  bufmix["0x27EB90<br/>render dispatch/copy<br/>two-pass staging confirmed"]
   s16["0x27DFE0<br/>word-access copy<br/>read 0x27E07A / copy write 0x27E07F"]
   s32["0x27E1F0<br/>dword-access copy<br/>empty/default 2; read 0x27E288 / copy write 0x27E28C"]
   s64["0x27E3F0<br/>qword-access copy<br/>candidate actual loaded 3; read 0x27E48C / copy write 0x27E490"]
@@ -209,31 +209,32 @@ flowchart LR
 | `+0xF8` ordering | confirmed | 0x27EE55/0x27EEBE call +0x20 before 0x27F880 dispatch; 0x926E27 calls +0x18 after 0x27EB90 returns |
 | `+0xF0` table entry | confirmed | table 0xFE6F08, selected by mode and channel bytes; called at 0x27F8FC |
 | AudioClip slot 13 -> 0x27EB90 | confirmed call path; slot role candidate | 0x926C26 passes `[self+0x2E8]`, output pointer and global count |
-| `0x27EB90` format dispatch | confirmed | 0x27F880: `[buffer+0x48]` 1/2/other -> 0x27DFE0/0x27E1F0/0x27E3F0 |
+| `0x27EB90` format dispatch | confirmed | 0x27F880: `[buffer+0x48]` 1/2/other -> 0x27DFE0/0x27E1F0/0x27E3F0; the staging block and cache fill are in 0x27EF03-0x27F768 |
 | `+0xF0` callback selection | confirmed | 0x27D360: mode buckets 1/2/3, allocation mode capped at 0x200, index `bucket*4 + channels*2 + plane` with channels 1 or 2, shared table 0xFE6F08 (second base 0xFE6F68) |
 | `+0xF0` table entries | confirmed | 24/24 reachable slots are `.pdata` function starts in `.text`; buckets 1-2 never read `+0xE4`, bucket 3 does; the last slots q16/q17 at 0xFE6F88/0xFE6F90 overlap the second table's q4/q5 |
 | `+0xF8` stretch object | creation confirmed; vtable outside the image | 0x27D4F0 gates on `+0x78`, 0x277F60 returns a licensed time-stretch SDK object; +0x18/+0x20 are SDK methods |
+| Copy loop window | confirmed | 0x27DDA0 writes `+0x60`/`+0x68` as qwords from the source loop points (0x27DE90/0x27DEB8) and `+0x74` at 0x27DDBB; `+0x70` is the wrap counter; 0x27D200 derives the cached range |
+| Two-pass staging fill | confirmed | `+0xE4 == mode` at 0x27D281; pivot `+0x110` at 0x27D333; both passes cover `mode` frames and fill `2*mode` elements; cache refill at 0x27F53E-0x27F5DC |
 | First audio-sample access | confirmed | source reads word 0x27E07A, dword 0x27E288, qword 0x27E48C; source-data writes 0x27E07F/0x27E28C/0x27E490; silence writes 0x27E05B/0x27E2AF/0x27E46B |
-| Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` backward write ceiling (not proven equal to allocation end); negated index writes backwards |
+| Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` pivot; pass 1 writes backwards from it, pass 2 forwards from `+0x110 + 1`; the two passes fill `[+0x108, +0x108 + 2*mode)` |
 | `+0x48` loaded stereo | candidate | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3 |
 | First loaded copy body | candidate | `+0x48 == 3` -> 0x27E3F0; read 0x27E48C, write 0x27E490 |
 | `+0x48` empty/default | candidate | 0x291EC0 calls 0x2903C0 with 2 channels, format 0; 0x27D47D stores 2 |
 | First empty/default body | candidate | `+0x48 == 2` -> 0x27E1F0; read 0x27E288, write 0x27E28C |
 | AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
-| Audio sample copy path | per-frame body confirmed; loaded body candidate | Range clamp, out-of-range zero pad and backwards writes from 0x27E03B/0x27E24B/0x27E44B; the `+0x70` catch-up loop and second pass are open. `05-mixer-voices.md` sections 4.8 and 4.9, `dumps/mixvoice-render-samples.disasm.txt` |
+| Audio sample copy path | confirmed; loaded body candidate | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection, callback selection and the per-frame copy branch done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 57 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection, callback selection, the two-pass staging fill, the loop wrap, the cached range and the tail branch done; voice state in progress | `crates/rustdaw-mixer`: 68 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
-1. Map the 0x27EB90 caller staging and the second copy pass. The `+0xF8` vtable bodies are SDK-owned and cannot be read statically.
-2. Trace a format-1 AudioClip source to confirm the 0x27E3F0 body at runtime. The source identity itself is confirmed; the sampler loader 0x87CAA0 is not used by the AudioClip path.
-3. Decode the 0x27EB90 caller staging, the `+0x70` catch-up loop and the second pass inside the copy bodies.
-4. Identify the class/role of the 0x27D070 object at `+0x2E8`.
-5. Follow `+0x0C` to the object that owns the five sends.
-6. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
-7. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+1. Decode the bucket-3 `+0xF0` callbacks on the `+0x140` fraction and `+0x148` pointer tables. The `+0xF8` vtable bodies are SDK-owned and cannot be read statically.
+2. Identify the class/role of the 0x27D070 object at `+0x2E8`.
+3. Follow `+0x0C` to the object that owns the five sends.
+4. Trace a format-1 AudioClip source to confirm the 0x27E3F0 body at runtime. The source identity itself is confirmed; the sampler loader 0x87CAA0 is not used by the AudioClip path.
+5. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
+6. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
 ## 6. How to update this graph
 
@@ -284,3 +285,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Decoded the `+0xF0` bucket/index selection and the `+0xF8` stretch gate. Found that `+0xF8` is a licensed time-stretch SDK object, so its vtable bodies are outside the image. |
 | 2026-12-10 | Verified every `+0xF0` slot against the exception directory: 24/24 reachable slots are function starts, and the two table bases share one qword block. |
 | 2026-12-10 | Runtime trace proved the AudioClip source identity: `[self+0x0C]` is the 0x290030 sample object and the 0x27DDA0 source argument; 0x27D360 read `+0xF0 = 0x2799F0` for mode 12. |
+| 2026-12-10 | Decoded the 0x27EB90 staging, the second copy pass and the loop wrap. Corrected `+0x60`/`+0x68` to the loop window and `+0x74` to the loop flag; the model now fills the `2*mode` block. |
