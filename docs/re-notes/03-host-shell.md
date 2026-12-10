@@ -202,10 +202,12 @@ entry. The object is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the A slot
 destroys A. W calls 0xDC2790, destroys W, and tail-calls 0xDC2790. 0xDC2790 is a
 finalizer: it resets globals and frees lists and a 502 x 10 pointer table.
 
-The host has no other run call. A Frida trace shows create blocked for 11.1 s
-while the window was open; after `WM_CLOSE`, it returned 0, A slot 0 ran, and the
-process exited. The lifetime is inside create for this build. Slot 0 is teardown.
-After it returns, the host calls `FreeLibrary`
+The host has no other run call. A Frida trace shows create took 11.1 s in total,
+from `CREATE_ENTRY` to its return. The window state came from PowerShell, not the
+JSONL log. The order was: the window opened, `WM_CLOSE` closed it, then create
+returned 0; A slot 0 ran for 1.09 s; the process exited. The lifetime is inside
+create for this build, in one run. Slot 0 is teardown. After it returns, the
+host calls `FreeLibrary`
 on the engine HMODULE (0x77bb-0x77c4), frees the descriptor, and exits 0. See
 `04-engine-instance.md`.
 
