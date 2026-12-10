@@ -4,8 +4,9 @@ Scope: `Mixer.Voices`. This note covers the five classes, all 17 slot
 addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors, the
 fields those bodies touch, the slot 15 writer of `+0x2E8`, the first proven
 audio-sample access through the AudioClip render bridge, the per-frame copy
-body, the two-pass staging fill, the loop wrap, the `+0xF0` callback tables
-and the `+0xF8` stretch object.
+body, the two-pass staging fill, the loop wrap, the `+0xF0` callback tables,
+the per-frame table contract of the bucket-3 callbacks and the `+0xF8`
+stretch object.
 
 Addresses are RVAs in `reference-engine.dll` (preferred base 0x400000). The living
 review map is in `code-review-graph.md`.
@@ -342,8 +343,10 @@ provides the output pointer and sample count:
   - `1` -> 0x27DFE0 (word access);
   - `2` -> 0x27E1F0 (dword access; empty/default, see 4.8);
   - other -> 0x27E3F0 (qword access; 3 is the loaded 32-bit stereo case).
-- It stores the `[buffer+0x110]` write ceiling in the table at `[buffer+0x148]`
-  (0x27F8DD), then calls `[buffer+0xF0]` at 0x27F8FC.
+- It stores the `[buffer+0x110]` pivot in the table at `[buffer+0x148]`
+  (0x27F5DC), then calls `[buffer+0xF0]` with the chunk frame count at
+  0x27F61D or 0x27F6DC. The separate function 0x27F790 does the same at
+  0x27F8DD and 0x27F8FC; that call is not part of 0x27EB90.
 
 The first direct sample accesses are in the selected copy body:
 
@@ -390,8 +393,14 @@ Buffer fields used by this path:
 | +0x108 | qword | allocation base |
 | +0x110 | qword | pivot between the two passes; the block ends at `+0x110 + mode` elements |
 | +0x118 | dword | allocation size |
-| +0x140 / +0x148 / +0x150 | qword | output pointer table |
-| +0xF0 | qword | callable pointer called at 0x27F8FC |
+| +0x120 | double | `pi / mode` set by 0x27D270 when the mode is at least 7; pass-1 window slope |
+| +0x128 | double | `pi`, or a constant over the absolute rate, set by 0x27D900; pass-1 window offset |
+| +0x130 | double | `0xBBA0(+0x128) * 2.0`; copied to the callback parameter block |
+| +0x138 | double | `0xBBA0(+0x120) * 2.0`; copied to the callback parameter block |
+| +0x140 | qword | first table region: one `f64` fraction per output frame, stride 8 |
+| +0x148 | qword | second table region: one qword source pointer per output frame, stride 8 |
+| +0x150 | qword | third region: scratch, 0x40 bytes per frame in two 0x20 halves |
+| +0xF0 | qword | callable pointer, called at 0x27F61D/0x27F6DC (0x27EB90) and 0x27F8FC/0x27F98F (0x27F790) |
 | +0xF8 | qword | auxiliary object; vtable +0x20 called before dispatch, +0x18 after the copy |
 
 ### 4.8 `+0x48` derivation and the first loaded-sample body
@@ -672,9 +681,99 @@ last slots, q16/q17 at 0xFE6F88 and 0xFE6F90 (bucket 3 with 2 channels), are
 numerically the second table's q4/q5, which a channel count of 0 would need.
 The first table therefore has no slot of its own past 0xFE6F90.
 
-0x278A20 shows what a callback does: it reads the current source pointer from
-`[buffer+0x140]` and the end pointer from `[buffer+0x148]`, loads 16-bit
-samples, converts them to float, scales them and writes dwords to the output.
+0x278A20 shows what a bucket-1/2 callback does: it reads the current source
+pointer from `[buffer+0x140]` and the end pointer from `[buffer+0x148]`, loads
+16-bit samples, converts them to float, scales them and writes dwords to the
+output. Bucket 3 reads the same two fields as per-frame tables; 4.10.1 gives
+the contract.
+
+#### 4.10.1 How the bucket-3 callbacks read the two per-frame tables
+
+All eight bucket-3 slots have the same prologue and the same split. The
+callback reads the three handles once, then hands them to two helpers. The
+reads in the mono plane-0 slot 0x279530 are:
+
+| Read | Address | Use |
+|------|---------|-----|
+| `[rbx+0x140]` | 0x27962B | fraction table, kept in `[rbp+0x50]` |
+| `[rbx+0x148]` | 0x279636 | pointer table, kept in `[rbp+0x58]` |
+| `[rbx+0x150]` | 0x279659 | scratch base |
+
+The other seven slots have the same three reads at a fixed offset from their
+start. Each slot selects one pair of helpers:
+
+| Slot | Channels | Plane | Table base | Callback | Window pass | Sample pass |
+|------|----------|-------|------------|----------|-------------|-------------|
+| 14 | 1 | 0 | 0xFE6F08 | 0x279530 | 0x279230 | 0x279290 |
+| 15 | 1 | 1 | 0xFE6F08 | 0x279E90 | 0x279BB0 | 0x279C10 |
+| 16 | 2 | 0 | 0xFE6F08 | 0x2799F0 | 0x2796F0 | 0x279750 |
+| 17 | 2 | 1 | 0xFE6F08 | 0x27A330 | 0x27A050 | 0x27A0B0 |
+| 14 | 1 | 0 | 0xFE6F68 | 0x27BC70 | 0x27B800 | 0x27BAF0 |
+| 15 | 1 | 1 | 0xFE6F68 | 0x27C8B0 | 0x27C460 | 0x27C730 |
+| 16 | 2 | 0 | 0xFE6F68 | 0x27C2A0 | 0x27BE30 | 0x27C120 |
+| 17 | 2 | 1 | 0xFE6F68 | 0x27CEB0 | 0x27CA70 | 0x27CD30 |
+
+The frame count is `r8d`. Frame `k` is one row of both tables, in this order:
+
+```
+fraction = f64 at [+0x140] + 8*k      ; pass 1 and pass 2
+pointer  = qword at [+0x148] + 8*k    ; pass 2 only
+```
+
+The two writers fill both tables at the same index: 0x27F507 stores the
+fraction and 0x27F5DC or 0x27F69C stores the pointer; 0x27F852 and 0x27F95E
+are the same pair in 0x27F790. Each chunk starts again at index 0, so the
+callback always reads the tables from their base.
+
+`+0x150` is 0x40 bytes per frame. The callback calls the window pass with
+`r9 = [+0x150]`; that pass writes 0x20 bytes per frame, four doubles. A
+loader-patched helper is then called with `(+0x150, +0x150 + count*0x20,
+count*4)`; its body is not in the image (its on-disk pointer lands in `.wd0`).
+The sample pass gets `r9 = +0x150 + count*0x20` and reads 0x20 bytes per frame
+from that second half.
+
+**Window pass (fraction table).** 0x279230 reads one double per frame
+(`add rsi, 8`) and writes four doubles per frame (`add rdi, 0x20`). With
+`A = [+0x120]`, `B = [+0x128]` and `C = pi/2` (0xFE6ED8):
+
+```
+w0 = C - A*f
+w1 = C - A*(f+1)
+w2 = C*f
+w3 = B + C*f
+```
+
+0x27D270 sets `A = pi / mode` (0x27D348 is pi; 0x27D350 is 2.0 for
+`+0x138`), but only when the mode changes and is at least 7 (0x27D287), so
+modes 4-6 keep the previous `A`. 0x27D900 sets `B = pi`, or `pi / abs(rate)`
+when `+0xE0` is set and `abs(rate) > 1.0` (0x27D965-0x27D984). The doubles are
+at 0x27DA20-0x27DA38.
+
+**Bridge (not readable).** The middle call takes the first half, the second
+half and `count*4`. Its target is a load-time pointer: the on-disk slot
+0x11D8BD0 holds 0x15EA830, which is inside the read-only `.wd0` section, so it
+is not code on disk. The helper called on the fraction table at 0x279657 has
+the same limit (slot 0x11DB388, value 0x15EAC60).
+
+**Sample pass (pointer table).** 0x279290 reads one qword per frame (`[r14]`,
+then `add r14, 8`), reads the four doubles of the second window half (`[r13]`,
+then `add r13, 0x20`), and reads the fraction again (`add r12, 8`). It uses
+`half = [+0xE4] >> 1` (0x279545) as its tap count:
+
+- mono: `rsi = pointer - 2`, `rdi = pointer + 2`, 4-byte loads, both move by
+  4 bytes per tap;
+- stereo: `rsi = pointer - 4`, `rdi = pointer + 4`, 8-byte loads, both move by
+  8 bytes per tap.
+
+It converts 16-bit samples to float, multiplies them by the window vectors and
+writes one `f32` per frame to the output (`movss [r11]`, `add r11, 4`). The
+`+0x148` pointer is therefore a raw source-sample pointer, not a staging
+index: for a direct frame it is `[+0x40] + (f << shift)`, for a staged frame
+it is the `+0x110` pivot.
+
+A second copy of this loop exists at 0x27F790. It has its own prologue and one
+caller (0x8E38A0), stages frames the same way, and calls `[+0xF0]` at 0x27F8FC
+and 0x27F98F. It is not part of 0x27EB90.
 
 ### 4.11 The `+0xF8` stretch object
 
@@ -751,7 +850,7 @@ name means the value is observed but its role is not named.
 | +0xB8 | qword | 0x27D4F0 reads dword +8 for the stretch rate argument | clock/sample |
 | +0xD8 | dword | Hybrid tests `> 1` to choose 1 or 2 for +0x230 | |
 | +0xE8 | dword | 0x27D360 stores the new mode | saved mode |
-| +0xF0 | qword | 0x27D360 selects it from a table; called at 0x27F8FC | copy callback |
+| +0xF0 | qword | 0x27D360 selects it from a table; called at 0x27F61D/0x27F6DC and 0x27F8FC/0x27F98F | copy callback |
 | +0xF8 | qword | set by 0x27D4F0 only when +0x78 is non-zero; vtable +0x18/+0x20 called | stretch object |
 | +0x15C | dword | Hybrid stores a signed byte-table value; tests `> 0` for +0x234 | |
 | +0x1C8 | dword | slot 8 sets -1 | |
@@ -839,8 +938,12 @@ AudioClip slot 13 (0x926B90):
                        2 -> 0x27E1F0 (dword; empty/default)
                        other -> 0x27E3F0 (qword; 3 = loaded 32-bit stereo)
   -> [+0xF8] vtable+0x20 before dispatch (0x27EE55/0x27EEBE)
-  -> [buffer+0x148] gets the +0x110 write ceiling; call [buffer+0xF0]
+  -> per chunk: [+0x140][k] = fraction, [+0x148][k] = pointer or +0x110 pivot
+  -> call [buffer+0xF0](buffer, out, chunk_count) at 0x27F61D/0x27F6DC
   -> after 0x27EB90: if [buffer+0xF8] != 0, [object.vtable+0x18]
+
+0x27F790 (separate function, caller 0x8E38A0):
+  same two tables, same callback, called at 0x27F8FC and 0x27F98F
 
 0x927100 (bind):
   save +0x280 -> 0x9275B0 -> 0xC660 -> 0xF2E7B0(owner)
@@ -876,8 +979,19 @@ Proven:
 - AudioClip slot 13 (0x926B90) passes `[self+0x2E8]` to 0x27EB90 with an output
   pointer and a global count, then calls `[buffer+0xF8]` slot +0x18 after the
   copy.
-- 0x27EB90 dispatches on `[buffer+0x48]` to 0x27DFE0/0x27E1F0/0x27E3F0 and
-  calls `[buffer+0xF0]` at 0x27F8FC.
+- 0x27EB90 dispatches on `[buffer+0x48]` to 0x27DFE0/0x27E1F0/0x27E3F0, and
+  calls `[buffer+0xF0]` with the chunk count at 0x27F61D and 0x27F6DC. The
+  call at 0x27F8FC belongs to the separate function 0x27F790.
+- Every bucket-3 slot reads `[+0x140]` and `[+0x148]` once and pairs frame `k`
+  of both tables: fraction at stride 8, pointer at stride 8, from index 0 of
+  each chunk. Pass 1 consumes the fraction; pass 2 consumes the pointer.
+- The bucket-3 window pass turns `f` into four doubles with `pi/2`,
+  `pi/mode` and `+0x128`; the sample pass reads 16-bit samples around the
+  `+0x148` pointer and writes one `f32` per frame.
+- The `+0x140` allocation is `count4 * 0x50`: `count4 * 8` fractions,
+  `count4 * 8` pointers and `count4 * 0x40` scratch (`0x27EC73`). The callback
+  uses the exact `count`, so the second window half starts at
+  `+0x150 + count * 0x20`.
 - The first source sample reads are 0x27E07A (word), 0x27E288 (dword) and
   0x27E48C (qword); the first source-data writes are 0x27E07F, 0x27E28C and
   0x27E490. The zero-pad branches write zero at 0x27E05B, 0x27E2AF and
@@ -916,9 +1030,11 @@ Open:
   not.
 - The role of the object at `+0x2E8`; only its writes and buffer fields are
   proven.
-- The exact read pattern of the bucket-3 callbacks on the `+0x140` and
-  `+0x148` tables. The fill is proven: one fraction and one pointer per
-  frame. The consumers are not decoded.
+- The bodies of the two load-time helpers in the bucket-3 callback: the
+  fraction-table helper at 0x279657 and the window bridge at 0x27969B. The
+  on-disk slots point into `.wd0`, which is not code.
+- The DSP name of the bucket-3 window. The four doubles and the constants are
+  read, but the kernel is a candidate windowed interpolator, not a named API.
 - Why the `+0x274` branch exists; this path sets `+0x228 = 1` before the test.
 
 ## 9. Rust translation
@@ -932,7 +1048,8 @@ Open:
   0x30-byte route record.
 - `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, the
   word/dword/qword per-frame copy with the range clamp and out-of-range zero
-  pad, and the `+0xF0` callback bucket/index selection.
+  pad, the `+0xF0` callback bucket/index selection, and the bucket-3 table
+  contract: `table_layout`, `CallbackTables`, `BUCKET3_CALLBACKS`.
 
 The crate has unit tests for the class/slot tables, the slot-8 reset, the
 documented initializer fields, the send/route records and the buffer geometry.
@@ -970,7 +1087,13 @@ py -3 tools/disasm_at.py "$ENGINE" --rva 0x27EB90 --count 130
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27DFE0 --count 90
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27E1F0 --count 100
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27E3F0 --count 90
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x279530 --count 100
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x279230 --count 40
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x279290 --count 130
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27F790 --count 150
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D900 --count 50
 py -3 tools/xref.py "$ENGINE" callers 0x927100
+py -3 tools/xref.py "$ENGINE" callers 0x27F790
 py -3 tools/xref.py "$ENGINE" callers 0x928700
 py -3 tools/xref.py "$ENGINE" callers 0x928C00
 ```
@@ -990,3 +1113,4 @@ Dumps:
 | `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
 | `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |
 | `dumps/mixvoice-48-resolution.disasm.txt` | 0x2903C0 setter, 0x291EC0 empty 2/0, 0x87CAA0 loader format 1, 0x294AD0 32-bit format 1, 0x27DDA0 source reads, 0x27D440 write, table 0xFE881B |
+| `dumps/mixvoice-callback-tables.disasm.txt` | bucket-3 callbacks 0x279530/0x279E90/0x2799F0/0x27A330 and the second-table group, their window and sample passes, the 0x27EB90 table writers and callback calls, 0x27F790, and the 0x120/0x128 constants |
