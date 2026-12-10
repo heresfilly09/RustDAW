@@ -114,16 +114,18 @@ recovered at load time. The import *list* is still usable as an architecture map
 
 ## What is still unknown
 
-1. The vtable and interface of the object returned by `CreateFruityInstance`. Needs the
-   caller (`FL64.exe`) or a runtime dump on Windows.
+1. The vtable and interface of the object returned by `CreateFruityInstance`. Slot 0 is
+   known from `FL64.exe` (`03-host-shell.md` §6); the rest still needs a runtime dump or
+   the engine's VMT.
 2. Whether `.wd0` is keyed by the host, and what it holds (licence data or a code blob).
 3. The purpose of the obfuscated stubs in `.wd1`/`.wd3`: 873 functions, plus the entry point.
-4. Whether the `r8` struct passed to `CreateFruityInstance` is the host config record.
+4. The `r8` struct is the 0x38-byte host descriptor (`03-host-shell.md` §4). Only +8/+0xC
+   are read by the export; the other fields are host-side writes.
 
 ## Next steps in this subsystem
 
-1. Track the vtable stores in `CreateFruityInstance` (601 instructions; the object
-   construction is visible in the full listing).
+1. Slot 0 is read; next is the class VMT behind the engine singleton and the remaining
+   slots (open questions in `03-host-shell.md` §10).
 2. Enumerate every `mov [reg], <addr>` of a `.data` slot to find the singleton objects the
    host can touch.
-3. Ask for `FL64.exe` to read the caller side of the contract.
+3. Match the engine singleton's VMT against `rtti-classes.txt` to name its class.

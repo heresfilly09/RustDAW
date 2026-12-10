@@ -37,7 +37,7 @@ Dump: `dumps/host.triage.txt`.
 | Function | Role | Evidence |
 |----------|------|----------|
 | 0x30ed4 | PE entry | calls 0x31460, then jumps to 0x30d60 |
-| 0x30d60 | `WinMain`-style start | calls 0x7560 at 0x30e61; the command line arrives in `r8` |
+| 0x30d60 | start routine (inferred `WinMain`) | calls 0x7560 at 0x30e61; the command line arrives in `r8` |
 | 0x7560 | host startup | Media Foundation check, host descriptor, call 0x62a0 |
 | 0x62a0 | engine loader | selects, verifies and loads the engine; calls `CreateFruityInstance` |
 | 0x5d80 | engine probe | `LoadLibraryW`, `GetProcAddress("ShowEngineChoice")`, calls it |
@@ -47,7 +47,7 @@ Call chain:
 
 ```
 0x30ed4 entry
-  -> 0x31460 (C runtime init)
+  -> 0x31460 (runtime initialization, inferred)
   -> 0x30d60
      -> 0x7560
         -> 0x62a0
@@ -93,7 +93,7 @@ Foundation on Windows.
 | `+0x18` | rva 0x69710, `"FL Studio"` | host product name |
 | `+0x20` | rva 0x69820 (zero bytes) | empty string |
 | `+0x28` | rva 0x69820 | same empty string |
-| `+0x30` | rva 0x752f0 (`.data`) | 32 KB buffer; the loader writes the verified engine path here before the call |
+| `+0x30` | rva 0x752f0 (`.data`) | 32 KB ANSI buffer; the loader writes the verified engine path here before the call |
 
 The three thunks at 0x69cf0:
 
@@ -104,13 +104,15 @@ The three thunks at 0x69cf0:
 | 2 | 0x7540 | compares `rdx` with 2/1 and returns 0 or 1 based on `r8` |
 
 Their meaning is not yet known. What matters is that the *engine* stores this descriptor
-pointer in a global (rva 0x11d7fb0) and reads the dwords at +8 and +0xC as a version pair
-(1, 0). The 0x38-byte block is freed with `operator delete` after the engine call returns.
+pointer in a global (rva 0x11d7fb0) and reads the dwords at +8 and +0xC as a 1/0 tag, likely
+a version or format pair (not proven). The 0x38-byte block is freed with `operator delete`
+after the engine call returns.
 
-Field +0x30 is not a scratch pointer: it aliases the 0x8000-byte `.data` buffer at rva
-0x752f0 that 0x62a0 fills with the verified engine path at 0x6f05, just before calling
-`CreateFruityInstance`. So the engine receives its own path through the host descriptor,
-not as an extra argument.
+Field +0x30 is not scratch: it aliases the 0x8000-byte `.data` buffer at rva 0x752f0 that
+0x62a0 fills with the verified engine path at 0x6f05, just before calling
+`CreateFruityInstance`. The copy is a narrow `strcpy_s` (0x39840 copies bytes), so the
+buffer is ANSI. The descriptor is what reaches the engine; the export never reads +0x30,
+so the engine's use of the path is available but unproven.
 
 Engine side, from `dumps/export-createfruityinstance.disasm.txt`:
 
@@ -125,8 +127,8 @@ Engine side, from `dumps/export-createfruityinstance.disasm.txt`:
 
 ## 5. The `CreateFruityInstance` call
 
-At 0x6f05 the selected engine path is copied into a 0x8000-byte `.data` buffer (rva 0x752f0),
-then 0x62a0 resolves the only export:
+At 0x6f05 the selected engine path is copied into a 0x8000-byte ANSI `.data` buffer
+(rva 0x752f0), then 0x62a0 resolves the only export:
 
 ```
 0x6f11  lea rdx, "CreateFruityInstance"
@@ -203,20 +205,24 @@ signature-verification failure.
 ## 7. Engine selection, verification, load
 
 `0x62a0(host_descriptor, void **instance, HMODULE *module, std::wstring *arg4, std::wstring *arg5)`
-is the loader. Its first job is to turn the host directory into a concrete engine path:
+is the loader. `arg4`/`arg5` are wide strings; the path handed to the engine is a narrow
+copy. Its first job is to turn the host directory into a concrete engine path:
 
 1. If `arg4` is empty, it copies a default string from `.data` (set up during startup).
 2. It builds a candidate path, checks it with `GetFileAttributesW` (0x650a, 0x65ad).
 3. It calls 0x5d80 with the base directory and the candidate name. 0x5d80:
    - checks the base directory with `GetFileAttributesW`;
-   - appends the literal `"Builds\"` (0x69b58, 7 characters) and builds a path;
+   - appends `"Builds\"` (0x69b58, 7 wide characters) and builds that directory path for a
+     `GetFileAttributesW` check;
    - `LoadLibraryW` on the candidate (0x5f55);
    - `GetProcAddress(..., "ShowEngineChoice")` (0x5f7e);
-   - allocates a 0x8000-element buffer, prefills it with the `Builds\` path, calls
+   - allocates a 0x8000-byte buffer, prefills it with the narrow base directory, calls
      `ShowEngineChoice` (0x5fcd), and returns the resulting string;
-   - frees the probe library at 0x6140 before returning, on both success and failure.
-   The `"Builds\"` path is used for the `ShowEngineChoice` query only; the `LoadLibraryW`
-   at 0x5f55 loads the candidate name passed in `rdx`.
+   - frees the probe library at 0x6140 before returning, after a successful load, on both
+     success and post-load failure. Pre-load failures (0x5f3a, 0x5f42) return without
+     reaching the free.
+   `"Builds\"` is only used for the directory check; `ShowEngineChoice` receives the base
+   directory, and the `LoadLibraryW` at 0x5f55 loads the candidate name passed in `rdx`.
 4. `0x62a0` copies the returned path back into its local and verifies the file:
    - `WinVerifyTrust` at 0x685a, 0x68bd and 0x6e6a;
    - `CryptQueryObject` / `CryptMsgGetParam` / `CertFindCertificateInStore` /
@@ -225,16 +231,17 @@ is the loader. Its first job is to turn the host directory into a concrete engin
      0x6a75 and 0x6d07.
 5. On success it calls the helper at 0x4b60 at 0x6ec6 with `(path, HMODULE *module)`.
    0x4b60 loads the DLL and stores the HMODULE through its second argument.
-6. It copies the path into the `.data` buffer at 0x752f0 with `wcscpy_s` (size 0x8000) and
-   calls `GetProcAddress`. This is the same buffer that the host descriptor exposes at
+6. It copies the path into the `.data` buffer at 0x752f0 with a narrow `strcpy_s`
+   (size 0x8000; the source is the `std::string` local at rbp+0x110, not the wide string)
+   and calls `GetProcAddress`. This is the same buffer that the host descriptor exposes at
    +0x30 (section 4).
 7. Any verification failure sets `r15d = 0xFFFFFFFE` (0x6eb1), which the host reports as
    "Verification error".
 
 `0x5d80` also loads the candidate DLL before the signature check. That first load is the
-`ShowEngineChoice` probe; the probe library is freed at 0x6140 before 0x5d80 returns, on
-both success and failure, and the selected path is loaded again by 0x4b60. That second
-HMODULE is the one passed to `GetProcAddress`.
+`ShowEngineChoice` probe; the probe library is freed at 0x6140 before 0x5d80 returns, after
+a successful load, on both success and post-load failure, and the selected path is loaded
+again by 0x4b60. That second HMODULE is the one passed to `GetProcAddress`.
 
 ## 8. Imports and strings that define the host
 
@@ -262,10 +269,11 @@ Strings:
 | `Verification error` | 0x69c70 | error dialog title |
 | `https://support.image-line.com/redirect/kb_windows_media_feature_pack` | 0x69c38 | support link |
 
-The static initializer at 0x1030 copies the engine name into a global `UnicodeString`
-(rva 0x72c10) with the helper at 0x1900. The parallel initializer at 0x1000 sets up the
-ReWire path `System\Plugin\ReWire\FLReWire_x64.dll` (rva 0x72bf0). Neither is a runtime
-`LoadLibraryW` argument by itself; the loader uses the resolved path.
+The static initializer at 0x1030 copies the engine name into a global `std::wstring` object
+at rva 0x72c10 with the helper at 0x1900 (length at +0x10, capacity at +0x18, 16-bit NUL).
+The parallel initializer at 0x1000 sets up the ReWire path
+`System\Plugin\ReWire\FLReWire_x64.dll` in the `std::wstring` at rva 0x72bf0. Neither is a
+runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
 
 ## 9. What this means for RustDAW
 
@@ -274,10 +282,11 @@ ReWire path `System\Plugin\ReWire\FLReWire_x64.dll` (rva 0x72bf0). Neither is a 
   load, one export call, one virtual call.
 - The contract to preserve for a FL-compatible engine is:
   `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)`, where `host` is a 0x38-byte
-  record with a version pair at +8/+0xC, a product name at +0x18 and a 32 KB path buffer
+  record with a 1/0 tag at +8/+0xC, a product name at +0x18 and a 32 KB ANSI path buffer
   at +0x30, and `instance` is an object whose slot 0 is the application entry.
-- The object is the application, not a plugin or a document. The engine owns the window,
-  the message loop, and the lifetime; the host only waits and then unloads it.
+- The object is the application, not a plugin or a document. The engine owns the UI and
+the lifetime (its 78 forms are the UI surface in `00-triage.md` §6); the host only waits
+and then unloads it.
 - The signature check is anti-tamper around the engine DLL. It is not part of the API and
   should not be reproduced in RustDAW.
 - The Media Foundation check is a real runtime dependency of this engine build. RustDAW's
@@ -289,7 +298,8 @@ ReWire path `System\Plugin\ReWire\FLReWire_x64.dll` (rva 0x72bf0). Neither is a 
 1. The three host thunks at 0x7520/0x7530/0x7540: what interface do they implement, and
    when does the engine call them?
 2. `ShowEngineChoice`: is the returned string a path, a file name, or a build variant?
-   The `"Builds\"` prefix suggests a per-build subdirectory.
+   The `"Builds\"` directory is checked before the probe; how it relates to the returned
+   choice is open.
 3. The instance vtable beyond slot 0: number of slots, class name, and the rest of the
    engine API. Slot 0 is the only one the host calls.
 4. Why the host accepts status 2 as well as 0, and what produces 2.
