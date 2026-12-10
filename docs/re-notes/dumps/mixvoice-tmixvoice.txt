@@ -1,0 +1,16 @@
+self-pointer hits: 3699
+classes passing name + TTypeInfo checks: 3504
+rejected hits: 195
+with a parent in this image: 3503
+with virtual slots: 3050
+distinct units: 529
+
+class TMixVoice
+  class ref       0x920de8
+  instance size   688
+  parent          TObject
+  unit            Mixer.Voices
+  published props 0
+  type info       0x920e88
+  virtual slots   17
+  slots           0x9285e0, 0x924e90, 0x924ea0, 0x925430, 0x925190, 0x92ba00, 0x92ba20, 0x92bd10

@@ -19,8 +19,14 @@ The engine builds two 32-byte, 20-slot objects:
 The host calls A slot 0. A clears 0x11C60E8, calls W slot 0, then destroys A.
 W clears 0x11C60F0, calls 0xDC2790, destroys W, then tail-calls 0xDC2790. The
 host call returns after that chain finishes; the host then frees the descriptor
-and unloads the DLL. What 0xDC2790 does (application run or finalizer) is still
-open.
+and unloads the DLL. Slot 0 is a **teardown chain**, not the application entry.
+
+0xDC2790 is a finalizer. It invokes a callback at 0xE4F490 (which calls 0x525310
+with a string), resets globals
+(0xDC1120), frees list entries (0x126EA0, 0x126DF0), and frees a 502 x 10 global
+pointer table in 0xDC1CE0. The host makes no other run call, so the application
+must run during `CreateFruityInstance` and return on exit; slot 0 then frees the
+engine. This is a static inference; I did not run it.
 
 A slots 1-15 and 18-19 call W's matching slots. Slots 4, 16 and 17 do not. W
 slots 1-19 are its own methods (slot 19 is a bare `ret`), not forwarders. The
@@ -131,11 +137,13 @@ A clears 0x11C60E8, sees W = 0, skips W, and destroys A. Control returns to W,
 which calls 0xDC2790 and destroys W. W clears its own slot before the A check, so
 this does not recurse.
 
-`0xDC2790` uses the separate global at 0x11DC110 and calls UI/global cleanup
-helpers (0x5254E0, 0xDC1120, 0x4693F0, 0x46A9A0, 0x126EA0, 0x126DF0,
-0xDC1CE0). Its exact role is open: it may be the application run body or a
-finalizer. The entry is called twice by W slot 0 (once before Destroy, once by
-the tail jump), which is another open point.
+`0xDC2790` is a finalizer. It passes a two-qword callback record to 0x5254E0; the
+callback is 0xE4F490, which calls 0x525310 with a string. It calls the app object's +0x84 VMT slot
+0x20, resets globals in 0xDC1120, sets/clears two fields in 0x4693F0 and
+0x46A9A0, frees lists in 0x126EA0 and 0x126DF0, and frees the global pointer
+table in 0xDC1CE0. That table is 502 blocks of 10 pointers; each pointer is
+cleared and freed. The entry is called twice by W slot 0 (once before Destroy,
+once by the tail jump); why it is called twice is still open.
 
 ## 5. A's 20 slots call W
 
@@ -192,13 +200,44 @@ W slots 1-19 are its own methods; slot 19 is a bare `ret`. Entry points: 0xE5358
 0xE597F0, 0xE59810, 0xE538C0, 0xE59830. Their argument and return meanings
 are not read.
 
+### W method evidence
+
+| Slot | Entry | Inputs / evidence | Reading |
+|------|-------|-------------------|---------|
+| 0 | 0xE53530 | calls 0xDC2790 twice, destroys W | teardown |
+| 1 | 0xE53580 | `edx` 1-3, `r9d`; no calls; branches | selector/query, unresolved |
+| 2 | 0xE536D0 | calls 0x204F50, 0x205090, 0x207430, 0x24C10, 0x46AE80 | object creation, partial |
+| 3 | 0xE53770 | `edx==2`, global +0xA9, returns bool | capability query, partial |
+| 4 | 0xE53820 | string conversion; 0x12D60, 0x148E0 | unresolved |
+| 5 | 0xE53A00 | 191 insns; 0x41D390, 0xDCB300; consts 0xC/0x40 | unresolved |
+| 6 | 0xE58D90 | string conversion; 0x148E0, 0xDCB300 | unresolved |
+| 7 | 0xE58EF0 | four args; 0xDCB360 | unresolved |
+| 8 | 0xE58E20 | int/int, 0xFF; 0x3D710, 0xBE4090 | unresolved |
+| 9 | 0xE58FB0 | int; 0x23470; sets -1 | setter, partial |
+| 10 | 0xE59040 | int; writes two globals; calls with 9 | setter, partial |
+| 11 | 0xE59070 | float + ints; "Resynchronizing to %s" | audio resync, likely |
+| 12 | 0xE59390 | float; writes a double global | float setter, likely |
+| 13 | 0xE59410 | int; clamps; 0x910070 | setter, partial |
+| 14 | 0xE59480 | six args; 0xC660 | unresolved |
+| 15 | 0xE597D0 | no args; 0xE52530, 0x23980 | update, partial |
+| 16 | 0xE597F0 | no args; global + 0x232E0 | unresolved |
+| 17 | 0xE59810 | no args; global + 0x23980 | unresolved |
+| 18 | 0xE538C0 | string + flag; compares `.FLP` and `.ZIP` | file-type test, likely |
+| 19 | 0xE59830 | `ret` | no-op |
+
+0x23980, 0x232E0 and 0x23470 are import gates. 0xDCB300 and 0xDCB360 call
+VMT slots 0x88 and 0x98 on a global object. The evidence table is entry-point
+level; most names remain unknown.
+
 ## 6. Host contract
 
 `FL64.exe` uses only this much of the object:
 
 1. `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` returns 0 or 1 (the
-   host also accepts 2, not seen in the export) and writes the A pointer.
-2. `instance->vtable[0]()` with `rcx = instance`.
+   host also accepts 2, not seen in the export) and writes the A pointer. This is
+   the only call that can run the app; the host has no other run call. The app
+   lifetime is inside this call.
+2. `instance->vtable[0]()` with `rcx = instance`; this is the teardown chain.
 3. On return, free the host descriptor and `FreeLibrary(engine)`.
 
 The host never calls slots 1-19 and never touches the object again. The A slot 0
@@ -209,17 +248,18 @@ chain clears both slots and destroys both wrappers.
 - Model a facade and an implementation, not an application object plus a
   wrapper. A is the facade; W is the 20-method engine implementation. The host
   only sees A.
-- The host call is one-shot: it consumes A and W and returns after 0xDC2790.
-  In Rust, a consuming `run(self)` fits this shape better than a reusable
-  `start`/`stop` pair.
+- The host call is one-shot teardown: it consumes A and W and returns after
+  the finalizer 0xDC2790. The app lifetime is the `CreateFruityInstance` call,
+  not slot 0. In Rust, a consuming `run(self)` that returns on shutdown fits
+  this shape better than a reusable `start`/`stop` pair.
 - The 20-slot API is W's API, not a separate object's API. RustDAW can start
   with `run` and grow the methods behind it.
 - Do not model a "wide twin" from the names alone. A/W encoding is unproven.
 
 ## 8. Open questions
 
-1. What 0xDC2790 does (application run or finalizer), and why W slot 0 calls it
-   before Destroy and tail-calls it again after Destroy.
+1. Why W slot 0 calls the finalizer 0xDC2790 before Destroy and tail-calls it
+   again after Destroy. The second call may be a repeat cleanup.
 2. The class and role of the object at 0x11DC110 (0x141A520); A slot 4 and
    0xDC2790 use it.
 3. The semantics of W slots 1-19. Entry points are known.
@@ -251,3 +291,5 @@ Dumps:
 | `dumps/instance-globals.txt` | the two pointer tables and the four slots |
 | `dumps/instance-slots.disasm.txt` | all 20 `TFruityInstanceA` slots |
 | `dumps/instance-w-slots.disasm.txt` | `TFruityInstanceW` class table and slots |
+| `dumps/w-slot0-callees.disasm.txt` | 0xDC2790 and its cleanup callees |
+| `dumps/w-slots-analysis.txt` | W slot entry, string and call summary |
