@@ -70,9 +70,11 @@ The host calls `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/mixvoice-chan-sample.disasm.txt` | TChanWAVSample class record, 0x924820 `+0x0C` setter, 0xBE4570 channel init, 0x5CE5C0 constructor, 0x5CE0A0 record init, 0x928810 five-record copy loop, 0x5CE230 |
 | `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
 | `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |
+| `dumps/mixvoice-format1-trace.txt` | command-line render trace: 2-channel format-1 AudioClip source, `+0x48 = 3`, 0x27EB90 -> 0x27E3F0 |
 | `dumps/mixvoice-48-resolution.disasm.txt` | 0x2903C0 setter, 0x291EC0 empty 2/0, 0x87CAA0 loader format 1, 0x294AD0 32-bit format 1, 0x27DDA0 source reads, 0x27D440 write, table 0xFE881B |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
 | `tools/disasm_at.py` | capstone disassembly by RVA, gate resolution, string attribution |
+| `tools/trace-audioclip-source.py` | Frida trace of the AudioClip source, buffer shift, render entry and copy bodies; passes command-line render switches to the host |
 | `dumps/` | text output only; the module itself is tracked in `reference/` and the repository stays private |
 
 ## 3. Method, in order

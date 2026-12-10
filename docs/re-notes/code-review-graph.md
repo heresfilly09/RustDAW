@@ -69,14 +69,14 @@ flowchart LR
   clsinit["class-ref wrapper group (candidate)<br/>0x92BDE0 / 0x92BD80"]
   prep["0x27D440<br/>buffer prepare (candidate)"]
   alloc["+0x108 buffer<br/>0x27D270 allocation"]
-  shift["+0x48 frame shift<br/>table[format]+channels-1<br/>loaded stereo 3 / empty 2"]
+  shift["+0x48 frame shift<br/>table[format]+channels-1<br/>loaded 2ch format 1 -> 3 / empty 2"]
   aux["+0xF8 auxiliary object<br/>0x277F60 (candidate)"]
   fmt["+0xF0 copy callback table 0xFE6F08<br/>24 slots confirmed"]
   render["AudioClip slot 13<br/>0x926B90 render bridge<br/>role candidate"]
   bufmix["0x27EB90<br/>render dispatch/copy<br/>two-pass staging confirmed"]
   s16["0x27DFE0<br/>word-access copy<br/>read 0x27E07A / copy write 0x27E07F"]
   s32["0x27E1F0<br/>dword-access copy<br/>empty/default 2; read 0x27E288 / copy write 0x27E28C"]
-  s64["0x27E3F0<br/>qword-access copy<br/>candidate actual loaded 3; read 0x27E48C / copy write 0x27E490"]
+  s64["0x27E3F0<br/>qword-access copy<br/>loaded 2ch format 1, runtime-proven 4.8.2; read 0x27E48C / copy write 0x27E490"]
   slots["base slots 4-16<br/>6 ret, two 0.0, two 0, clear, mode, setup/cleanup"]
 
   base --> hybrid
@@ -226,24 +226,23 @@ flowchart LR
 | Bucket-3 helper bodies | open | 0x279657 (fraction table) and 0x27969B (window bridge) call load-time pointers whose on-disk slots land in `.wd0`, which is not code |
 | First audio-sample access | confirmed | source reads word 0x27E07A, dword 0x27E288, qword 0x27E48C; source-data writes 0x27E07F/0x27E28C/0x27E490; silence writes 0x27E05B/0x27E2AF/0x27E46B |
 | Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` pivot; pass 1 writes backwards from it, pass 2 forwards from `+0x110 + 1`; the two passes fill `[+0x108, +0x108 + 2*mode)` |
-| `+0x48` loaded stereo | candidate | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3 |
-| First loaded copy body | candidate | `+0x48 == 3` -> 0x27E3F0; read 0x27E48C, write 0x27E490 |
+| `+0x48` loaded stereo | confirmed (runtime) | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3. Command-line render trace: a 2-channel format-1 AudioClip source set 3 at 0x27DDA0 and 0x27EB90. `05-mixer-voices.md` 4.8.2, `dumps/mixvoice-format1-trace.txt` |
+| First loaded copy body | confirmed (runtime) | `+0x48 == 3` -> 0x27E3F0; read 0x27E48C, write 0x27E490. The qword body ran 200 times on the 2-channel format-1 render. `05-mixer-voices.md` 4.8.2, `dumps/mixvoice-format1-trace.txt` |
 | `+0x48` empty/default | candidate | 0x291EC0 calls 0x2903C0 with 2 channels, format 0; 0x27D47D stores 2 |
 | First empty/default body | candidate | `+0x48 == 2` -> 0x27E1F0; read 0x27E288, write 0x27E28C |
 | AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
-| Audio sample copy path | confirmed; loaded body candidate | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
+| Audio sample copy path | confirmed | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. The 2-channel format-1 render ran 0x27E3F0 (4.8.2). `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record and the `TChanWAVSample` send-source decode done; voice state in progress | `crates/rustdaw-mixer`: 78 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record and the `TChanWAVSample` send-source decode done; voice state in progress | `crates/rustdaw-mixer`: 79 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
-1. Trace a format-1 AudioClip source to confirm the 0x27E3F0 body at runtime. The source identity itself is confirmed; the sampler loader 0x87CAA0 is not used by the AudioClip path.
-2. The two bucket-3 helpers are load-time pointers into `.wd0`; a runtime trace of 0x11D8BD0 and 0x11DB388 could name them. The `+0xF8` vtable bodies are SDK-owned and stay unreadable.
-3. Give the `TResampler` constructor doubles at `+0x18`/`+0x20`/`+0x28`/`+0x30` a role, or leave them unnamed.
-4. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
-5. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
-6. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+1. The two bucket-3 helpers are load-time pointers into `.wd0`; a runtime trace of 0x11D8BD0 and 0x11DB388 could name them. The `+0xF8` vtable bodies are SDK-owned and stay unreadable.
+2. Give the `TResampler` constructor doubles at `+0x18`/`+0x20`/`+0x28`/`+0x30` a role, or leave them unnamed.
+3. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
+4. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
+5. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
 ## 6. How to update this graph
 
@@ -298,3 +297,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Decoded the bucket-3 `+0xF0` table reads: one stride-8 fraction and one stride-8 pointer per frame from index 0, split over two passes, with `count4*0x40` scratch. Corrected the 0x27F8FC call to the separate function 0x27F790 and added the table contract to the model. |
 | 2026-12-10 | Identified the `+0x2E8` object as a `TResampler` (class ref 0x278980, 352 bytes, unit `DSP_Resample`, parent `TElastiqueResampleSourceInputProvider`). 0x27D070 is its constructor; all six callers load `[0x2788B8]`. Added the class record and constructor defaults to the model. |
 | 2026-12-10 | Followed `+0x0C` to `[[+0x260]+0x330]` and identified the object as `TChanWAVSample` (class ref 0x5CE550, 0x498 bytes, unit `Instruments`, parent `TWAVSample`). 0xBE4570 creates it; 0x5CE5C0 fills five 0xA0-byte send sources at `+0x170`, which 0x5CE230 copies into the voice. Added the class record and send-source view to the model. |
+| 2026-12-10 | Ran a command-line render of a project with a 2-channel format-1 AudioClip source: 0x2903C0 set 2/1, 0x27DDA0 wrote `+0x48 = 3`, 0x27EB90 returned to 0x926C2B and 0x27E3F0 ran 200 times. Promoted the loaded shift and first loaded body to confirmed; added the trace dump and the 79th test. |

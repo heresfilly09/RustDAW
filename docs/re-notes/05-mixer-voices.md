@@ -499,7 +499,7 @@ only after the copy: 0x27EB90 calls its vtable `+0x20` before dispatch
 | +0x20 / +0x28 | double | constructor writes -1.0; roles open |
 | +0x30 | double | constructor writes 0.5; role open |
 | +0x40 | qword | source base read by all three copy bodies |
-| +0x48 | dword | frame-size shift; loaded stereo 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (empty path runtime-proven in 4.8.1, loaded path static) |
+| +0x48 | dword | frame-size shift; loaded 2-channel format 1 -> 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (loaded path runtime-proven in 4.8.2, empty path in 4.8.1) |
 | +0x50 / +0x58 | qword | valid-range bounds |
 | +0x60 / +0x68 | qword | loop start and end written by 0x27DDA0; the copy bodies read the low dwords |
 | +0x70 | dword | loop-wrap counter; the first-pass wrap budget |
@@ -578,13 +578,14 @@ The values are:
 
 | channels | format | table | `+0x48` | body |
 |----------|--------|-------|---------|------|
-| 2 | 1 | 2 | 3 | 0x27E3F0 (loaded 32-bit stereo; candidate actual) |
+| 2 | 1 | 2 | 3 | 0x27E3F0 (loaded 2-channel format 1; runtime-proven in 4.8.2) |
 | 2 | 0 | 1 | 2 | 0x27E1F0 (empty/default) |
 | 1 | 0 | 1 | 1 | 0x27DFE0 |
 | 1 | 1 | 2 | 2 | 0x27E1F0 |
 
-The formula and the loaded format-1 write are confirmed. The loaded body is
-still static-only: the trace below saw format 0 only.
+The formula and the loaded format-1 write are confirmed. Section 4.8.2
+closes the runtime gap: a rendered AudioClip voice with a 2-channel format-1
+source ran the qword body.
 
 #### 4.8.1 Runtime proof of the AudioClip source object
 
@@ -609,12 +610,52 @@ that 0x290030 initialises, 0x2903C0 configures and 0x27DDA0 copies from.
 The identity is confirmed for `TMixVoiceAudioClip`.
 
 0x87CAA0 and 0x294AD0 had zero hits: a playlist audio clip builds its source
-with 0x290030 and does not use the sampler loader path. Both traced sources
-were 2 channels, format 0, so the format-1 body 0x27E3F0 remains candidate.
+with 0x290030 and does not use the sampler loader path. Both sources in this
+interactive run were 2 channels, format 0. Section 4.8.2 gets format 1 from a
+rendered project, where the source is set before the voice is built.
 
 The same run hit 0x27D360 with mode 12 and read `+0xF0 = 0x2799F0`, the q16
 slot for two channels and plane 0 (`3*4 + 2*2 + 0 = 16`). This matches the
 table result in section 4.10.
+
+#### 4.8.2 Runtime proof of the format-1 body
+
+The host's command-line render switch `/R`, with `/Ewav` and `/F<folder>`,
+renders every project in a folder offline. The trace tool installed its hooks
+inside the engine load, before the render. The engine module is byte-identical
+to `reference/reference-engine.dll`; base 0x628A0000. The folder held one
+project. The render wrote a 3.5 MB WAV before the script killed the host at
+12 s.
+
+The first `TMixVoiceAudioClip` voice and the first render had this chain:
+
+| Hook | Observed |
+|------|----------|
+| 0x290030 return (sample object) | 0x0FF41EF0 |
+| 0x2903C0 on that object | 2 channels, format 0, shift 2 |
+| 0x2903C0 on that object, later | 2 channels, format 1, shift 3 |
+| 0x928D30 entry `[self+0x0C]` | 0x0FF41EF0, 2 channels, format 1 |
+| 0x27DDA0 source argument and `+0x48` | 0x0FF41EF0, 2/1; buffer 0x0C86B660, shift 3 |
+| 0x27EB90 first render `+0x48` | buffer 0x0C86B7E0, shift 3 |
+| 0x27EB90 return address | 0x926C2B |
+| 0x27E3F0 first call | buffer 0x0C86B7E0, frame 0, shift 3 |
+
+The render call came from 0x926C2B, the instruction after the AudioClip slot 13
+call at 0x926C26. The 12 s run logged 59 AudioClip constructors. All 59 sources
+were format 1: 45 had two channels and 14 had one channel. The 45 stereo
+setters wrote `+0x48 = 3`; the 14 mono setters wrote `+0x48 = 2`. The first 200
+render calls (the hook cap) were stereo: shift 3, and 0x27E3F0 ran 200 times
+with shift 3. The 14 mono voices did not appear in the 200 logged render calls;
+the cap hides any later mono render. Their shift-2 selection is the static
+0x27E1F0 case.
+
+The body is no longer static-only. The static dispatch at 0x27F880 reads the
+same `[buffer+0x48]` value that the `RENDER` hook read as 3, and the qword body
+executed 200 times. The loaded path is confirmed end to end: source setter,
+voice source, buffer shift, render entry and copy body.
+
+0x87CAA0 and 0x294AD0 had no hits in this render. The source was set through
+0x2903C0; the trace does not name the caller that chose format 1.
 
 ### 4.9 The per-frame copy body
 
@@ -1182,7 +1223,7 @@ Proven:
   0x87D57C. 0x294AD0 allocates 4 bytes per sample at 0x294E8E and keeps format
   1 at 0x294FB5-0x294FB8. For two channels, `+0x48 = 3`, selecting 0x27E3F0;
   read 0x27E48C, write 0x27E490. The source identity is runtime-proven
-  (4.8.1); the loaded format-1 body still needs a format-1 trace.
+  (4.8.1); the 2-channel format-1 body ran at runtime in 4.8.2.
 
 Open:
 
@@ -1202,9 +1243,6 @@ Open:
   but its public name is not recovered.
 - The `+0xF8` object's vtable +0x20 and +0x18 bodies. The object comes from a
   licensed time-stretch SDK, so the bodies are outside this image.
-- A runtime capture of a format-1 AudioClip source (`source+0x4C`/`source+0x4D`
-  at 0x27DDA0), or of `[buffer+0x48]` at 0x27F880, to prove the loaded
-  3 -> 0x27E3F0 body.
 - Whether the three copy widths are source formats, destination formats, or
   channel packing. The accesses and widths are proven; the format names are
   not.
@@ -1242,8 +1280,8 @@ Open:
 
 The crate has unit tests for the class/slot tables, the slot-8 reset, the
 documented initializer fields, the send/route records and the buffer geometry.
-The slot-15 factory, the shared bind helper, the full two-pass copy loop and
-the loaded format-1 body remain open.
+The slot-15 factory and the shared bind helper remain open. The loaded
+format-1 body is runtime-confirmed (4.8.2).
 
 ## 10. Reproduction
 
@@ -1296,9 +1334,15 @@ py -3 tools/xref.py "$ENGINE" callers 0x927100
 py -3 tools/xref.py "$ENGINE" callers 0x27F790
 py -3 tools/xref.py "$ENGINE" callers 0x928700
 py -3 tools/xref.py "$ENGINE" callers 0x928C00
+
+# Offline render trace (a folder with one project, installed host data):
+MSYS2_ARG_CONV_EXCL='*' py -3 tools/trace-audioclip-source.py --seconds 20 \
+  --host-arg /R --host-arg /Ewav --host-arg '/F<one-project-folder>'
 ```
 
-The Borer command lists 485 sites and no 0x92xxxx result. The `disp_refs.py`
+The render command needs a folder with one `.flp`; `/R` writes the WAV into
+that folder. On Windows, `MSYS2_ARG_CONV_EXCL='*'` keeps the `/R` and `/Ewav`
+slashes. The Borer command lists 485 sites and no 0x92xxxx result. The `disp_refs.py`
 command lists the two writes at 0x92873F and 0x928C3F plus the reads.
 
 Dumps:
@@ -1316,3 +1360,4 @@ Dumps:
 | `dumps/mixvoice-resampler-class.txt` | TResampler class record, class-ref slot 0x2788B8, constructor 0x27D070, six call sites, slot 0x27D580 |
 | `dumps/mixvoice-chan-sample.disasm.txt` | TChanWAVSample class record, 0x924820 `+0x0C` setter, 0xBE4570 channel init, 0x5CE5C0 constructor, 0x5CE0A0 record init, 0x928810 five-record copy loop, 0x5CE230 |
 | `dumps/mixvoice-callback-tables.disasm.txt` | bucket-3 callbacks 0x279530/0x279E90/0x2799F0/0x27A330/0x27BC70/0x27C8B0/0x27C2A0/0x27CEB0, the window and sample passes (0x279230/0x279290 mono, 0x2796F0/0x279750 stereo, 0x27B800/0x27BAF0 second table), the 0x27EB90 table writers and callback calls, 0x27F790, and the 0x120/0x128 constants |
+| `dumps/mixvoice-format1-trace.txt` | command-line render: an AudioClip voice with a 2-channel format-1 source set `+0x48 = 3`, called 0x27EB90 from 0x926C2B and ran 0x27E3F0 (200 hits) |

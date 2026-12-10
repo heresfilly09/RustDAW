@@ -98,7 +98,8 @@ pub enum CopyBody {
     Word,
     /// `[buffer+0x48] == 2`; 32-bit elements.
     Dword,
-    /// Any other shift; 64-bit elements. `3` is loaded 32-bit stereo.
+    /// Any other shift; 64-bit elements. `3` is a loaded 2-channel format-1
+    /// source; runtime-proven in `05-mixer-voices.md` 4.8.2.
     Qword,
 }
 
@@ -208,7 +209,8 @@ impl SampleSource {
         format: 0,
     };
 
-    /// The loaded stereo source: two channels, format 1.
+    /// The loaded stereo source: two channels, format 1. Runtime-proven by
+    /// the command-line render trace in `05-mixer-voices.md` 4.8.2.
     pub const LOADED_STEREO: Self = Self {
         channels: 2,
         format: 1,
@@ -909,6 +911,16 @@ mod tests {
         assert_eq!(SampleSource::LOADED_STEREO.frame_shift(), 3);
         assert_eq!(SampleSource::LOADED_STEREO.copy_body(), CopyBody::Qword);
         assert_eq!(SampleSource::LOADED_STEREO.copy_body().address(), 0x27E3F0);
+    }
+
+    #[test]
+    fn format_one_stereo_trace_uses_the_qword_body() {
+        // Command-line render (05-mixer-voices.md 4.8.2): a 2-channel
+        // format-1 AudioClip source wrote +0x48 = 3 and ran 0x27E3F0.
+        let trace = SampleSource::new(2, 1).unwrap();
+        assert_eq!(trace.frame_shift(), 3);
+        assert_eq!(trace.copy_body(), CopyBody::Qword);
+        assert_eq!(trace.copy_body().address(), 0x27E3F0);
     }
 
     #[test]
