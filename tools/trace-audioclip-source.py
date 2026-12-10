@@ -68,7 +68,7 @@ function install() {
     engine = findEngine();
     if (engine === null) return false;
     installed = true;
-    ev("ENGINE", { base: engine.base.toString(), name: engine.name });
+    ev("ENGINE", { base: engine.base.toString() });
     function rva(x) { return engine.base.add(x); }
 
     function u8(p, off) {
@@ -188,14 +188,6 @@ function install() {
         if (this.logged) ev("SRC_ALLOC_RET", { ret: ret.toString() });
     });
 
-    hook(0x294AD0, "src_alloc2", function (args) {
-        this.logged = capped("src_alloc2");
-        if (!this.logged) return;
-        ev("SRC_ALLOC2", { obj: args[0].toString() });
-    }, function (ret) {
-        if (this.logged) ev("SRC_ALLOC2_RET", { ret: ret.toString() });
-    });
-
     hook(0x27D360, "buf_setup", function (args) {
         this.logged = capped("buf_setup");
         if (!this.logged) return;
@@ -266,19 +258,10 @@ function hookLoader() {
     try {
         const ldr = globalExport("LdrLoadDll");
         Interceptor.attach(ldr, {
-            onEnter: function (args) {
-                this.name = null;
-                try {
-                    const u = args[2];
-                    const len = u.readU16();
-                    const buf = u.add(8).readPointer();
-                    this.name = buf.readUtf16String(len / 2);
-                } catch (e) { /* ignore */ }
-            },
             onLeave: function () {
-                if (this.name && this.name.toLowerCase().indexOf("flengine") !== -1) {
-                    install();
-                }
+                // install() returns at once after the first success; calling it
+                // after every load avoids matching the installed module name.
+                install();
             },
         });
     } catch (e) {
