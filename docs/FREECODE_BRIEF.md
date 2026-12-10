@@ -4,7 +4,7 @@
 
 You are building a **digital audio workstation (DAW) in Rust** — a feature-complete reproduction of an existing commercial pattern-based DAW. This is a reverse-engineering-driven project: you will use RE tools (borer, REA, craft-anything) to analyze the reference binary's architecture, algorithms, data structures, signal flow, keyboard shortcuts, UI layout, plugin implementations, and specialized tools — then reproduce each one faithfully in Rust.
 
-The goal is **functional parity**, not "inspired by." If the reference has a specific mixer routing quirk, an automation curve interpolation method, a particular way it handles PDC, or a sound engine behavior producers rely on — RE it and copy it.
+The goal is **functional parity**, not "inspired by." The reverse-engineered code is the **base** — not a reference you glance at and rewrite from scratch. Extract the actual algorithms, data structures, constants, and logic from the binary, then transliterate them into Rust as directly as possible. Preserve field layouts, magic numbers, slot indices, signal flow order, and behavioral quirks. If the reference does something a specific way, your Rust code does it the same way. You are porting decompiled logic, not reimagining it.
 
 The repo is at `C:\Users\user\RustDAW`. The README.md has the full component breakdown and progress tables. Update badge status as you complete components.
 
@@ -12,10 +12,10 @@ The repo is at `C:\Users\user\RustDAW`. The README.md has the full component bre
 
 For every component:
 
-1. **RE the reference binary** — use borer/REA to decompile the relevant subsystem. Map data structures, signal flow, algorithms, edge cases.
-2. **Document findings** — write a brief in `docs/re-notes/<component>.md` capturing what you found: struct layouts, function signatures, algorithm pseudocode, magic numbers, quirks.
-3. **Implement in Rust** — reproduce the behavior faithfully. Same algorithm, same edge-case handling, same user-facing behavior.
-4. **Verify** — test that your implementation matches the reference's behavior for the same inputs.
+1. **RE the reference binary** — use borer/REA to decompile the relevant subsystem. Extract the actual code: data structures, signal flow, algorithms, constants, edge cases.
+2. **Document findings** — write a brief in `docs/re-notes/<component>.md` with struct layouts, field offsets, function pseudocode, magic numbers, slot indices, and behavioral quirks.
+3. **Transliterate to Rust** — port the decompiled logic directly into Rust. Same algorithm, same field layout, same constants, same edge-case handling. The decompiled code IS the base — you are translating it, not rewriting from scratch. Use Rust idioms where they fit (enums, traits, ownership) but preserve the logic flow.
+4. **Verify** — test that your implementation matches the reference's behavior for the same inputs. Byte-level accuracy where possible.
 
 The reference binary to analyze: `FLEngine_x64.dll` and related binaries in the installation directory. Use `reverse-engineer-anything` skill, borer `load_binary`, REA `open_binary`, and craft-anything for investigation tracking.
 
