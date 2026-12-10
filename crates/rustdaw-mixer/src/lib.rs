@@ -8,12 +8,18 @@
 //! See `docs/re-notes/05-mixer-voices.md` and `code-review-graph.md`.
 
 pub mod layout;
+pub mod records;
+pub mod voice;
 
 pub use layout::{
     Slot, VoiceKind, BASE_SLOT_ADDRESSES, CLASS_REF_TMIXVOICE, CLASS_REF_TMIXVOICE_AUDIOCLIP,
     CLASS_REF_TMIXVOICE_AUTOMATIONCLIP, CLASS_REF_TMIXVOICE_GENPLUG, CLASS_REF_TMIXVOICE_HYBRID,
     SIZE_TMIXVOICE, SIZE_TMIXVOICE_AUDIOCLIP, SIZE_TMIXVOICE_AUTOMATIONCLIP,
     SIZE_TMIXVOICE_GENPLUG, SIZE_TMIXVOICE_HYBRID, SLOT_COUNT,
+};
+pub use records::{RouteRecord, SendRecord, SendSource, ROUTE_RECORD_SIZE, SEND_RECORD_COUNT};
+pub use voice::{
+    AudioClipInit, AutomationClipInit, GenPlugInit, HybridInit, MixVoice, AUTOMATION_MAX, NO_HANDLE,
 };
 
 use core::fmt;

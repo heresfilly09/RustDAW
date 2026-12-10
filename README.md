@@ -63,6 +63,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
 | Voice layout and slot map | ![Partial](https://img.shields.io/badge/-Partial-orange) | | `rustdaw-mixer`: five `Mixer.Voices` classes, sizes 688–960 bytes, 17 slots, class refs and safe raw-layout access |
+| Voice state and records | ![Partial](https://img.shields.io/badge/-Partial-orange) | | `MixVoice`: 13-field slot-8 reset, GenPlug/Hybrid/AudioClip/AutomationClip setup, five 0x24-byte send records, 0x30-byte route record, exact 0x5CE230 branch logic |
 | Channel strip (gain, pan, mute, solo) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Insert effect slots | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Per-channel FX chain |
 | Send/return routing | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Aux buses |
