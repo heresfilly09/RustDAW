@@ -68,9 +68,14 @@ flowchart LR
   clsinit["class-ref wrapper group (candidate)<br/>0x92BDE0 / 0x92BD80"]
   prep["0x27D440<br/>buffer prepare (candidate)"]
   alloc["+0x108 buffer<br/>0x27D270 allocation"]
+  shift["+0x48 frame shift<br/>table[format]+channels-1<br/>loaded stereo 3 / empty 2"]
   aux["+0xF8 auxiliary object<br/>0x277F60 (candidate)"]
   fmt["+0xF0 table 0xFE6F08<br/>entry role (candidate)"]
-  render["render loop<br/>open"]
+  render["AudioClip slot 13<br/>0x926B90 render bridge<br/>role candidate"]
+  bufmix["0x27EB90<br/>render dispatch/copy<br/>role candidate"]
+  s16["0x27DFE0<br/>word-access copy<br/>read 0x27E07A / copy write 0x27E07F"]
+  s32["0x27E1F0<br/>dword-access copy<br/>empty/default 2; read 0x27E288 / copy write 0x27E28C"]
+  s64["0x27E3F0<br/>qword-access copy<br/>candidate actual loaded 3; read 0x27E48C / copy write 0x27E490"]
   slots["base slots 4-16<br/>6 ret, two 0.0, two 0, clear, mode, setup/cleanup"]
 
   base --> hybrid
@@ -105,21 +110,31 @@ flowchart LR
   prep -->|"0x27D360"| cfg
   cfg -->|"0x27D270"| alloc
   cfg -->|"qword table"| fmt
+  prep -->|"0x27D47D writes [buf+0x48]"| shift
+  shift -->|"0x27EB90 reads it"| bufmix
   prep -->|"0x27D4F0 / 0x27D4C0"| aux
-  aux -.->|"next link; unproven"| render
-  fmt -.->|"next link; unproven"| render
+  audio -->|"slot 13 = 0x926B90"| render
+  render -->|"0x926C26 rcx=[self+0x2E8]"| bufmix
+  bufmix -->|"0x27EE55 / 0x27EEBE vtable+0x20 before dispatch"| aux
+  bufmix -->|"[buf+0x48] == 1; 0x27F893"| s16
+  bufmix -->|"[buf+0x48] == 2 (empty/default); 0x27F8A2"| s32
+  bufmix -->|"[buf+0x48] == 3 (loaded 32-bit stereo); 0x27F8B1"| s64
+  bufmix -->|"0x27F8FC call [buf+0xF0]"| fmt
+  render -->|"0x926E0D [buf+0xF8]; 0x926E27 vtable+0x18"| aux
 
   classDef confirmed fill:#d4edda,stroke:#2e7d32,color:#000
   classDef candidate fill:#fff3cd,stroke:#b26a00,color:#000
   classDef open fill:#f8d7da,stroke:#c62828,color:#000
-  class base,hybrid,gen,audio,auto,slot0,entry,rec,sends,slots,slot15h,slot15a,inst,alloc confirmed
-  class bind,handle,dest,buf,cfg,builder,clsinit,kind,prep,aux,fmt candidate
-  class render open
+  class base,hybrid,gen,audio,auto,slot0,entry,rec,sends,slots,slot15h,slot15a,inst,alloc,s16,s32,s64 confirmed
+  class bind,handle,dest,buf,cfg,builder,clsinit,kind,prep,shift,aux,fmt,render,bufmix candidate
 ```
 
-The five sends are the strongest new link to the mixer: five 0x24-byte records
-at `+0xA8`, each paired with an object at `[+0x0C]+0x170+i*0xA0`. The render
-loop itself is still open.
+The five sends are the strongest link to the mixer: five 0x24-byte records at
+`+0xA8`, each paired with an object at `[+0x0C]+0x170+i*0xA0`. The render path
+is now proven through the first sample copy: AudioClip slot 13 passes the
+`+0x2E8` buffer to 0x27EB90, which dispatches on `[buffer+0x48]` to
+0x27DFE0/0x27E1F0/0x27E3F0. The API names and the `+0xF0`/`+0xF8` roles remain
+candidate.
 
 Slot 15 first receives a class ref from the wrapper. 0x928700/0x928C00 call
 0x10320; 0x10320 calls VMT `-0x30` (0xF960), which allocates the class size,
@@ -132,8 +147,20 @@ proven; the object role is candidate.
 maintains the `+0x108` buffer, and selects a `+0xF0` table entry. 0x27D440
 prepares the buffer and creates or releases the `+0xF8` auxiliary object
 through 0x277F60; the create branch needs `+0x78`, and the release branch needs
-`+0xF8`. The bodies read here have no sample access; the render loop is still
-open at the `+0xF0`/`+0xF8` boundary.
+`+0xF8`. The sample copy lies past this boundary, but `+0xF8` is used on both sides:
+0x27EB90 calls its vtable `+0x20` before dispatch at 0x27EE55/0x27EEBE, and
+AudioClip slot 13 calls vtable `+0x18` after the copy at 0x926E27. 0x27EB90
+calls `[buffer+0xF0]` at 0x27F8FC. The roles of both pointers are still
+candidate.
+
+The loaded sample path derives `+0x48` as 3 for stereo. 0x87CAA0 sets format
+1 on the new sample object at 0x87CB5B/0x87CB95, and 0x294AD0 allocates 4-byte
+samples and keeps format 1 at 0x294E8E/0x294FB8. 0x27D440 then writes
+`[buffer+0x48]` at 0x27D47D, so the candidate actual first body is 0x27E3F0.
+The empty/default path 0x291EC0 uses 2 channels and format 0, giving 2 and
+selecting 0x27E1F0. AudioClip passes `[self+0x0C]` to 0x27DDA0, but that
+pointer is set outside the constructor, so the loaded body is candidate until
+a runtime trace proves the source identity.
 
 ## 3. Rust target
 
@@ -141,7 +168,7 @@ open at the `+0xF0`/`+0xF8` boundary.
 flowchart LR
   app["rustdaw-app<br/>main only"]
   engine["rustdaw-engine<br/>empty"]
-  mixer["rustdaw-mixer<br/>empty"]
+  mixer["rustdaw-mixer<br/>voice layout + state + records + buffer"]
   dsp["rustdaw-dsp<br/>empty"]
   seq["rustdaw-sequencer<br/>empty"]
   plugins["rustdaw-plugins<br/>empty"]
@@ -155,7 +182,9 @@ flowchart LR
   engine -.->|"planned"| plugins
 
   classDef grey fill:#e9ecef,stroke:#6c757d,color:#000
-  class app,engine,mixer,dsp,seq,plugins,ui grey
+  classDef partial fill:#fff3cd,stroke:#b26a00,color:#000
+  class app,engine,dsp,seq,plugins,ui grey
+  class mixer partial
 ```
 
 ## 4. Review ledger
@@ -176,19 +205,32 @@ flowchart LR
 | `+0x2E8` store | instance write confirmed; object role candidate | 0x92873F / 0x928C3F write the new instance; 0x27D070 result |
 | `0x27D070` object initializer | candidate | initializes `+0x18`/+0x20/+0x28/+0x30, `+0xB0`, `+0xE0`, `+0x100` | 
 | `0x27D360` buffer setup | confirmed | 0x27D270 allocates `+0x108`; 0x27D360 sets `+0xE8`/`+0xF0`; read bodies have no sample access |
-| `+0xF8` auxiliary object | candidate | created by 0x277F60 when `+0x78` is non-null; released when non-null |
-| `+0xF0` table entry | candidate | table 0xFE6F08, selected by mode and channel bytes |
-| Audio sample render loop | open | not in the bodies read |
+| `+0xF8` auxiliary object | candidate | created by 0x277F60 when `+0x78` is non-null; vtable +0x20 before dispatch, +0x18 after the copy |
+| `+0xF8` ordering | confirmed | 0x27EE55/0x27EEBE call +0x20 before 0x27F880 dispatch; 0x926E27 calls +0x18 after 0x27EB90 returns |
+| `+0xF0` table entry | candidate | table 0xFE6F08, selected by mode and channel bytes; called at 0x27F8FC |
+| AudioClip slot 13 -> 0x27EB90 | confirmed call path; slot role candidate | 0x926C26 passes `[self+0x2E8]`, output pointer and global count |
+| `0x27EB90` format dispatch | confirmed | 0x27F880: `[buffer+0x48]` 1/2/other -> 0x27DFE0/0x27E1F0/0x27E3F0 |
+| First audio-sample access | confirmed | source reads word 0x27E07A, dword 0x27E288, qword 0x27E48C; source-data writes 0x27E07F/0x27E28C/0x27E490; silence writes 0x27E05B/0x27E2AF/0x27E46B |
+| Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` backward write ceiling (not proven equal to allocation end); negated index writes backwards |
+| `+0x48` loaded stereo | candidate | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3 |
+| First loaded copy body | candidate | `+0x48 == 3` -> 0x27E3F0; read 0x27E48C, write 0x27E490 |
+| `+0x48` empty/default | candidate | 0x291EC0 calls 0x2903C0 with 2 channels, format 0; 0x27D47D stores 2 |
+| First empty/default body | candidate | `+0x48 == 2` -> 0x27E1F0; read 0x27E288, write 0x27E28C |
+| AudioClip source identity | open | 0x92908C reads `[self+0x0C]`; no static writer proves it is the 0x87CAA0-loaded object |
+| Audio sample copy path | branches confirmed; loaded body candidate | `05-mixer-voices.md` section 4.8, `dumps/mixvoice-render-samples.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust crates | empty | `crates/*/src/lib.rs` |
+| Rust mixer model | layout, records and copy selection done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 46 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
-1. Follow `+0xF0` and `+0xF8` into the render entry and the first sample access.
-2. Identify the class/role of the 0x27D070 object at `+0x2E8`.
-3. Follow `+0x0C` to the object that owns the five sends.
-4. Only then shape the Rust `MixVoice` boundary.
-5. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+1. Read the `+0xF0` callback target at 0x27F8FC and the `+0xF8` vtable +0x20/+0x18 bodies.
+2. Prove that AudioClip's `[self+0x0C]` is the object loaded through 0x87CAA0/0x294AD0, or capture its `+0x4C/+0x4D` at 0x27DDA0 runtime.
+3. Decode the 0x27EB90 rate/interpolation loop around the three copy bodies.
+4. Identify the class/role of the 0x27D070 object at `+0x2E8`.
+5. Follow `+0x0C` to the object that owns the five sends.
+6. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
+7. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
 ## 6. How to update this graph
 
@@ -231,3 +273,7 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Added the `borer-workspace` MCP entry and its direct handshake result. |
 | 2026-12-10 | Added the slot 15 `+0x2E8` writers and 0x27D070 initializer. |
 | 2026-12-10 | Proved slot 15 allocates a new voice instance before the store, and traced 0x27D360 to buffer setup without a render entry. |
+| 2026-12-10 | Added the AudioClip slot 13 -> 0x27EB90 render bridge, the three sample-copy bodies and the exact first sample reads/writes. |
+| 2026-12-10 | Corrected the `+0xF8` order: vtable +0x20 runs before sample dispatch, +0x18 after the copy; relabelled `+0x110` as a backward write ceiling. |
+| 2026-12-10 | Traced the loaded sample path: 0x87CAA0/0x294AD0 keep format 1, so stereo `+0x48` is 3 and the candidate actual first body is 0x27E3F0; empty/default 2 selects 0x27E1F0. |
+| 2026-12-10 | Matched the README badges to the crate: layout, records and copy selection done; voice state and buffer geometry in progress. `MixVoice::route` now keeps all 0x30 bytes. |
