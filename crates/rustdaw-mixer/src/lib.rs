@@ -9,6 +9,7 @@
 
 pub mod buffer;
 pub mod callback_tables;
+pub mod chan_sample;
 pub mod layout;
 pub mod records;
 pub mod resampler;
@@ -21,6 +22,10 @@ pub use buffer::{
 pub use callback_tables::{
     bucket3_callback, table_layout, Bucket3Callback, CallbackFrame, CallbackTables, TableLayout,
     BUCKET3_CALLBACKS,
+};
+pub use chan_sample::{
+    ChanWavSampleClass, SampleSends, CHAN_SEND_BASE, CHAN_SEND_COUNT, CHAN_SEND_END,
+    CHAN_SEND_STRIDE, CHAN_WAV_SAMPLE_CLASS, CHAN_WAV_SAMPLE_CLASS_REF, CHAN_WAV_SAMPLE_SIZE,
 };
 pub use layout::{
     Slot, VoiceKind, BASE_SLOT_ADDRESSES, CLASS_REF_TMIXVOICE, CLASS_REF_TMIXVOICE_AUDIOCLIP,

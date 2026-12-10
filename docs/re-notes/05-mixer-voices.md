@@ -168,9 +168,11 @@ Call order:
 8. Set `[self+0x228] = 1`, `[self+0x28] = 0`, `[self+0x2C] = 0`.
 9. Loop `i = 0..4`:
    `0x5CE230(&self+0xA8+0x24*i, [self+0x0C]+0x170+0xA0*i)`.
-   This initialises five send records.
+   This copies the five send records from the `TChanWAVSample` at `+0x0C`
+   (section 4.5.2).
 10. The source sets `[self+0x274] = 0x7FFFFFFE` only when `[self+0x228] == 0`,
-    `[[self+0x0C]+0x214] == 0` and `[self+0x1CC] == 0`. Step 8 just set
+    `[[self+0x0C]+0x214] == 0` and `[self+0x1CC] == 0`. `+0x214` is the gate
+    of send record 1. Step 8 just set
     `+0x228 = 1`, so this branch is not taken on this path.
 11. Set `[self+0x230] = 1 + ([self+0xD8] > 1)`, so the value is 1 or 2.
 12. Read the signed byte `tableA[owner+0x180]` at 0x110D694 and store it at
@@ -199,7 +201,8 @@ The body calls `TMixVoice` slot 0 through the gate at 0x17934B2 (target
 
 The body is 2,945 bytes and continues into clip setup. It is not fully read.
 It reads `[self+0x0C]` at 0x92908C and passes it to 0x27DDA0. Section 4.8.1
-proves this is the sample object initialised by 0x290030.
+proves this is the sample object; section 4.5.2 identifies its class as
+`TChanWAVSample`.
 
 ### 4.4 `TMixVoiceAutomationClip` slot 0 (0x928630)
 
@@ -303,6 +306,82 @@ callback and the `+0x140`/`+0x148` fraction and pointer tables all match that
 role. AudioClip slot 13 passes this object to 0x27EB90 as the
 render source, and 0x27D360 configures it. The 352-byte instance covers every
 documented field: the last one, the `+0x150` scratch pointer, ends at 0x158.
+
+### 4.5.2 The `+0x0C` object is a `TChanWAVSample`
+
+`+0x0C` is set while 0x924820 copies a voice descriptor into a new voice:
+
+```
+0x924863  rax = [descriptor+0x14]
+0x92486B  [voice+0x260] = rax          ; channel
+0x924899  rax = [voice+0x260]
+0x9248A0  rax = [rax+0x330]
+0x9248AB  [voice+0x0C] = rax           ; TChanWAVSample
+```
+
+The channel init 0xBE4570 releases the old pointer and creates the new one:
+
+```
+0xBE45A1  rcx = [channel+0x330]
+0xBE45A8  call 0xFAA0                  ; release
+0xBE45AD  rcx = qword [0x5CE488]       ; class ref 0x5CE550
+0xBE45B4  dl = 1
+0xBE45B6  call 0x5CE5C0                ; constructor
+0xBE45BF  [channel+0x330] = rax
+```
+
+RTTI reads class ref 0x5CE550 as:
+
+| Item | Value |
+|------|-------|
+| class | `TChanWAVSample` |
+| class ref | 0x5CE550 |
+| class-ref slot | 0x5CE488, a qword in `.text` |
+| instance size | 1176 (0x498) |
+| unit | `Instruments` |
+| parent | `TWAVSample` (0x28FED8) |
+| virtual slots | 3: 0x290400, 0x291550, 0x5CE860 |
+| constructor | 0x5CE5C0 |
+
+0x5CE5C0 calls 0x10320 when `dl != 0` at 0x5CE5E3, then calls
+0x290030(instance, 0) at 0x5CE5F3. It then loops `i = 0..4` at
+0x5CE5FF-0x5CE624:
+
+```
+rcx = instance + 0x170 + i*0xA0
+0x5CE0A0(rcx)                          ; init one send record
+```
+
+0x5CE0A0 writes the record header at `+0x00`, `+0x04` and `+0x0C`, the
+constants through `+0x34`, the `+0x78` field, and then calls 0x9CDE60. The
+last record ends at `0x170 + 5*0xA0 = 0x490`, eight bytes before the
+1176-byte instance end.
+
+After the loop, 0x5CE5C0 treats `+0x210` (record 1) as a sub-object: it sets
+a byte flag, writes `+0x250 = -101`, and calls 0x5CDE60. This second
+initialization overlaps record 1 and is not modeled; its role is open.
+
+Hybrid slot 0 copies each record into the voice:
+
+```
+0x928925  rax = [voice+0x0C]
+0x928929  r13 = rax + 0x170
+0x928932  i = 0
+0x928951  0x5CE230(voice+0xA8+i*0x24, r13+i*0xA0)
+0x928959  i += 1; if i != 5 repeat
+```
+
+0x5CE230 reads source `+0x00`, `+0x04`, `+0x0C`, `+0x58`, `+0x5C` and
+`+0x60`. The branch at 0x928968 reads `[r13+0xA4]`, which is send record 1
+plus 0x04, not a voice field. The five records at voice `+0xA8..+0x15B` are
+copies.
+
+Role: `TChanWAVSample` is the channel's WAV sample/source object and the
+owner of the five send records. AudioClip slot 0 passes the same pointer to
+0x27DDA0 for the source channels and format at `+0x4C`/`+0x4D`. The 4.8.1
+trace object was created by 0x290030, the base initializer inside 0x5CE5C0,
+but the trace did not read a class ref. The class identity above is static;
+a live class-ref read is still open.
 
 ### 4.6 0x27D360 is resampler configuration, not render
 
@@ -891,7 +970,7 @@ name means the value is observed but its role is not named.
 
 | Offset | Width | Observed use | Working name |
 |--------|-------|--------------|--------------|
-| +0x0C | qword | cleared by slot 8; Hybrid uses it as a pointer and reads `+0x170` and `+0x214` from it | channel/owner pointer (candidate) |
+| +0x0C | qword | cleared by slot 8; 0x9248AB sets it to `[[self+0x260]+0x330]`; Hybrid copies five sends from it; AudioClip passes it to 0x27DDA0 | `TChanWAVSample` pointer |
 | +0x14 | qword | slot 8 sets -1; 0x927100 stores the bind result; success is `!= -1` | bind handle |
 | +0x28 | dword | Hybrid sets 0 | |
 | +0x2C | dword | Hybrid sets 0 | |
@@ -902,7 +981,7 @@ name means the value is observed but its role is not named.
 | +0x8C | dword | slot 8 clears | |
 | +0xA0 | byte | channel count (1 or 2) for the callback index and the stretch argument | |
 | +0xA1 | byte | plane index (0 or 1) into the callback table | |
-| +0xA8..+0x15B | 5 x 0x24 | five send records filled by 0x5CE230 | send records |
+| +0xA8..+0x15B | 5 x 0x24 | five send records filled by 0x5CE230 from the sample at `+0x0C` | send records (copies) |
 | +0xB8 | qword | 0x27D4F0 reads dword +8 for the stretch rate argument | clock/sample |
 | +0xD8 | dword | Hybrid tests `> 1` to choose 1 or 2 for +0x230 | |
 | +0xE8 | dword | 0x27D360 stores the new mode | saved mode |
@@ -923,7 +1002,7 @@ name means the value is observed but its role is not named.
 | +0x23C | dword | slot 8 clears | |
 | +0x240 | byte | slot 8 sets 1 | |
 | +0x25C | dword | slot 8 clears | |
-| +0x260 | qword | cleared by slot 8; all constructors and slot 10 read it | owner/context pointer |
+| +0x260 | qword | cleared by slot 8; 0x92486B stores `[descriptor+0x14]`; all constructors and slot 10 read it | channel pointer (TChannel family) |
 | +0x274 | dword | Hybrid writes 0x7FFFFFFE on a branch not taken here | |
 | +0x278 | record | init uses `&+0x278` when +0x237 is 0 | |
 | +0x280 | float | init saves, replaces and restores it; converted to +0x6C | |
@@ -931,7 +1010,7 @@ name means the value is observed but its role is not named.
 | +0x2B0 | record >= 0x30 | 0x5774F0 writes defaults; 0x5CE230 fills part of it | send/route record |
 | +0x2E0 | dword | Hybrid/AudioClip set 0 | |
 | +0x2E4 | dword | Hybrid/AudioClip set 0 | |
-| +0x2E8 | qword | slot 15 allocates a new voice instance, stores a 0x27D070 result there; slot 0 reads and configures it | buffer/render object (candidate) |
+| +0x2E8 | qword | slot 15 allocates a new voice instance, stores a 0x27D070 result there; slot 0 reads and configures it | `TResampler` pointer |
 | +0x370 | dword | AutomationClip sets 0x7FFFFFFF | |
 | +0x374 | qword | AutomationClip sets 0 | |
 | +0x37C | double | AutomationClip stores the result of `[r13.vtable+0x28]` | |
@@ -945,7 +1024,18 @@ Fields of the object at `[self+0x260]` used here:
 | +0x180 | int | index for the two byte tables used by Hybrid |
 | +0x2D7 | byte | selector for the table at 0x12B1098 |
 | +0x2F0 | dword | Hybrid uses its sign and absolute value |
+| +0x330 | qword | `TChanWAVSample` created by 0xBE4570; the voice copies it to `+0x0C` |
 | +0x360 | qword | AutomationClip calls its `vtable+0x28` |
+| +0x794 | dword | 0x92496D reads it as the argument to 0x263B80 |
+
+Fields of the `TChanWAVSample` at `[self+0x0C]`:
+
+| Offset | Width | Use |
+|--------|-------|-----|
+| +0x4C | byte | channel count; 0x2903C0 writes it and 0x27DDA0 reads it |
+| +0x4D | byte | format code; same path |
+| +0x170..+0x48F | 5 x 0xA0 | send-source records; 0x5CE230 reads +0x00, +0x04, +0x0C, +0x58, +0x5C and +0x60 |
+| +0x490..+0x497 | 8 bytes | tail; role open |
 
 The record at `+0x2B0` is at least 0x30 bytes. 0x5774F0 writes seven dwords;
 0x5CE230 writes:
@@ -972,11 +1062,21 @@ The five send records at `+0xA8` are the same 0x24-byte shape.
 GenPlug:
   base slot 0 -> kind = 1 -> 0x927100 -> out = al
 
+Voice setup 0x924820:
+  [voice+0x260] = [descriptor+0x14]      ; channel
+  [voice+0x0C] = [channel+0x330]         ; TChanWAVSample
+
+Channel init 0xBE4570:
+  release [channel+0x330] -> 0x5CE5C0(class ref 0x5CE550)
+  -> [channel+0x330] = new TChanWAVSample
+  0x5CE5C0 -> 0x290030 base init
+  -> five 0x5CE0A0 records at +0x170 + i*0xA0
+
 Hybrid:
   base slot 0 -> 0x927100 -> [false: return] -> selected entry
   -> 0x5774F0 record defaults -> +0x2E8 config -> 0x27D360
-  -> five 0x5CE230 send records -> +0x230/+0x15C/+0x235
-  -> 0x2A0250 -> out = 1
+  -> five 0x5CE230 copies from TChanWAVSample +0x170
+  -> +0x230/+0x15C/+0x235 -> 0x2A0250 -> out = 1
 
 Hybrid/AudioClip slot 15:
   classref -> 0x10320 -> 0xF960/0xFB40 -> new voice instance
@@ -1025,7 +1125,17 @@ Proven:
 - The 17-slot table and every slot address in the matrix.
 - Base slots 4-16: six empty, two 0.0 returns, two 0 returns, one 13-field
   clear, one mode return, one setup/cleanup path.
-- The GenPlug and Hybrid slot-0 call order, including the five-send loop.
+- The GenPlug and Hybrid slot-0 call order, including the five-send copy loop.
+- The static path proves the object at `+0x0C` is a `TChanWAVSample`: class
+  ref 0x5CE550, 1176 bytes, unit `Instruments`, parent `TWAVSample`, three
+  virtual slots and constructor 0x5CE5C0. 0x9248AB sets it from
+  `[[+0x260]+0x330]`; the channel init 0xBE4570 creates that object; 0x5CE5C0
+  fills five 0xA0-byte records at `+0x170`; 0x170 + 5*0xA0 = 0x490, eight
+  bytes before the instance end.
+- The object at `+0x260` is channel-shaped: 0x924863 stores
+  `[descriptor+0x14]` and 0x92496D reads `+0x794`, inside the 0x798-byte
+  `TChannel`. The exact class may be `TChannel` or its `TPublicChannel`
+  descendant; no class ref was read.
 - The shared 0x927100 bind call order and its `+0x14` success test.
 - The table base 0x12B1098 and the selector at `owner+0x2D7`.
 - The 0x2B0 and 0x24-byte send record layouts.
@@ -1079,8 +1189,15 @@ Open:
 - The API names of slots 4-16. The table gives addresses and behaviour, not
   names.
 - The full field layout of the 688/760/960/920-byte objects.
-- What writes `+0x0C` and the rest of the bind record. The shown bodies read
-  them.
+- The exact class at `+0x260`: `TChannel` (0xBDDE58, 0x798 bytes) or
+  `TPublicChannel` (0xBDE1D8, 0x8A8 bytes). The field layout matches the
+  `TChannel` base, but no class ref was read.
+- A live class-ref read of `[channel+0x330]` or at the 0x5CE5C0 return. The
+  4.8.1 trace proves the object initializer, not the class.
+- What writes the rest of the bind record. `+0x0C` is proven in section 4.5.2.
+- The role of the eight-byte tail at sample `+0x490`, and the role of the five
+  records beyond the send label. The second initialization at `+0x210`
+  (0x5CDE60, `+0x250 = -101`) is also open.
 - The API name of the slot 15 factory/initializer. It runs on the new instance,
   but its public name is not recovered.
 - The `+0xF8` object's vtable +0x20 and +0x18 bodies. The object comes from a
@@ -1118,6 +1235,8 @@ Open:
   pad, and the `+0xF0` callback bucket/index selection.
 - `resampler`: the `TResampler` class record and the `0x27D070` constructor
   defaults.
+- `chan_sample`: the `TChanWAVSample` class record, the five `0xA0`-byte
+  send records at `+0x170`, and the copy into `HybridInit`.
 - `callback_tables`: the bucket-3 table contract: `table_layout`,
   `CallbackTables`, `BUCKET3_CALLBACKS` and the eight helper pairs.
 
@@ -1150,6 +1269,13 @@ py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D580 --count 40
 py -3 tools/rtti_map.py "$ENGINE" --class TResampler
 py -3 tools/rtti_map.py "$ENGINE" --class TElastiqueResampleSourceInputProvider
 py -3 tools/xref.py "$ENGINE" callers 0x27D070
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x924820 --count 120
+py -3 tools/disasm_at.py "$ENGINE" --rva 0xBE4570 --count 40
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x5CE5C0 --count 50
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x5CE0A0 --count 30
+py -3 tools/rtti_map.py "$ENGINE" --class TChanWAVSample
+py -3 tools/rtti_map.py "$ENGINE" --class TWAVSample
+py -3 tools/xref.py "$ENGINE" callers 0x5CE5C0
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D360 --count 80
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D270 --count 100
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D440 --count 80
@@ -1188,4 +1314,5 @@ Dumps:
 | `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |
 | `dumps/mixvoice-48-resolution.disasm.txt` | 0x2903C0 setter, 0x291EC0 empty 2/0, 0x87CAA0 loader format 1, 0x294AD0 32-bit format 1, 0x27DDA0 source reads, 0x27D440 write, table 0xFE881B |
 | `dumps/mixvoice-resampler-class.txt` | TResampler class record, class-ref slot 0x2788B8, constructor 0x27D070, six call sites, slot 0x27D580 |
+| `dumps/mixvoice-chan-sample.disasm.txt` | TChanWAVSample class record, 0x924820 `+0x0C` setter, 0xBE4570 channel init, 0x5CE5C0 constructor, 0x5CE0A0 record init, 0x928810 five-record copy loop, 0x5CE230 |
 | `dumps/mixvoice-callback-tables.disasm.txt` | bucket-3 callbacks 0x279530/0x279E90/0x2799F0/0x27A330/0x27BC70/0x27C8B0/0x27C2A0/0x27CEB0, the window and sample passes (0x279230/0x279290 mono, 0x2796F0/0x279750 stereo, 0x27B800/0x27BAF0 second table), the 0x27EB90 table writers and callback calls, 0x27F790, and the 0x120/0x128 constants |

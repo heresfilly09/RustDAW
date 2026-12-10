@@ -24,10 +24,11 @@ pub const AUTOMATION_MAX: i32 = 0x7FFF_FFFF;
 
 /// Documented voice field offsets.
 pub mod field {
-    /// Owner pointer. Candidate as a channel for the base class; confirmed as
-    /// the sample/source object for `TMixVoiceAudioClip`, where 0x92908C
-    /// passes it to 0x27DDA0.
-    pub const CHANNEL: usize = 0x0C;
+    /// `TChanWAVSample` pointer at `+0x0C`.
+    ///
+    /// `0x9248AB` sets it to `[[self+0x260]+0x330]`. The channel init
+    /// `0xBE4570` creates that object with class ref `0x5CE550`.
+    pub const SAMPLE: usize = 0x0C;
     /// Bind handle.
     pub const BIND_HANDLE: usize = 0x14;
     /// Hybrid clears this dword.
@@ -74,7 +75,7 @@ pub mod field {
     pub const B240: usize = 0x240;
     /// Slot 8 clears this dword.
     pub const D25C: usize = 0x25C;
-    /// Owner pointer.
+    /// Channel pointer at `+0x260` (TChannel family).
     pub const OWNER: usize = 0x260;
     /// Unused branch value.
     pub const D274: usize = 0x274;
@@ -118,10 +119,10 @@ pub struct GenPlugInit {
 /// Initial state for the documented part of `TMixVoiceHybrid` slot 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HybridInit {
-    /// Owner pointer at `+0x260`.
+    /// Channel pointer at `+0x260`.
     pub owner: u64,
-    /// Channel pointer at `+0x0C`.
-    pub channel: u64,
+    /// `TChanWAVSample` pointer at `+0x0C`.
+    pub sample: u64,
     /// Bind result at `+0x14`; `None` writes `-1`.
     pub bind_handle: Option<u64>,
     /// Selected entry at `+0x2A8`.
@@ -148,7 +149,7 @@ impl Default for HybridInit {
     fn default() -> Self {
         Self {
             owner: 0,
-            channel: 0,
+            sample: 0,
             bind_handle: None,
             selected_entry: 0,
             buffer_handle: 0,
@@ -180,15 +181,29 @@ impl HybridInit {
     pub fn apply_buffer_entry(&self, buffer: &mut Buffer) {
         buffer.set_entry_100(self.buffer_entry_value());
     }
+
+    /// Fill the five sends from the `TChanWAVSample` at `+0x0C`.
+    ///
+    /// Hybrid slot 0 reads the sample pointer at `0x928925` and copies
+    /// `sample+0x170+i*0xA0` into `self.sends[i]` through `0x5CE230`.
+    pub fn set_sends_from_sample(&mut self, sample: &[u8]) -> Result<(), MixerError> {
+        let sends =
+            crate::chan_sample::SampleSends::new(sample).ok_or(MixerError::BufferTooShort {
+                needed: crate::chan_sample::CHAN_SEND_END,
+                available: sample.len(),
+            })?;
+        self.sends = sends.records();
+        Ok(())
+    }
 }
 
 /// Initial state for the documented part of `TMixVoiceAudioClip` slot 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AudioClipInit {
-    /// Owner pointer at `+0x260`.
+    /// Channel pointer at `+0x260`.
     pub owner: u64,
-    /// Channel pointer at `+0x0C`.
-    pub channel: u64,
+    /// `TChanWAVSample` pointer at `+0x0C`.
+    pub sample: u64,
     /// Bind result at `+0x14`; `None` writes `-1`.
     pub bind_handle: Option<u64>,
     /// Selected entry at `+0x2A8`.
@@ -290,7 +305,7 @@ impl MixVoice {
     pub fn reset(&mut self) {
         self.put_u64(field::OWNER, 0);
         self.put_u64(field::BIND_HANDLE, NO_HANDLE);
-        self.put_u64(field::CHANNEL, 0);
+        self.put_u64(field::SAMPLE, 0);
         self.put_u32(field::D23C, 0);
         self.put_u64(field::Q208, 0);
         self.put_u8(field::B236, 0);
@@ -316,14 +331,14 @@ impl MixVoice {
         self.put_u64(field::BIND_HANDLE, handle.unwrap_or(NO_HANDLE));
     }
 
-    /// Owner pointer at `+0x260`.
+    /// Channel pointer at `+0x260`.
     pub fn owner(&self) -> u64 {
         self.get_u64(field::OWNER)
     }
 
-    /// Channel pointer at `+0x0C`.
-    pub fn channel(&self) -> u64 {
-        self.get_u64(field::CHANNEL)
+    /// `TChanWAVSample` pointer at `+0x0C`.
+    pub fn sample(&self) -> u64 {
+        self.get_u64(field::SAMPLE)
     }
 
     /// `TResampler` handle at `+0x2E8`.
@@ -415,7 +430,7 @@ impl MixVoice {
         self.require(VoiceKind::Hybrid)?;
         self.bytes.fill(0);
         self.put_u64(field::OWNER, init.owner);
-        self.put_u64(field::CHANNEL, init.channel);
+        self.put_u64(field::SAMPLE, init.sample);
         self.put_u64(field::SELECTED_ENTRY, init.selected_entry);
         self.put_u64(field::BUFFER, init.buffer_handle);
         self.put_u32(field::D2E0, 0);
@@ -442,7 +457,7 @@ impl MixVoice {
         self.require(VoiceKind::AudioClip)?;
         self.bytes.fill(0);
         self.put_u64(field::OWNER, init.owner);
-        self.put_u64(field::CHANNEL, init.channel);
+        self.put_u64(field::SAMPLE, init.sample);
         self.put_u64(field::SELECTED_ENTRY, init.selected_entry);
         self.put_u64(field::BUFFER, init.buffer_handle);
         self.put_u32(field::D2E0, 0);
@@ -565,7 +580,7 @@ mod tests {
         voice.reset();
         assert_eq!(voice.owner(), 0);
         assert_eq!(voice.bind_handle(), None);
-        assert_eq!(voice.channel(), 0);
+        assert_eq!(voice.sample(), 0);
         assert_eq!(voice.get_u32(field::D23C), 0);
         assert_eq!(voice.get_u64(field::Q208), 0);
         assert_eq!(voice.raw()[field::B236], 0);
@@ -616,7 +631,7 @@ mod tests {
         }); 5];
         let init = HybridInit {
             owner: 0x10,
-            channel: 0x20,
+            sample: 0x20,
             bind_handle: Some(0x30),
             selected_entry: 0x40,
             buffer_handle: 0x50,
@@ -630,7 +645,7 @@ mod tests {
         };
         voice.initialize_hybrid(init).unwrap();
         assert_eq!(voice.owner(), 0x10);
-        assert_eq!(voice.channel(), 0x20);
+        assert_eq!(voice.sample(), 0x20);
         assert_eq!(voice.bind_handle(), Some(0x30));
         assert_eq!(voice.selected_entry(), 0x40);
         assert_eq!(voice.buffer_handle(), Some(0x50));
@@ -767,5 +782,29 @@ mod tests {
         let mut voice = voice(VoiceKind::Hybrid);
         assert!(!voice.set_send(5, SendRecord::default()));
         assert!(voice.set_send(0, SendRecord::default()));
+    }
+
+    #[test]
+    fn hybrid_sends_copy_the_sample_records() {
+        let mut sample = vec![0u8; crate::chan_sample::CHAN_WAV_SAMPLE_SIZE];
+        let base = crate::chan_sample::CHAN_SEND_BASE;
+        sample[base] = 0x04;
+        sample[base + 0x5C..base + 0x60].copy_from_slice(&1i32.to_le_bytes());
+
+        let mut init = HybridInit::default();
+        init.set_sends_from_sample(&sample).unwrap();
+        assert_eq!(init.sends[0].state, 2);
+        assert_eq!(init.sends[0].gain, 1.0);
+        assert_eq!(init.sends[1].state, 1);
+        assert_eq!(init.sends[1].gain, 0.0);
+
+        let short = vec![0u8; crate::chan_sample::CHAN_SEND_END - 1];
+        assert_eq!(
+            init.set_sends_from_sample(&short),
+            Err(MixerError::BufferTooShort {
+                needed: crate::chan_sample::CHAN_SEND_END,
+                available: crate::chan_sample::CHAN_SEND_END - 1,
+            })
+        );
     }
 }
