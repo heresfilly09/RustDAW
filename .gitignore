@@ -1,4 +1,7 @@
 /target
+/.venv
+/.cache
+__pycache__/
 **/*.rs.bk
 *.pdb
 *.exe
@@ -11,3 +14,9 @@
 *.swo
 *~
 Cargo.lock
+
+# The reference module is third-party code. It is versioned only because the author chose
+# an analysis workflow that needs it here. This repository MUST stay private.
+/reference/*
+!/reference/README.md
+!/reference/*.dll

@@ -1,0 +1,124 @@
+# Module shell — packaging and hosting surface
+
+Scope: what `FLEngine_x64.dll` is as a module, not what it computes. Everything here is
+static evidence from the file in `reference/`.
+
+## Identity
+
+FL Studio 26.1.0.5530 engine, Image-Line, built 2026-07-02 14:07:12 UTC, x64 Delphi.
+Full table: `00-triage.md` section 1.
+
+The host loads one function, `CreateFruityInstance` at rva 0xf729d0:
+
+```
+0x00f729d0  55                   push rbp
+0x00f729d1  57                   push rdi
+0x00f729d2  56                   push rsi
+0x00f729d3  53                   push rbx
+0x00f729d4  48 81 ec f8 05 00 00 sub rsp, 0x5f8
+0x00f729db  48 8b ec             mov rbp, rsp
+...
+0x00f72a26  48 89 8d 20 06 00 00 mov [rbp + 0x620], rcx
+0x00f72a2d  48 89 95 28 06 00 00 mov [rbp + 0x628], rdx
+0x00f72a34  4c 89 85 30 06 00 00 mov [rbp + 0x630], r8
+0x00f72a3b  4c 89 8d 38 06 00 00 mov [rbp + 0x638], r9
+0x00f72a43  e8 9a 46 8e 00       call 0x1c570e2  ; .pdata -> thunk x1 to 0x263420
+```
+
+Facts read off the prologue:
+
+- 0x5f8 bytes of stack frame, `rbp` frame pointer. This is a Delphi procedure, not a C ABI
+  leaf.
+- All four Win64 argument registers are saved to locals before anything runs, so the
+  signature takes up to four arguments and keeps them.
+- The third argument (`r8`, saved at `[rbp+0x630]`) is dereferenced later as a pointer to a
+  struct with 32-bit fields at offsets 0 and 12 (`mov eax, [rax+8]`, `mov eax, [rax+0xc]`).
+  Candidate: a host-supplied configuration record.
+
+Full listing: `dumps/export-createfruityinstance.disasm.txt`.
+
+## Section layout
+
+14 sections. Three of them break the usual conventions and cost analysis time:
+
+| Section | Raw size | Flags | Role |
+|---------|----------|-------|------|
+| `.text` | 16,384,876 | XR | code, 57,582 functions |
+| `.pdata` | 2,467,840 | **XRW** | jump table of `e9 rel32` thunks, one per callee |
+| `.wd0` | 572,416 | R | entropy 8.00, encrypted or compressed, no code, not referenced yet |
+| `.wd1` | 654,336 | XR | 840 functions, obfuscated style |
+| `.wd2` | 6,656 | RW | small data |
+| `.wd3` | 1,715,200 | XR | 33 functions, obfuscated style, holds the exception directory |
+| `.rsrc` | 2,153,472 | R | 2 MB of UI resources |
+
+Consequences:
+
+1. **`.pdata` is not the unwind table.** The exception directory is at rva 0x19f1740, inside
+   `.wd3`, size 701,460 bytes = 58,455 entries of 12. The section named `.pdata` is
+   read/write/execute and holds a call gate for each function.
+2. **All internal calls are indirected.** Sampled 1,500 functions: 4,275 direct calls resolve
+   through one `jmp rel32` into `.text`, 19 go direct. A call graph needs one hop of
+   resolution, then it is ordinary code.
+3. **The entry point is not readable.** rva 0x1912516 disassembles as `syscall`, `pushfq`,
+   junk `movabs`, stack pointer relocation and `popfq` — a stub that hides its target.
+
+## Why the indirection exists
+
+Two plausible readings, neither confirmed:
+
+- Build-system choice: a fixed call gate per function lets a function be replaced or
+  hot-patched without relinking, and it defeats naive `call .text` graphs.
+- Protection: the gate table lives in a writable page, so entries can be rewritten at load.
+
+Not decided by evidence. It does not block analysis, because the gate is a plain relative
+jump with no state.
+
+## Import calls are scrambled
+
+The import descriptor table is intact: 24 modules, 740 symbols, each with a name and an
+OriginalFirstThunk list in `.wd3`. What is hidden is the *binding from call site to symbol*.
+
+- The loader IAT that the descriptors describe is at rva 0x18f8000 (`.wd2`).
+- 834 `jmp qword ptr [rip+...]` instructions point into `.idata`, not into that IAT.
+- Each of those `.idata` slots holds a pointer to another `.idata` address, and the bytes at
+  that address are high-entropy, not a hint/name record:
+
+```
+slot 0x15679d8 -> 0x15691c4 -> c4 91 56 01 00 00 00 00 | hint 24032, name <random bytes>
+```
+
+So import attribution by call site needs a resolver that runs on Windows, or the name table
+recovered at load time. The import *list* is still usable as an architecture map.
+
+## Layers recovered without reading code
+
+- **Object model.** Delphi RTTI strings give 166 unit/class pairs. Engine-relevant units:
+  `Voices` (`TMixVoice`, `TMixVoiceHybrid`, `TMixVoiceGenPlug`, `TMixVoiceAudioClip`,
+  `TMixVoiceAutomationClip`), `ChannelSamplePool`, `Channels`, `AutomationDelay`,
+  `AudioPlug` (`TBaseAudioPlugin`), `TCLAPPlugin`, `FlpLoad`, `Info` (`TPluginFileInfo`),
+  `MissingPluginsDlg`, `Recording`, `RenderWindow`, `TRenderIntf`, `Undo2`,
+  `WaveformCacheProcessor`, `SongStarter`, `CloudStorage`.
+- **UI surface.** 78 form names, from `main` and `toolbar` through `mixer`, `playlist`,
+  `pianoroll`, `stepseq`, `channelrack`, `browser`, `pluginform`, `prform` (piano roll base)
+  and the tool dialogs (`prquantizeform`, `prstrumform`, `prflipform`, ...). Published
+  control paths (`forms.<form>.<control>`) give widget names without touching the UI code.
+- **Command set.** `ShortcutsModule.EE<Name>Action` naming, 576 distinct strings. This is the
+  action list the shortcut map binds to.
+- **Field names.** Short length-prefixed literals include `volume`, `pan`, `mute`, `solo`,
+  `sendcount`, `sendlevel`, `name`, `index`, `color`, `selected`, `focused`.
+
+## What is still unknown
+
+1. The vtable and interface of the object returned by `CreateFruityInstance`. Needs the
+   caller (`FL64.exe`) or a runtime dump on Windows.
+2. Whether `.wd0` is keyed by the host, and what it holds (licence data or a code blob).
+3. The purpose of the obfuscated stubs in `.wd1`/`.wd3`: 873 functions, plus the entry point.
+4. Whether the `r8` struct passed to `CreateFruityInstance` is the host config record.
+
+## Next steps in this subsystem
+
+1. Track the vtable stores in `CreateFruityInstance` (it is 60+ instructions; the object
+   construction is visible in the full listing).
+2. Enumerate every `mov [reg], <addr>` of a `.data` slot to find the singleton objects the
+   host can touch.
+3. Ask for `FL64.exe` to read the caller side of the contract.
