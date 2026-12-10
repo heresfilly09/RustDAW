@@ -11,3 +11,6 @@
 *.swo
 *~
 Cargo.lock
+reference/Plugins/ 
+reference/VST2/ 
+reference/FL64.exe 
