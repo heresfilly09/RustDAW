@@ -1,0 +1,21 @@
+$$ RustDAW host-lifetime trace (cdb).
+$$ WARNING: FL64 26.1.0.5530 exits under cdb before create. This script does not
+$$ produce a trace for this build. Use tools/trace-host-lifetime-frida.py.
+$$ Breakpoints are host RVAs from docs/re-notes/03-host-shell.md.
+$$ CREATE_ENTRY is before CreateFruityInstance. CREATE_RETURN is after it.
+$$ SLOT0_CALL is before the teardown call. SLOT0_RETURN is after it.
+$$ Run this only through tools/trace-host-lifetime.ps1 -Run.
+
+.echo === RustDAW host lifetime trace ===
+.echo Close FL Studio to finish the trace.
+.echo CREATE_ENTRY  = FL64+0x6F37
+.echo CREATE_RETURN = FL64+0x6F39
+.echo SLOT0_CALL    = FL64+0x77B9
+.echo SLOT0_RETURN  = FL64+0x77BB
+
+bp FL64+0x6F37 ".echo [CREATE_ENTRY]; .time; g"
+bp FL64+0x6F39 ".echo [CREATE_RETURN]; .time; g"
+bp FL64+0x77B9 ".echo [SLOT0_CALL]; .time; g"
+bp FL64+0x77BB ".echo [SLOT0_RETURN]; .time; g"
+
+g

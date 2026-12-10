@@ -58,9 +58,8 @@ Call chain:
         -> instance->vtable[0]()
 ```
 
-`0x7560` returns 0 in every path. The only candidate for the app lifetime is the
-create call at 0x6F37. Slot 0 at 0x77B9 is teardown; the lifetime is unproven
-(section 6).
+`0x7560` returns 0 in every path. The create call at 0x6F37 is the app lifetime;
+the Frida trace confirmed it (section 6). Slot 0 at 0x77B9 is teardown.
 
 ## 3. Media Foundation gate
 
@@ -203,9 +202,10 @@ entry. The object is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the A slot
 destroys A. W calls 0xDC2790, destroys W, and tail-calls 0xDC2790. 0xDC2790 is a
 finalizer: it resets globals and frees lists and a 502 x 10 pointer table.
 
-The host has no other run call. Create is the only place the app can run, but this
-does not prove it: the engine could start a thread and return. The lifetime is
-unproven; I did not observe it. Slot 0 is teardown. After it returns, the host calls `FreeLibrary`
+The host has no other run call. A Frida trace shows create blocked for 11.1 s
+while the window was open; after `WM_CLOSE`, it returned 0, A slot 0 ran, and the
+process exited. The lifetime is inside create for this build. Slot 0 is teardown.
+After it returns, the host calls `FreeLibrary`
 on the engine HMODULE (0x77bb-0x77c4), frees the descriptor, and exits 0. See
 `04-engine-instance.md`.
 
@@ -294,7 +294,7 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
   `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)`, where `host` is a 0x38-byte
   record with a 1/0 tag at +8/+0xC, a product name at +0x18 and a 32 KB ANSI path buffer
   at +0x30, and `instance` is the A object; slot 0 is teardown. The app lifetime is
-  probably inside create, but it is unproven.
+  inside create; the Frida trace confirmed it for this build.
 - The returned object (`TFruityInstanceA`) is the host's handle to the engine, not a
   plugin or a document. The engine owns the UI (its 78 forms are the UI surface in
   `00-triage.md` §6). The host has no other wait; it calls slot 0 and unloads.

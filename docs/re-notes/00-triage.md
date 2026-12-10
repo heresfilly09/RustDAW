@@ -59,6 +59,8 @@ The host calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/w-slot0-callees.disasm.txt` | 0xDC2790 and its cleanup callees |
 | `dumps/w-slots-analysis.txt` | W slot entry, string and call summary |
 | `dumps/w-slots-full.disasm.txt` | recursive bodies for W slots 1, 2, 5, 15, 18 |
+| `dumps/w-slots-unresolved.disasm.txt` | recursive bodies for W slots 4, 6, 7, 8, 14, 16, 17 |
+| `dumps/lifetime-trace-frida.jsonl` | runtime trace: create, A slot 0, process exit |
 | `dumps/mixvoice-classes.txt` | five `Mixer.Voices` class records and slot lists |
 | `dumps/mixvoice-bodies.disasm.txt` | base slots 0-3 and two subclass slot-0 bodies |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
@@ -162,8 +164,8 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
    (unit `FL_Instance`, parent `TFruityComInstance`), 20 slots. 0x11C60F0 holds the
    `TFruityInstanceW` implementation. A slot 0 hands off to W slot 0 and frees both
    wrappers; the exact chain and slot map are in `04-engine-instance.md`. This is the
-   teardown. Create is the only place the app can run, but the lifetime is unproven.
-   The export returns A.
+   teardown. A Frida trace confirms create blocks until the FL window closes; the
+   lifetime is inside create for this build. The export returns A.
 
 ## 6. Subsystem map — evidence status
 
@@ -205,7 +207,7 @@ but the behaviour is unread. Unknown means nothing yet.
 | `objdump` (GNU binutils) | ready |
 | Rust toolchain 1.100.1 | ready |
 | radare2 / Ghidra / IDA / borer / REA | **not present** — no decompiler, only disassembly |
-| Runtime probing | possible on this Windows machine; not used yet |
+| Runtime probing | used for the host lifetime trace (Frida, one run); cdb cannot trace FL64 because it exits under cdb |
 
 Consequence: no pseudocode. Every finding has to come from disassembly, strings, and
 structure. That is slower per function and it sets the cost of the whole plan.

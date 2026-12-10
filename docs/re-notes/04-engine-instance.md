@@ -24,10 +24,12 @@ and unloads the DLL. Slot 0 is a **teardown chain**, not the application entry.
 0xDC2790 is a finalizer. It invokes a callback at 0xE4F490 (which calls 0x525310
 with a string), resets globals
 (0xDC1120), frees list entries (0x126EA0, 0x126DF0), and frees a 502 x 10 global
-pointer table in 0xDC1CE0. The host makes no other run call. Create is the only place the app can run, but
-this is not proof: the engine could start a thread and return. The lifetime is
-**unproven**; I did not observe it at runtime. What is proven: slot 0 is teardown,
+pointer table in 0xDC1CE0. A Frida trace of this build shows the create call blocking until the FL window
+closes: `CREATE_ENTRY`, the window open, no return for 11.1 s; after `WM_CLOSE`,
+create returned 0, A slot 0 ran for 1.09 s, and the process exited. This verifies
+the lifetime for this run. The host makes no other run call; slot 0 is teardown,
 the host calls it once, and a direct-call scan finds 0xDC2790 only from W slot 0.
+Log: `dumps/lifetime-trace-frida.jsonl`.
 
 A slots 1-15 and 18-19 call W's matching slots. Slots 4, 16 and 17 do not. W
 slots 1-19 are its own methods (slot 19 is a bare `ret`), not forwarders. The
@@ -213,30 +215,30 @@ are not read.
 | 1 | 0xE53580 | selectors 0-5, `r9d`; writes global flags; 89 reachable, 87 in function, 8 calls | option switch, partial |
 | 2 | 0xE536D0 | 31 insns, 6 calls; creates a local object; stores it at global +0xD4 | create/register object, partial |
 | 3 | 0xE53770 | handles `edx` 1/2; call 0x45BBA0; returns 0 or -1 | flag query, partial |
-| 4 | 0xE53820 | string conversion; 0x12D60, 0x148E0 | unresolved |
+| 4 | 0xE53820 | `rdx` string + `r8d` flags; calls 0x84192/0x77152; VMT +0x40 on `[[0x11DC110]+0x10]`; returns 0/-1 | string dispatch (behavior; API name unproven) |
 | 5 | 0xE53A00 | 3,386 reachable insns, 318 calls; largest method | initializer, partial |
-| 6 | 0xE58D90 | string conversion; 0x148E0, 0xDCB300 | unresolved |
-| 7 | 0xE58EF0 | four args; 0xDCB360 | unresolved |
-| 8 | 0xE58E20 | int/int, 0xFF; 0x3D710, 0xBE4090 | unresolved |
+| 6 | 0xE58D90 | `rdx` string + `r8d`; calls 0xDCB300, 0xDD6DB0; returns 0/-1 | unprovable: 0xDD6DB0 unnamed; no literal |
+| 7 | 0xE58EF0 | `edx` selector, `r8d`, `r9d` flags; calls 0xDCB360; branches on `edx+3` | unprovable: callee/VM slot unnamed |
+| 8 | 0xE58E20 | `edx==0`, `r8d` index; count at `[obj+0x10]`; VMT +0x68; output string | indexed string getter (behavior; API name unproven) |
 | 9 | 0xE58FB0 | int; 0x23470; sets -1 | integer setter, partial |
 | 10 | 0xE59040 | int; writes two globals; calls with 9 | integer setter, partial |
 | 11 | 0xE59070 | float + ints; "Resynchronizing to %s" | resync notice, partial |
 | 12 | 0xE59390 | float; writes a double global | double setter, partial |
 | 13 | 0xE59410 | int; clamps; 0x910070 | int clamp setter, partial |
-| 14 | 0xE59480 | six args; 0xC660 | unresolved |
+| 14 | 0xE59480 | 234 reachable insns, 12 calls; `xmm2/1,000,000`; array loop stride 0x28F; second divisor at 0x11D9F70 is obfuscated | unprovable: time/array update; no symbol |
 | 15 | 0xE597D0 | 6 insns; 0xE52530, 0x23980 | timer update, partial |
-| 16 | 0xE597F0 | no args; global + 0x232E0 | unresolved |
-| 17 | 0xE59810 | no args; global + 0x23980 | unresolved |
+| 16 | 0xE597F0 | 6 insns; `[global]` to gate 0x232E0; no other state | unprovable: import name hidden |
+| 17 | 0xE59810 | 6 insns; `[global]` to gate 0x23980; no other state | unprovable: import name hidden |
 | 18 | 0xE538C0 | 57 insns, 9 calls; compares `.FLP` and `.ZIP` | project-file test, partial |
 | 19 | 0xE59830 | `ret` | no-op |
 
-All 20 rows (slot 0 plus W slots 1-19) are present. Slots 4, 6, 7, 8, 14, 16
-and 17 remain unresolved by name; the table shows what is proven, not a guessed
-label.
+All 20 rows (slot 0 plus W slots 1-19) are present. Slots 4 and 8 have behavior
+names, not API symbols; 6, 7, 14, 16 and 17 are marked unprovable with the exact
+evidence. No slot is blank.
 
 0x23980, 0x232E0 and 0x23470 are import gates. 0xDCB300 and 0xDCB360 call
 VMT slots 0x88 and 0x98 on a global object. The evidence table is entry-point
-level; most names remain unknown.
+and behavior level; five methods remain unprovable.
 
 ## 6. Host contract
 
@@ -244,9 +246,8 @@ level; most names remain unknown.
 
 1. `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` returns 0 or 1 (the
    host also accepts 2, not seen in the export) and writes the A pointer. This is
-   the only call that can run the app; the host has no other run call. The
-   lifetime is unproven: it may be inside this call, or in a thread the engine
-   starts. No runtime trace yet.
+   the only call that can run the app; the host has no other run call. The Frida
+   trace shows it blocks until the window closes, then returns 0.
 2. `instance->vtable[0]()` with `rcx = instance`; this is the teardown chain.
 3. On return, free the host descriptor and `FreeLibrary(engine)`.
 
@@ -258,7 +259,11 @@ chain clears both slots and destroys both wrappers.
 | Host calls create once | proven | 0x6F37, the only `CreateFruityInstance` call |
 | Host calls slot 0 once | proven | 0x77B9, then `FreeLibrary` |
 | Slot 0 is teardown | proven | 0xDC2790's only direct caller is 0xE53561 in W slot 0 |
-| App lifetime is inside create | **unproven** | no other host run call; not observed at runtime |
+| App lifetime is inside create | **verified (one run)** | Frida trace: no return for 11.1 s; returned 0 after `WM_CLOSE`; then A slot 0; log in `dumps/lifetime-trace-frida.jsonl` |
+
+Runtime trace: `trace-host-lifetime.md`. The Frida log records create and A slot
+0. Window state came from PowerShell `Get-Process`; the JSONL log does not
+contain window events. One run only.
 
 ## 7. What this means for RustDAW
 
@@ -266,9 +271,8 @@ chain clears both slots and destroys both wrappers.
   wrapper. A is the facade; W is the 20-method engine implementation. The host
   only sees A.
 - The host call is one-shot teardown: it consumes A and W and returns after
-  the finalizer 0xDC2790. Slot 0 is not the run entry. If create blocks until
-  exit, a consuming `run(self)` fits; keep `run`/`stop` separate until a runtime
-  trace proves the lifetime.
+  the finalizer 0xDC2790. Slot 0 is not the run entry. Create blocks until the
+  window closes (verified); a consuming `run(self)` fits this shape.
 - The 20-slot API is W's API, not a separate object's API. RustDAW can start
   with `run` and grow the methods behind it.
 - Do not model a "wide twin" from the names alone. A/W encoding is unproven.
@@ -283,8 +287,8 @@ chain clears both slots and destroys both wrappers.
 4. Whether A/W is an ANSI/wide split or a facade/implementation split only.
 5. Whether the 0x11C60E8 / 0x11C60F0 slots can be non-null in a normal run, and
    what the qwords at 0x11C60F8 / 0x11C6100 are (0x1252CFC / 0x1252D14).
-6. Runtime trace to prove the app lifetime: break at host 0x6F37 (create) and
-   0x77B9 (slot 0), and see whether the UI is up before 0x77B9. Not run yet.
+6. Resolved by the Frida trace: create blocked for 11.1 s, returned 0 after
+   `WM_CLOSE`, then A slot 0 ran. The lifetime is inside create for this build.
 
 ## 9. Verification
 
@@ -313,3 +317,5 @@ Dumps:
 | `dumps/w-slot0-callees.disasm.txt` | 0xDC2790 and its cleanup callees |
 | `dumps/w-slots-analysis.txt` | W slot entry, string and call summary |
 | `dumps/w-slots-full.disasm.txt` | recursive bodies for W slots 1, 2, 5, 15, 18 |
+| `dumps/w-slots-unresolved.disasm.txt` | recursive bodies for W slots 4, 6, 7, 8, 14, 16, 17 |
+| `dumps/lifetime-trace-frida.jsonl` | runtime trace: create, A slot 0, process exit |
