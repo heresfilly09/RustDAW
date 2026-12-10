@@ -44,6 +44,10 @@ pub const OUTPUT_TABLE_END: usize = 0x148;
 pub const OUTPUT_TABLE_CURSOR: usize = 0x150;
 /// Byte offset of the callback pointer.
 pub const CALLBACK_F0: usize = 0xF0;
+/// Byte offset of the stretch settings/source handle.
+pub const STRETCH_78: usize = 0x78;
+/// Highest allocation mode written by the callback selection.
+pub const MAX_ALLOCATION_MODE: i32 = 0x200;
 /// Byte offset of the auxiliary object.
 pub const AUXILIARY_F8: usize = 0xF8;
 
@@ -120,6 +124,38 @@ impl CopyBody {
             Self::Qword => 0x27E46B,
         }
     }
+}
+
+/// Mode bucket chosen by `0x27D360`, with the mode passed to allocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallbackBucket {
+    /// One for mode < 3, two for mode == 3, three above.
+    pub bucket: u8,
+    /// Value passed to `0x27D270`: 1, 3, or the mode capped at 0x200.
+    pub mode: i32,
+}
+
+/// Select the `+0xF0` bucket with the `0x27D360` branches.
+pub const fn callback_bucket(mode: i32) -> CallbackBucket {
+    match mode {
+        ..=2 => CallbackBucket { bucket: 1, mode: 1 },
+        3 => CallbackBucket { bucket: 2, mode: 3 },
+        _ => CallbackBucket {
+            bucket: 3,
+            mode: if mode > MAX_ALLOCATION_MODE {
+                MAX_ALLOCATION_MODE
+            } else {
+                mode
+            },
+        },
+    }
+}
+
+/// Qword index into a `+0xF0` table: `bucket * 4 + channels * 2 + plane`.
+///
+/// `channels` is the count stored at `+0xA0` (1 or 2), not a zero-based index.
+pub const fn callback_index(bucket: u8, channels: u8, plane: u8) -> usize {
+    bucket as usize * 4 + channels as usize * 2 + plane as usize
 }
 
 /// Source metadata at `source+0x4C` and `source+0x4D`.
@@ -406,6 +442,11 @@ impl Buffer {
     /// Callback pointer at `+0xF0`.
     pub fn callback(&self) -> u64 {
         self.get_u64(CALLBACK_F0)
+    }
+
+    /// True when `+0x78` is non-zero, the gate for the `+0xF8` stretch object.
+    pub fn has_stretch(&self) -> bool {
+        self.get_u64(STRETCH_78) != 0
     }
 
     /// Auxiliary object at `+0xF8`.
@@ -799,6 +840,37 @@ mod tests {
         let copy = FrameCopy::new(CopyBody::Word, true);
         copy.copy_frame(&source, 1, 0, 3, &mut output, 0).unwrap();
         assert_eq!(output, [22, 0]);
+    }
+
+    #[test]
+    fn callback_bucket_follows_27d360() {
+        assert_eq!(callback_bucket(1), CallbackBucket { bucket: 1, mode: 1 });
+        assert_eq!(callback_bucket(2), CallbackBucket { bucket: 1, mode: 1 });
+        assert_eq!(callback_bucket(3), CallbackBucket { bucket: 2, mode: 3 });
+        assert_eq!(callback_bucket(4), CallbackBucket { bucket: 3, mode: 4 });
+        assert_eq!(
+            callback_bucket(0x300),
+            CallbackBucket {
+                bucket: 3,
+                mode: 0x200
+            }
+        );
+    }
+
+    #[test]
+    fn callback_index_uses_the_documented_strides() {
+        assert_eq!(callback_index(1, 1, 0), 6);
+        assert_eq!(callback_index(1, 2, 1), 9);
+        assert_eq!(callback_index(2, 2, 0), 12);
+        assert_eq!(callback_index(3, 2, 1), 17);
+    }
+
+    #[test]
+    fn stretch_gate_reads_offset_78() {
+        let mut buffer = Buffer::new();
+        assert!(!buffer.has_stretch());
+        buffer.raw_mut()[STRETCH_78] = 1;
+        assert!(buffer.has_stretch());
     }
 
     #[test]

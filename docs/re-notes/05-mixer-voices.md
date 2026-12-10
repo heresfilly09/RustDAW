@@ -1,9 +1,10 @@
 # Mixer voices — class inventory, slots and field map
 
-Scope: `Mixer.Voices`. This note now covers the five classes, all 17 slot
-addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors and the
-fields those bodies touch, the slot 15 writer of `+0x2E8`, and the first
-proven audio-sample access through the AudioClip render bridge.
+Scope: `Mixer.Voices`. This note covers the five classes, all 17 slot
+addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors, the
+fields those bodies touch, the slot 15 writer of `+0x2E8`, the first proven
+audio-sample access through the AudioClip render bridge, the per-frame copy
+body, the `+0xF0` callback tables and the `+0xF8` stretch object.
 
 Addresses are RVAs in `reference-engine.dll` (preferred base 0x400000). The living
 review map is in `code-review-graph.md`.
@@ -501,6 +502,82 @@ Read as facts:
 The Rust model keeps the branch as `FrameCopy::pick` and `FrameCopy::copy_frame`.
 The catch-up loop and the second pass stay out of the model.
 
+### 4.10 The `+0xF0` copy callback
+
+0x27D360 is the buffer setup that chooses the callback. It runs after the
+allocation call and writes `+0xF0` from one of two pointer tables:
+
+```
+mode = edx
+if mode < 3:        bucket = 1; alloc = 1
+else if mode == 3:  bucket = 2; alloc = 3
+else:               bucket = 3; alloc = min(mode, 0x200)
+0x27D270(self, alloc)
+[+0xE8] = [+0xE4]
+base = 0xFE6F08                    ; 0x27D3BC
+base += bucket * 32                ; 0x27D3C6, 0x27D3CA
+base += [+0xA0] * 16               ; 0x27D3CE
+value = [base + [+0xA1] * 8]       ; 0x27D3E5
+[+0xF0] = value                    ; 0x27D3E9
+if global_byte[+0x16] != 0:        ; 0x27D3F0
+    base = 0xFE6F68                ; 0x27D3FD
+    value = [base + bucket*32 + [+0xA0]*16 + [+0xA1]*8]
+    [+0xF0] = value                ; 0x27D427
+```
+
+The index is `bucket * 4 + channels * 2 + plane` qwords from the table base,
+where `channels` is `[+0xA0]` as a count (1 or 2), not a 0-based index. A
+count of 0 would read qwords 4/5, the doubles pi and pi/2 at 0xFE6F28 and
+0xFE6F30, which cannot be a call target; 0x27D440 only stores 1 or 2 there.
+
+First table at 0xFE6F08:
+
+| bucket | 1 ch / plane 0 | 1 ch / plane 1 | 2 ch / plane 0 | 2 ch / plane 1 |
+|--------|----------------|----------------|----------------|----------------|
+| 1 | 0x2789E0 | 0x278A80 | 0x278A20 | 0x278AC0 |
+| 2 | 0x278B10 | 0x278EB0 | 0x278C60 | 0x278FF0 |
+| 3 | 0x279530 | 0x279E90 | 0x2799F0 | 0x27A330 |
+
+Second table at 0xFE6F68, used when the global byte is set:
+
+| bucket | 1 ch / plane 0 | 1 ch / plane 1 | 2 ch / plane 0 | 2 ch / plane 1 |
+|--------|----------------|----------------|----------------|----------------|
+| 1 | 0x27A720 | 0x27A890 | 0x27A7B0 | 0x27A910 |
+| 2 | 0x27A9B0 | 0x27B170 | 0x27AC80 | 0x27B3D0 |
+| 3 | 0x27BC70 | 0x27C8B0 | 0x27C2A0 | 0x27CEB0 |
+
+0x278A20 shows what a callback does: it reads the current source pointer from
+`[buffer+0x140]` and the end pointer from `[buffer+0x148]`, loads 16-bit
+samples, converts them to float, scales them and writes dwords to the output.
+
+### 4.11 The `+0xF8` stretch object
+
+0x27D4F0 is the only caller of 0x277F60:
+
+```
+if [+0x78] == 0: return
+arg1 = 0 if [+0x38] == 2 else 1
+arg2 = [+0xA0]
+xmm2 = float([source+0x54])
+xmm3 = float([[+0xB8] + 8])
+stack = (arg1, float constant, 0x2B2A, 0)
+[+0xF8] = 0x277F60(...)
+```
+
+0x277F60 first calls 0x277C60. That body resolves six UTF-16 entry points
+through 0x235F0: `LoadShared...`, `ElPro_CreateInstance`,
+`ElProDirect_CreateInstance`, `ElProV3_CreateInstance`,
+`ElProV3Direct_CreateInstance` and `ElResampleSource_Create...`. Those are the
+public entry points of a licensed time-stretch and resample SDK. 0x277F60
+forwards the call to one of those pointers and returns its object.
+
+The object's vtable therefore belongs to that SDK, not to this image.
+`[+0xF8]` vtable +0x20 (called at 0x27EE55 and 0x27EEBE before dispatch) and
++0x18 (called at 0x926E27 with the current time) are SDK methods. Their bodies
+are not in `reference-engine.dll`, so static disassembly cannot read them.
+The construction site, the `+0x78` gate and both call sites are proven. The
+method bodies are a hard limit of this binary, not a missing read.
+
 ## 5. Shared init/bind helper 0x927100
 
 This helper is called by GenPlug slot 0 and Hybrid slot 0. `tools/xref.py` finds
@@ -537,11 +614,19 @@ name means the value is observed but its role is not named.
 | +0x14 | qword | slot 8 sets -1; 0x927100 stores the bind result; success is `!= -1` | bind handle |
 | +0x28 | dword | Hybrid sets 0 | |
 | +0x2C | dword | Hybrid sets 0 | |
+| +0x38 | dword | 0x27D4F0 compares it with 2 to pick the first stretch argument | |
 | +0x64 | record | init passes `&+0x64` to the bind method | |
 | +0x6C | dword | init stores a converted int | |
+| +0x78 | qword | 0x27D4F0 skips the stretch object when zero; 0x27EF36 tests it | stretch settings/source |
 | +0x8C | dword | slot 8 clears | |
+| +0xA0 | byte | channel count (1 or 2) for the callback index and the stretch argument | |
+| +0xA1 | byte | plane index (0 or 1) into the callback table | |
 | +0xA8..+0x15B | 5 x 0x24 | five send records filled by 0x5CE230 | send records |
+| +0xB8 | qword | 0x27D4F0 reads dword +8 for the stretch rate argument | clock/sample |
 | +0xD8 | dword | Hybrid tests `> 1` to choose 1 or 2 for +0x230 | |
+| +0xE8 | dword | 0x27D360 stores the new mode | saved mode |
+| +0xF0 | qword | 0x27D360 selects it from a table; called at 0x27F8FC | copy callback |
+| +0xF8 | qword | set by 0x27D4F0 only when +0x78 is non-zero; vtable +0x18/+0x20 called | stretch object |
 | +0x15C | dword | Hybrid stores a signed byte-table value; tests `> 0` for +0x234 | |
 | +0x1C8 | dword | slot 8 sets -1 | |
 | +0x1CC | dword | slot 8 clears; Hybrid tests | |
@@ -641,9 +726,10 @@ AudioClip slot 13 (0x926B90):
 
 The direct sample accesses are 0x27DFE0, 0x27E1F0 and 0x27E3F0, reached from
 AudioClip slot 13 through 0x27EB90. 0x27D360 configures the buffer but does not
-render. The `+0xF0` callback target and the two `+0xF8` method roles are still
-open: vtable `+0x20` runs before the sample dispatch, vtable `+0x18` after
-0x27EB90 returns.
+render. 0x27D360 selects the `+0xF0` callback from the tables in section 4.10.
+The two `+0xF8` method bodies are outside this image: they belong to the
+time-stretch SDK object created in section 4.11. Vtable `+0x20` runs before the
+sample dispatch, vtable `+0x18` after 0x27EB90 returns.
 
 ## 8. What is proven, what is open
 
@@ -694,10 +780,10 @@ Open:
   them.
 - The API name of the slot 15 factory/initializer. It runs on the new instance,
   but its public name is not recovered.
-- The target and role of the `+0xF0` callback called at 0x27F8FC; the table
-  entry at 0xFE6F08 is selected but its callable target is not proven.
-- What the `+0xF8` object's vtable +0x20 does before dispatch and +0x18 after
-  the copy. Both are called; their bodies are not read.
+- Bucket 1 of the 0xFE6F08 table holds doubles, not code pointers. Whether the
+  mode<3 path reaches the `+0xF0` call, or that bucket is unused, is open.
+- The `+0xF8` object's vtable +0x20 and +0x18 bodies. The object comes from a
+  licensed time-stretch SDK, so the bodies are outside this image.
 - Whether `+0x110` is a per-channel ceiling or the allocation end. The copy
   direction is proven; the exact region boundary is not.
 - The loop rate/interpolation around the copy bodies. The bodies read the
@@ -726,9 +812,9 @@ Open:
   AutomationClip setup, slot-10 mode.
 - `records`: 0x24-byte send records with the `0x5CE230` branches, and the
   0x30-byte route record.
-- `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, and the
+- `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, the
   word/dword/qword per-frame copy with the range clamp and out-of-range zero
-  pad.
+  pad, and the `+0xF0` callback bucket/index selection.
 
 The crate has unit tests for the class/slot tables, the slot-8 reset, the
 documented initializer fields, the send/route records and the buffer geometry.

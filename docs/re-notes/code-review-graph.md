@@ -210,6 +210,8 @@ flowchart LR
 | `+0xF0` table entry | candidate | table 0xFE6F08, selected by mode and channel bytes; called at 0x27F8FC |
 | AudioClip slot 13 -> 0x27EB90 | confirmed call path; slot role candidate | 0x926C26 passes `[self+0x2E8]`, output pointer and global count |
 | `0x27EB90` format dispatch | confirmed | 0x27F880: `[buffer+0x48]` 1/2/other -> 0x27DFE0/0x27E1F0/0x27E3F0 |
+| `+0xF0` callback selection | confirmed | 0x27D360: mode buckets 1/2/3, allocation mode capped at 0x200, index `bucket*4 + channels*2 + plane` with channels 1 or 2, tables 0xFE6F08/0xFE6F68 |
+| `+0xF8` stretch object | creation confirmed; vtable outside the image | 0x27D4F0 gates on `+0x78`, 0x277F60 returns a licensed time-stretch SDK object; +0x18/+0x20 are SDK methods |
 | First audio-sample access | confirmed | source reads word 0x27E07A, dword 0x27E288, qword 0x27E48C; source-data writes 0x27E07F/0x27E28C/0x27E490; silence writes 0x27E05B/0x27E2AF/0x27E46B |
 | Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` backward write ceiling (not proven equal to allocation end); negated index writes backwards |
 | `+0x48` loaded stereo | candidate | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3 |
@@ -219,12 +221,12 @@ flowchart LR
 | AudioClip source identity | open | 0x92908C reads `[self+0x0C]`; no static writer proves it is the 0x87CAA0-loaded object |
 | Audio sample copy path | per-frame body confirmed; loaded body candidate | Range clamp, out-of-range zero pad and backwards writes from 0x27E03B/0x27E24B/0x27E44B; the `+0x70` catch-up loop and second pass are open. `05-mixer-voices.md` sections 4.8 and 4.9, `dumps/mixvoice-render-samples.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection and the per-frame copy branch done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 53 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection, callback selection and the per-frame copy branch done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 56 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
-1. Read the `+0xF0` callback target at 0x27F8FC and the `+0xF8` vtable +0x20/+0x18 bodies.
+1. Map the 0x27EB90 caller staging and the second copy pass. The `+0xF8` vtable bodies are SDK-owned and cannot be read statically.
 2. Prove that AudioClip's `[self+0x0C]` is the object loaded through 0x87CAA0/0x294AD0, or capture its `+0x4C/+0x4D` at 0x27DDA0 runtime.
 3. Decode the 0x27EB90 caller staging, the `+0x70` catch-up loop and the second pass inside the copy bodies.
 4. Identify the class/role of the 0x27D070 object at `+0x2E8`.
@@ -278,3 +280,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Traced the loaded sample path: 0x87CAA0/0x294AD0 keep format 1, so stereo `+0x48` is 3 and the candidate actual first body is 0x27E3F0; empty/default 2 selects 0x27E1F0. |
 | 2026-12-10 | Matched the README badges to the crate: layout, records and copy selection done; voice state and buffer geometry in progress. `MixVoice::route` now keeps all 0x30 bytes. |
 | 2026-12-10 | Decoded the per-frame copy body: backwards walk, range clamp to the first or last valid frame, zero pad only outside the range and the `[+0xE4]` frame count. Added `FrameCopy::pick`, `copy_frame` and `Buffer::copy_frame`. |
+| 2026-12-10 | Decoded the `+0xF0` bucket/index selection and the `+0xF8` stretch gate. Found that `+0xF8` is a licensed time-stretch SDK object, so its vtable bodies are outside the image. |

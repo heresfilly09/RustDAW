@@ -13,7 +13,8 @@ pub mod records;
 pub mod voice;
 
 pub use buffer::{
-    Buffer, CopyBody, FrameCopy, FramePick, SampleSource, BUFFER_MIN_BYTES, FORMAT_TABLE,
+    callback_bucket, callback_index, Buffer, CallbackBucket, CopyBody, FrameCopy, FramePick,
+    SampleSource, BUFFER_MIN_BYTES, FORMAT_TABLE, MAX_ALLOCATION_MODE,
 };
 pub use layout::{
     Slot, VoiceKind, BASE_SLOT_ADDRESSES, CLASS_REF_TMIXVOICE, CLASS_REF_TMIXVOICE_AUDIOCLIP,
