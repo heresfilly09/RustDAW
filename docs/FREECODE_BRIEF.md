@@ -124,8 +124,18 @@ eframe = "0.28"
 
 ## Updating Progress
 
-After completing any component, update the corresponding row in `README.md`:
+After completing or starting any component, update its row in `README.md`:
 - `https://img.shields.io/badge/-Not%20Started-lightgrey`
 - `https://img.shields.io/badge/-In%20Progress-yellow`
 - `https://img.shields.io/badge/-Done-brightgreen`
 - `https://img.shields.io/badge/-Partial-orange`
+
+Then update both copies of the tracker:
+
+- `docs/progress.json`: set the component's `status` and, when useful, `progress`.
+- `docs/index.html`: the `INLINE_DATA` object must match the JSON file.
+
+The page loads `progress.json` and falls back to the inline copy, so the two
+must not drift. Update `lastUpdated` when the data changes.
+
+Commit and push to `master` directly. Do not open feature branches.
