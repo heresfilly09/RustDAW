@@ -1,0 +1,770 @@
+; AudioClip slot 13 render bridge and first sample access. Base 0x400000.
+; 0x926B90 calls 0x27EB90(buffer, [r9], global count, 1); 0x27EB90 dispatches on [buffer+0x48].
+===== AudioClip slot 13 0x926B90 =====
+; function rva 0x926b90
+  0x00926b90  55                   push rbp
+  0x00926b91  56                   push rsi
+  0x00926b92  53                   push rbx
+  0x00926b93  48 83 ec 40          sub rsp, 0x40
+  0x00926b97  48 8b ec             mov rbp, rsp
+  0x00926b9a  66 0f 7f 75 30       movdqa xmmword ptr [rbp + 0x30], xmm6
+  0x00926b9f  4c 89 c3             mov rbx, r8
+  0x00926ba2  4c 89 ce             mov rsi, r9
+  0x00926ba5  48 89 4d 60          mov qword ptr [rbp + 0x60], rcx
+  0x00926ba9  48 8b 4d 60          mov rcx, qword ptr [rbp + 0x60]
+  0x00926bad  48 8b 95 90 00 00 00 mov rdx, qword ptr [rbp + 0x90]
+  0x00926bb4  e8 2b c5 e6 00       call 0x1b930e4   ; .pdata -> gate x1 to 0x9261d0 (.text)
+  0x00926bb9  48 8b 43 60          mov rax, qword ptr [rbx + 0x60]
+  0x00926bbd  48 89 06             mov qword ptr [rsi], rax
+  0x00926bc0  48 8b 4d 60          mov rcx, qword ptr [rbp + 0x60]
+  0x00926bc4  e8 22 c5 e6 00       call 0x1b930eb   ; .pdata -> gate x1 to 0x9278d0 (.text)
+  0x00926bc9  48 8b 0e             mov rcx, qword ptr [rsi]
+  0x00926bcc  48 8b 05 6d 5b 8b 00 mov rax, qword ptr [rip + 0x8b5b6d]   ; .data
+  0x00926bd3  8b 10                mov edx, dword ptr [rax]
+  0x00926bd5  03 d2                add edx, edx
+  0x00926bd7  48 8b 05 9a 0c 8b 00 mov rax, qword ptr [rip + 0x8b0c9a]   ; .data
+  0x00926bde  ff 10                call qword ptr [rax]
+  0x00926be0  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926be4  48 8b 4d 60          mov rcx, qword ptr [rbp + 0x60]
+  0x00926be8  48 8b 89 e8 02 00 00 mov rcx, qword ptr [rcx + 0x2e8]
+  0x00926bef  48 8b 49 08          mov rcx, qword ptr [rcx + 8]
+  0x00926bf3  48 89 88 b0 03 00 00 mov qword ptr [rax + 0x3b0], rcx
+  0x00926bfa  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926bfe  48 8b 80 e8 02 00 00 mov rax, qword ptr [rax + 0x2e8]
+  0x00926c05  48 8d 8b 88 00 00 00 lea rcx, [rbx + 0x88]
+  0x00926c0c  48 89 88 b0 00 00 00 mov qword ptr [rax + 0xb0], rcx
+  0x00926c13  48 89 c1             mov rcx, rax
+  0x00926c16  48 8b 16             mov rdx, qword ptr [rsi]
+  0x00926c19  48 8b 05 20 5b 8b 00 mov rax, qword ptr [rip + 0x8b5b20]   ; .data
+  0x00926c20  44 8b 00             mov r8d, dword ptr [rax]
+  0x00926c23  41 b1 01             mov r9b, 1
+  0x00926c26  e8 c7 c4 e6 00       call 0x1b930f2   ; .pdata -> gate x1 to 0x27eb90 (.text)
+  0x00926c2b  48 8b 8d 80 00 00 00 mov rcx, qword ptr [rbp + 0x80]
+  0x00926c32  89 01                mov dword ptr [rcx], eax
+  0x00926c34  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926c38  48 8b 80 e8 02 00 00 mov rax, qword ptr [rax + 0x2e8]
+  0x00926c3f  f2 0f 10 70 08       movsd xmm6, qword ptr [rax + 8]
+  0x00926c44  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926c48  83 b8 90 03 00 00 00 cmp dword ptr [rax + 0x390], 0
+  0x00926c4f  7c 6e                jl 0xd26cbf
+  0x00926c51  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926c55  48 8d 88 38 03 00 00 lea rcx, [rax + 0x338]
+  0x00926c5c  e8 98 c4 e6 00       call 0x1b930f9   ; .pdata -> gate x1 to 0xc5ed10 (.text)
+  0x00926c61  84 c0                test al, al
+  0x00926c63  74 5a                je 0xd26cbf
+  0x00926c65  48 89 e9             mov rcx, rbp
+  0x00926c68  e8 93 c4 e6 00       call 0x1b93100   ; .pdata -> gate x1 to 0x926b50 (.text)
+  0x00926c6d  89 c3                mov ebx, eax
+  0x00926c6f  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926c73  48 8b 48 0c          mov rcx, qword ptr [rax + 0xc]
+  0x00926c77  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926c7b  f3 48 0f 5a 88 54 03 00 00 cvtss2sd xmm1, dword ptr [rax + 0x354]
+  0x00926c84  e8 7e c4 e6 00       call 0x1b93107   ; .pdata -> gate x1 to 0x295760 (.text)
+  0x00926c89  48 8b 85 88 00 00 00 mov rax, qword ptr [rbp + 0x88]
+  0x00926c90  48 8b 4d 60          mov rcx, qword ptr [rbp + 0x60]
+  0x00926c94  48 8b 89 e8 02 00 00 mov rcx, qword ptr [rcx + 0x2e8]
+  0x00926c9b  f2 0f 10 49 08       movsd xmm1, qword ptr [rcx + 8]
+  0x00926ca0  f2 0f 58 0d 68 03 00 00 addsd xmm1, qword ptr [rip + 0x368]   ; .text
+  0x00926ca8  48 0f b6 db          movzx rbx, bl
+  0x00926cac  f2 0f 2a d3          cvtsi2sd xmm2, ebx
+  0x00926cb0  f2 0f 58 ca          addsd xmm1, xmm2
+  0x00926cb4  66 0f 2e c8          ucomisd xmm1, xmm0
+  0x00926cb8  0f 93 c1             setae cl
+  0x00926cbb  88 08                mov byte ptr [rax], cl
+  0x00926cbd  eb 31                jmp 0xd26cf0   ; .text
+  0x00926cbf  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926cc3  48 8b 80 e8 02 00 00 mov rax, qword ptr [rax + 0x2e8]
+  0x00926cca  80 78 74 00          cmp byte ptr [rax + 0x74], 0
+  0x00926cce  75 11                jne 0xd26ce1
+  0x00926cd0  f2 48 0f 2a 40 68    cvtsi2sd xmm0, qword ptr [rax + 0x68]
+  0x00926cd6  f2 0f 10 48 08       movsd xmm1, qword ptr [rax + 8]
+  0x00926cdb  66 0f 2e c8          ucomisd xmm1, xmm0
+  0x00926cdf  73 04                jae 0xd26ce5
+  0x00926ce1  33 c0                xor eax, eax
+  0x00926ce3  eb 02                jmp 0xd26ce7   ; .text
+  0x00926ce5  b0 01                mov al, 1
+  0x00926ce7  48 8b 8d 88 00 00 00 mov rcx, qword ptr [rbp + 0x88]
+  0x00926cee  88 01                mov byte ptr [rcx], al
+  0x00926cf0  48 8b 85 88 00 00 00 mov rax, qword ptr [rbp + 0x88]
+  0x00926cf7  80 38 00             cmp byte ptr [rax], 0
+  0x00926cfa  0f 84 95 01 00 00    je 0xd26e95
+  0x00926d00  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926d04  48 8d 88 5c 03 00 00 lea rcx, [rax + 0x35c]
+  0x00926d0b  e8 fe c3 e6 00       call 0x1b9310e   ; .pdata -> gate x1 to 0xc60100 (.text)
+  0x00926d10  89 c1                mov ecx, eax
+  0x00926d12  80 f9 07             cmp cl, 7
+  0x00926d15  77 13                ja 0xd26d2a
+  0x00926d17  b0 01                mov al, 1
+  0x00926d19  d3 e0                shl eax, cl
+  0x00926d1b  48 0f b6 0d fd 02 00 00 movzx rcx, byte ptr [rip + 0x2fd]   ; .text
+  0x00926d23  84 c8                test al, cl
+  0x00926d25  0f 95 c0             setne al
+  0x00926d28  eb 02                jmp 0xd26d2c   ; .text
+  0x00926d2a  33 c0                xor eax, eax
+  0x00926d2c  84 c0                test al, al
+  0x00926d2e  0f 84 61 01 00 00    je 0xd26e95
+  0x00926d34  48 8b 85 90 00 00 00 mov rax, qword ptr [rbp + 0x90]
+  0x00926d3b  c6 00 01             mov byte ptr [rax], 1
+  0x00926d3e  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926d42  80 b8 a4 03 00 00 00 cmp byte ptr [rax + 0x3a4], 0
+  0x00926d49  0f 84 46 01 00 00    je 0xd26e95
+  0x00926d4f  48 8b 05 3a 24 8b 00 mov rax, qword ptr [rip + 0x8b243a]   ; .data
+  0x00926d56  80 38 00             cmp byte ptr [rax], 0
+  0x00926d59  74 3c                je 0xd26d97
+  0x00926d5b  48 8b 85 80 00 00 00 mov rax, qword ptr [rbp + 0x80]
+  0x00926d62  48 8b 0d d7 59 8b 00 mov rcx, qword ptr [rip + 0x8b59d7]   ; .data
+  0x00926d69  8b 00                mov eax, dword ptr [rax]
+  0x00926d6b  3b 01                cmp eax, dword ptr [rcx]
+  0x00926d6d  7d 28                jge 0xd26d97
+  0x00926d6f  48 8b 85 80 00 00 00 mov rax, qword ptr [rbp + 0x80]
+  0x00926d76  83 38 0e             cmp dword ptr [rax], 0xe
+  0x00926d79  7f 1c                jg 0xd26d97
+  0x00926d7b  48 8b 0e             mov rcx, qword ptr [rsi]
+  0x00926d7e  48 8b 05 bb 59 8b 00 mov rax, qword ptr [rip + 0x8b59bb]   ; .data
+  0x00926d85  8b 10                mov edx, dword ptr [rax]
+  0x00926d87  03 d2                add edx, edx
+  0x00926d89  48 8b 05 e8 0a 8b 00 mov rax, qword ptr [rip + 0x8b0ae8]   ; .data
+  0x00926d90  ff 10                call qword ptr [rax]
+  0x00926d92  e9 7e c3 e6 00       jmp 0x1b93115   ; .pdata -> gate x1 to 0x926e95 (.text)
+  0x00926d97  48 8b 85 80 00 00 00 mov rax, qword ptr [rbp + 0x80]
+  0x00926d9e  48 8b 0d 9b 59 8b 00 mov rcx, qword ptr [rip + 0x8b599b]   ; .data
+  0x00926da5  8b 00                mov eax, dword ptr [rax]
+  0x00926da7  3b 01                cmp eax, dword ptr [rcx]
+  0x00926da9  0f 8d e6 00 00 00    jge 0xd26e95
+  0x00926daf  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926db3  48 8b 88 e8 02 00 00 mov rcx, qword ptr [rax + 0x2e8]
+  0x00926dba  48 89 c8             mov rax, rcx
+  0x00926dbd  48 8b 15 7c 59 8b 00 mov rdx, qword ptr [rip + 0x8b597c]   ; .data
+  0x00926dc4  4c 8b 85 80 00 00 00 mov r8, qword ptr [rbp + 0x80]
+  0x00926dcb  8b 12                mov edx, dword ptr [rdx]
+  0x00926dcd  41 2b 10             sub edx, dword ptr [r8]
+  0x00926dd0  f2 0f 2a c2          cvtsi2sd xmm0, edx
+  0x00926dd4  f2 0f 59 41 10       mulsd xmm0, qword ptr [rcx + 0x10]
+  0x00926dd9  f2 0f 10 49 08       movsd xmm1, qword ptr [rcx + 8]
+  0x00926dde  f2 0f 5c c8          subsd xmm1, xmm0
+  0x00926de2  66 0f 29 c8          movapd xmm0, xmm1
+  0x00926de6  f2 48 0f 2a 48 50    cvtsi2sd xmm1, qword ptr [rax + 0x50]
+  0x00926dec  f2 48 0f 2a 50 58    cvtsi2sd xmm2, qword ptr [rax + 0x58]
+  0x00926df2  66 0f 2e c8          ucomisd xmm1, xmm0
+  0x00926df6  76 06                jbe 0xd26dfe
+  0x00926df8  66 0f 29 c8          movapd xmm0, xmm1
+  0x00926dfc  eb 0a                jmp 0xd26e08   ; .text
+  0x00926dfe  66 0f 2e c2          ucomisd xmm0, xmm2
+  0x00926e02  76 04                jbe 0xd26e08
+  0x00926e04  66 0f 29 d0          movapd xmm0, xmm2
+  0x00926e08  f2 0f 11 40 08       movsd qword ptr [rax + 8], xmm0
+  0x00926e0d  48 8b 88 f8 00 00 00 mov rcx, qword ptr [rax + 0xf8]
+  0x00926e14  48 85 c9             test rcx, rcx
+  0x00926e17  74 11                je 0xd26e2a
+  0x00926e19  48 89 ca             mov rdx, rcx
+  0x00926e1c  f2 0f 10 48 08       movsd xmm1, qword ptr [rax + 8]
+  0x00926e21  48 8b 19             mov rbx, qword ptr [rcx]
+  0x00926e24  48 89 d1             mov rcx, rdx
+  0x00926e27  ff 53 18             call qword ptr [rbx + 0x18]
+  0x00926e2a  48 89 e9             mov rcx, rbp
+  0x00926e2d  48 8b 05 0c 59 8b 00 mov rax, qword ptr [rip + 0x8b590c]   ; .data
+  0x00926e34  48 8b 95 80 00 00 00 mov rdx, qword ptr [rbp + 0x80]
+  0x00926e3b  8b 00                mov eax, dword ptr [rax]
+  0x00926e3d  2b 02                sub eax, dword ptr [rdx]
+  0x00926e3f  89 c2                mov edx, eax
+  0x00926e41  e8 d6 c2 e6 00       call 0x1b9311c   ; .pdata -> gate x1 to 0x926ae0 (.text)
+  0x00926e46  48 8b 45 60          mov rax, qword ptr [rbp + 0x60]
+  0x00926e4a  48 8b 88 e8 02 00 00 mov rcx, qword ptr [rax + 0x2e8]
+  0x00926e51  48 8b 06             mov rax, qword ptr [rsi]
+  0x00926e54  48 8b 95 80 00 00 00 mov rdx, qword ptr [rbp + 0x80]
+
+===== 0x27EB90 render dispatch/copy =====
+; function rva 0x27eb90
+  0x0027eb90  55                   push rbp
+  0x0027eb91  56                   push rsi
+  0x0027eb92  53                   push rbx
+  0x0027eb93  48 81 ec 10 01 00 00 sub rsp, 0x110
+  0x0027eb9a  48 8b ec             mov rbp, rsp
+  0x0027eb9d  48 89 6d 38          mov qword ptr [rbp + 0x38], rbp
+  0x0027eba1  48 89 8d 30 01 00 00 mov qword ptr [rbp + 0x130], rcx
+  0x0027eba8  48 89 95 38 01 00 00 mov qword ptr [rbp + 0x138], rdx
+  0x0027ebaf  44 89 85 40 01 00 00 mov dword ptr [rbp + 0x140], r8d
+  0x0027ebb6  44 88 8d 48 01 00 00 mov byte ptr [rbp + 0x148], r9b
+  0x0027ebbd  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ebc4  48 8b 8d 30 01 00 00 mov rcx, qword ptr [rbp + 0x130]
+  0x0027ebcb  48 8b 40 50          mov rax, qword ptr [rax + 0x50]
+  0x0027ebcf  48 3b 41 58          cmp rax, qword ptr [rcx + 0x58]
+  0x0027ebd3  7c 5b                jl 0x67ec30
+  0x0027ebd5  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ebdc  80 78 77 00          cmp byte ptr [rax + 0x77], 0
+  0x0027ebe0  74 3f                je 0x67ec21
+  0x0027ebe2  80 bd 48 01 00 00 00 cmp byte ptr [rbp + 0x148], 0
+  0x0027ebe9  75 14                jne 0x67ebff
+  0x0027ebeb  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ebf2  80 b8 a0 00 00 00 02 cmp byte ptr [rax + 0xa0], 2
+  0x0027ebf9  73 04                jae 0x67ebff
+  0x0027ebfb  33 c0                xor eax, eax
+  0x0027ebfd  eb 02                jmp 0x67ec01   ; .text
+  0x0027ebff  b0 01                mov al, 1
+  0x0027ec01  48 8b 8d 38 01 00 00 mov rcx, qword ptr [rbp + 0x138]
+  0x0027ec08  48 0f b6 c0          movzx rax, al
+  0x0027ec0c  83 c0 01             add eax, 1
+  0x0027ec0f  8b 95 40 01 00 00    mov edx, dword ptr [rbp + 0x140]
+  0x0027ec15  0f af d0             imul edx, eax
+  0x0027ec18  48 8b 05 59 8c f5 00 mov rax, qword ptr [rip + 0xf58c59]   ; .data
+  0x0027ec1f  ff 10                call qword ptr [rax]
+  0x0027ec21  c7 85 0c 01 00 00 00 00 00 00 mov dword ptr [rbp + 0x10c], 0
+  0x0027ec2b  e9 cf 81 46 01       jmp 0x1ae6dff   ; .pdata -> gate x1 to 0x27f758 (.text)
+  0x0027ec30  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ec37  48 89 85 b0 00 00 00 mov qword ptr [rbp + 0xb0], rax
+  0x0027ec3e  8b 85 40 01 00 00    mov eax, dword ptr [rbp + 0x140]
+  0x0027ec44  89 85 ac 00 00 00    mov dword ptr [rbp + 0xac], eax
+  0x0027ec4a  48 63 85 ac 00 00 00 movsxd rax, dword ptr [rbp + 0xac]
+  0x0027ec51  48 8d 40 03          lea rax, [rax + 3]
+  0x0027ec55  48 83 e0 fc          and rax, 0xfffffffffffffffc
+  0x0027ec59  89 85 ac 00 00 00    mov dword ptr [rbp + 0xac], eax
+  0x0027ec5f  48 8b 85 b0 00 00 00 mov rax, qword ptr [rbp + 0xb0]
+  0x0027ec66  48 8b 88 b0 00 00 00 mov rcx, qword ptr [rax + 0xb0]
+  0x0027ec6d  8b 95 ac 00 00 00    mov edx, dword ptr [rbp + 0xac]
+  0x0027ec73  c1 e2 04             shl edx, 4
+  0x0027ec76  48 8d 14 92          lea rdx, [rdx + rdx*4]
+  0x0027ec7a  e8 87 81 46 01       call 0x1ae6e06   ; .pdata -> gate x1 to 0x261860 (.text)
+  0x0027ec7f  48 8b 8d b0 00 00 00 mov rcx, qword ptr [rbp + 0xb0]
+  0x0027ec86  48 89 81 40 01 00 00 mov qword ptr [rcx + 0x140], rax
+  0x0027ec8d  8b 85 ac 00 00 00    mov eax, dword ptr [rbp + 0xac]
+  0x0027ec93  c1 e0 03             shl eax, 3
+  0x0027ec96  48 63 c0             movsxd rax, eax
+  0x0027ec99  48 8b 8d b0 00 00 00 mov rcx, qword ptr [rbp + 0xb0]
+  0x0027eca0  48 8b 95 b0 00 00 00 mov rdx, qword ptr [rbp + 0xb0]
+  0x0027eca7  48 8b 92 40 01 00 00 mov rdx, qword ptr [rdx + 0x140]
+  0x0027ecae  48 8d 14 02          lea rdx, [rdx + rax]
+  0x0027ecb2  48 89 91 48 01 00 00 mov qword ptr [rcx + 0x148], rdx
+  0x0027ecb9  48 8b 8d b0 00 00 00 mov rcx, qword ptr [rbp + 0xb0]
+  0x0027ecc0  48 8b 95 b0 00 00 00 mov rdx, qword ptr [rbp + 0xb0]
+  0x0027ecc7  48 8b 92 48 01 00 00 mov rdx, qword ptr [rdx + 0x148]
+  0x0027ecce  48 8d 04 02          lea rax, [rdx + rax]
+  0x0027ecd2  48 89 81 50 01 00 00 mov qword ptr [rcx + 0x150], rax
+  0x0027ecd9  c7 85 0c 01 00 00 00 00 00 00 mov dword ptr [rbp + 0x10c], 0
+  0x0027ece3  c7 85 fc 00 00 00 ff ff ff ff mov dword ptr [rbp + 0xfc], 0xffffffff
+  0x0027eced  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ecf4  48 83 b8 f8 00 00 00 00 cmp qword ptr [rax + 0xf8], 0
+  0x0027ecfc  0f 84 01 02 00 00    je 0x67ef03
+  0x0027ed02  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ed09  80 78 74 00          cmp byte ptr [rax + 0x74], 0
+  0x0027ed0d  0f 85 02 01 00 00    jne 0x67ee15
+  0x0027ed13  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ed1a  f2 0f 2a 80 00 01 00 00 cvtsi2sd xmm0, dword ptr [rax + 0x100]
+  0x0027ed22  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ed29  f2 0f 59 40 10       mulsd xmm0, qword ptr [rax + 0x10]
+  0x0027ed2e  f2 0f 58 05 3a 0a 00 00 addsd xmm0, qword ptr [rip + 0xa3a]   ; .text
+  0x0027ed36  f2 0f 11 85 a0 00 00 00 movsd qword ptr [rbp + 0xa0], xmm0
+  0x0027ed3e  f2 0f 10 85 a0 00 00 00 movsd xmm0, qword ptr [rbp + 0xa0]
+  0x0027ed46  e8 c2 80 46 01       call 0x1ae6e0d   ; .pdata -> gate x1 to 0xc750 (.text)
+  0x0027ed4b  48 8b 8d 30 01 00 00 mov rcx, qword ptr [rbp + 0x130]
+  0x0027ed52  48 8b 49 68          mov rcx, qword ptr [rcx + 0x68]
+  0x0027ed56  48 8d 04 01          lea rax, [rcx + rax]
+  0x0027ed5a  48 89 85 98 00 00 00 mov qword ptr [rbp + 0x98], rax
+  0x0027ed61  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ed68  48 8b 40 78          mov rax, qword ptr [rax + 0x78]
+  0x0027ed6c  48 8b 40 6c          mov rax, qword ptr [rax + 0x6c]
+  0x0027ed70  48 89 85 90 00 00 00 mov qword ptr [rbp + 0x90], rax
+  0x0027ed77  48 8b 85 98 00 00 00 mov rax, qword ptr [rbp + 0x98]
+  0x0027ed7e  48 3b 85 90 00 00 00 cmp rax, qword ptr [rbp + 0x90]
+  0x0027ed85  7f 10                jg 0x67ed97
+  0x0027ed87  48 8b 85 98 00 00 00 mov rax, qword ptr [rbp + 0x98]
+  0x0027ed8e  48 89 85 88 00 00 00 mov qword ptr [rbp + 0x88], rax
+  0x0027ed95  eb 0e                jmp 0x67eda5   ; .text
+  0x0027ed97  48 8b 85 90 00 00 00 mov rax, qword ptr [rbp + 0x90]
+  0x0027ed9e  48 89 85 88 00 00 00 mov qword ptr [rbp + 0x88], rax
+  0x0027eda5  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027edac  f2 48 0f 2a 85 88 00 00 00 cvtsi2sd xmm0, qword ptr [rbp + 0x88]
+  0x0027edb5  f2 0f 10 48 08       movsd xmm1, qword ptr [rax + 8]
+  0x0027edba  66 0f 2e c8          ucomisd xmm1, xmm0
+  0x0027edbe  72 55                jb 0x67ee15
+  0x0027edc0  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027edc7  80 78 77 00          cmp byte ptr [rax + 0x77], 0
+  0x0027edcb  0f 84 87 09 00 00    je 0x67f758
+  0x0027edd1  80 bd 48 01 00 00 00 cmp byte ptr [rbp + 0x148], 0
+  0x0027edd8  75 14                jne 0x67edee
+  0x0027edda  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ede1  80 b8 a0 00 00 00 02 cmp byte ptr [rax + 0xa0], 2
+  0x0027ede8  73 04                jae 0x67edee
+  0x0027edea  33 c0                xor eax, eax
+  0x0027edec  eb 02                jmp 0x67edf0   ; .text
+  0x0027edee  b0 01                mov al, 1
+  0x0027edf0  48 8b 8d 38 01 00 00 mov rcx, qword ptr [rbp + 0x138]
+  0x0027edf7  48 0f b6 c0          movzx rax, al
+  0x0027edfb  83 c0 01             add eax, 1
+  0x0027edfe  8b 95 40 01 00 00    mov edx, dword ptr [rbp + 0x140]
+  0x0027ee04  0f af d0             imul edx, eax
+  0x0027ee07  48 8b 05 6a 8a f5 00 mov rax, qword ptr [rip + 0xf58a6a]   ; .data
+  0x0027ee0e  ff 10                call qword ptr [rax]
+  0x0027ee10  e9 ff 7f 46 01       jmp 0x1ae6e14   ; .pdata -> gate x1 to 0x27f758 (.text)
+  0x0027ee15  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ee1c  80 b8 a0 00 00 00 01 cmp byte ptr [rax + 0xa0], 1
+  0x0027ee23  75 44                jne 0x67ee69
+  0x0027ee25  48 8b 85 38 01 00 00 mov rax, qword ptr [rbp + 0x138]
+  0x0027ee2c  48 89 85 c0 00 00 00 mov qword ptr [rbp + 0xc0], rax
+  0x0027ee33  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ee3a  48 8b 80 f8 00 00 00 mov rax, qword ptr [rax + 0xf8]
+  0x0027ee41  48 89 c1             mov rcx, rax
+  0x0027ee44  48 8d 95 c0 00 00 00 lea rdx, [rbp + 0xc0]
+  0x0027ee4b  44 8b 85 40 01 00 00 mov r8d, dword ptr [rbp + 0x140]
+
+===== 0x27F850 dispatch region =====
+; function rva 0x27f850
+  0x0027f850  5c                   pop rsp
+  0x0027f851  c8 f2 0f 11          enter 0xff2, 0x11
+  0x0027f855  0c d1                or al, 0xd1
+  0x0027f857  49 83 c5 08          add r13, 8
+  0x0027f85b  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f860  48 3b 81 c0 00 00 00 cmp rax, qword ptr [rcx + 0xc0]
+  0x0027f867  7c 12                jl 0x67f87b
+  0x0027f869  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f86e  48 3b 81 c8 00 00 00 cmp rax, qword ptr [rcx + 0xc8]
+  0x0027f875  0f 8c b4 00 00 00    jl 0x67f92f
+  0x0027f87b  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f880  8b 49 48             mov ecx, dword ptr [rcx + 0x48]
+  0x0027f883  83 e9 01             sub ecx, 1
+  0x0027f886  85 c9                test ecx, ecx
+  0x0027f888  74 09                je 0x67f893
+  0x0027f88a  83 e9 01             sub ecx, 1
+  0x0027f88d  85 c9                test ecx, ecx
+  0x0027f88f  75 20                jne 0x67f8b1
+  0x0027f891  eb 0f                jmp 0x67f8a2   ; .text
+  0x0027f893  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f898  48 89 c2             mov rdx, rax
+  0x0027f89b  e8 3f 76 46 01       call 0x1ae6edf   ; .pdata -> gate x1 to 0x27dfe0 (.text)
+  0x0027f8a0  eb 1c                jmp 0x67f8be   ; .text
+  0x0027f8a2  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f8a7  48 89 c2             mov rdx, rax
+  0x0027f8aa  e8 37 76 46 01       call 0x1ae6ee6   ; .pdata -> gate x1 to 0x27e1f0 (.text)
+  0x0027f8af  eb 0d                jmp 0x67f8be   ; .text
+  0x0027f8b1  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f8b6  48 89 c2             mov rdx, rax
+  0x0027f8b9  e8 2f 76 46 01       call 0x1ae6eed   ; .pdata -> gate x1 to 0x27e3f0 (.text)
+  0x0027f8be  48 8b 44 24 20       mov rax, qword ptr [rsp + 0x20]
+  0x0027f8c3  48 8b 80 48 01 00 00 mov rax, qword ptr [rax + 0x148]
+  0x0027f8ca  8b 4c 24 3c          mov ecx, dword ptr [rsp + 0x3c]
+  0x0027f8ce  48 63 c9             movsxd rcx, ecx
+  0x0027f8d1  48 8b 54 24 20       mov rdx, qword ptr [rsp + 0x20]
+  0x0027f8d6  48 8b 92 10 01 00 00 mov rdx, qword ptr [rdx + 0x110]
+  0x0027f8dd  48 89 14 c8          mov qword ptr [rax + rcx*8], rdx
+  0x0027f8e1  8b 5c 24 3c          mov ebx, dword ptr [rsp + 0x3c]
+  0x0027f8e5  83 c3 01             add ebx, 1
+  0x0027f8e8  3b de                cmp ebx, esi
+  0x0027f8ea  7d 76                jge 0x67f962
+  0x0027f8ec  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f8f1  48 89 fa             mov rdx, rdi
+  0x0027f8f4  41 89 d8             mov r8d, ebx
+  0x0027f8f7  4c 8b 74 24 20       mov r14, qword ptr [rsp + 0x20]
+  0x0027f8fc  41 ff 96 f0 00 00 00 call qword ptr [r14 + 0xf0]
+  0x0027f903  8b c3                mov eax, ebx
+  0x0027f905  c1 e0 02             shl eax, 2
+  0x0027f908  48 8b 4c 24 20       mov rcx, qword ptr [rsp + 0x20]
+  0x0027f90d  48 0f b6 89 a0 00 00 00 movzx rcx, byte ptr [rcx + 0xa0]
+  0x0027f915  0f af c1             imul eax, ecx
+  0x0027f918  48 63 c0             movsxd rax, eax
+  0x0027f91b  48 03 f8             add rdi, rax
+  0x0027f91e  2b f3                sub esi, ebx
+  0x0027f920  8b 44 24 38          mov eax, dword ptr [rsp + 0x38]
+
+===== 0x27DFE0 16-bit sample copy =====
+; function rva 0x27dfe0
+  0x0027dfe0  41 56                push r14
+  0x0027dfe2  41 55                push r13
+  0x0027dfe4  57                   push rdi
+  0x0027dfe5  56                   push rsi
+  0x0027dfe6  53                   push rbx
+  0x0027dfe7  44 8b 59 60          mov r11d, dword ptr [rcx + 0x60]
+  0x0027dfeb  44 8b 49 68          mov r9d, dword ptr [rcx + 0x68]
+  0x0027dfef  45 2b cb             sub r9d, r11d
+  0x0027dff2  44 8b 41 70          mov r8d, dword ptr [rcx + 0x70]
+  0x0027dff6  45 85 c0             test r8d, r8d
+  0x0027dff9  7f 06                jg 0x67e001
+  0x0027dffb  41 bb 01 00 00 80    mov r11d, 0x80000001
+  0x0027e001  41 89 d2             mov r10d, edx
+  0x0027e004  33 db                xor ebx, ebx
+  0x0027e006  8b b9 e4 00 00 00    mov edi, dword ptr [rcx + 0xe4]
+  0x0027e00c  83 ef 01             sub edi, 1
+  0x0027e00f  89 d8                mov eax, ebx
+  0x0027e011  3b c7                cmp eax, edi
+  0x0027e013  0f 8f e3 00 00 00    jg 0x67e0fc
+  0x0027e019  2b fb                sub edi, ebx
+  0x0027e01b  83 c7 01             add edi, 1
+  0x0027e01e  45 3b d3             cmp r10d, r11d
+  0x0027e021  7d 17                jge 0x67e03a
+  0x0027e023  45 03 d1             add r10d, r9d
+  0x0027e026  41 83 e8 01          sub r8d, 1
+  0x0027e02a  45 85 c0             test r8d, r8d
+  0x0027e02d  7f 06                jg 0x67e035
+  0x0027e02f  41 bb 01 00 00 80    mov r11d, 0x80000001
+  0x0027e035  45 3b d3             cmp r10d, r11d
+  0x0027e038  7c e9                jl 0x67e023
+  0x0027e03a  90                   nop
+  0x0027e03b  49 63 f2             movsxd rsi, r10d
+  0x0027e03e  48 8b 59 50          mov rbx, qword ptr [rcx + 0x50]
+  0x0027e042  48 3b f3             cmp rsi, rbx
+  0x0027e045  7d 3f                jge 0x67e086
+  0x0027e047  80 79 76 00          cmp byte ptr [rcx + 0x76], 0
+  0x0027e04b  74 19                je 0x67e066
+  0x0027e04d  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e054  8b f0                mov esi, eax
+  0x0027e056  f7 de                neg esi
+  0x0027e058  48 63 f6             movsxd rsi, esi
+  0x0027e05b  66 c7 04 73 00 00    mov word ptr [rbx + rsi*2], 0
+  0x0027e061  e9 13 8d 46 01       jmp 0x1ae6d79   ; .pdata -> gate x1 to 0x27e0ea (.text)
+  0x0027e066  48 8b b1 10 01 00 00 mov rsi, qword ptr [rcx + 0x110]
+  0x0027e06d  44 8b e8             mov r13d, eax
+  0x0027e070  41 f7 dd             neg r13d
+  0x0027e073  4d 63 ed             movsxd r13, r13d
+  0x0027e076  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e07a  49 0f b7 1c 5e       movzx rbx, word ptr [r14 + rbx*2]
+  0x0027e07f  66 42 89 1c 6e       mov word ptr [rsi + r13*2], bx
+  0x0027e084  eb 64                jmp 0x67e0ea   ; .text
+  0x0027e086  48 8b 59 58          mov rbx, qword ptr [rcx + 0x58]
+  0x0027e08a  48 3b f3             cmp rsi, rbx
+  0x0027e08d  7c 3d                jl 0x67e0cc
+  0x0027e08f  80 79 76 00          cmp byte ptr [rcx + 0x76], 0
+  0x0027e093  74 16                je 0x67e0ab
+  0x0027e095  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e09c  8b f0                mov esi, eax
+  0x0027e09e  f7 de                neg esi
+  0x0027e0a0  48 63 f6             movsxd rsi, esi
+  0x0027e0a3  66 c7 04 73 00 00    mov word ptr [rbx + rsi*2], 0
+  0x0027e0a9  eb 3f                jmp 0x67e0ea   ; .text
+  0x0027e0ab  48 8b b1 10 01 00 00 mov rsi, qword ptr [rcx + 0x110]
+  0x0027e0b2  44 8b e8             mov r13d, eax
+  0x0027e0b5  41 f7 dd             neg r13d
+  0x0027e0b8  4d 63 ed             movsxd r13, r13d
+  0x0027e0bb  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e0bf  49 0f b7 5c 5e fe    movzx rbx, word ptr [r14 + rbx*2 - 2]
+  0x0027e0c5  66 42 89 1c 6e       mov word ptr [rsi + r13*2], bx
+  0x0027e0ca  eb 1e                jmp 0x67e0ea   ; .text
+  0x0027e0cc  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e0d3  44 8b e8             mov r13d, eax
+  0x0027e0d6  41 f7 dd             neg r13d
+  0x0027e0d9  4d 63 ed             movsxd r13, r13d
+  0x0027e0dc  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e0e0  49 0f b7 34 76       movzx rsi, word ptr [r14 + rsi*2]
+  0x0027e0e5  66 42 89 34 6b       mov word ptr [rbx + r13*2], si
+  0x0027e0ea  41 83 ea 01          sub r10d, 1
+  0x0027e0ee  83 c0 01             add eax, 1
+  0x0027e0f1  83 ef 01             sub edi, 1
+  0x0027e0f4  85 ff                test edi, edi
+  0x0027e0f6  0f 85 22 ff ff ff    jne 0x67e01e
+  0x0027e0fc  90                   nop
+  0x0027e0fd  80 79 74 00          cmp byte ptr [rcx + 0x74], 0
+  0x0027e101  74 06                je 0x67e109
+  0x0027e103  44 8b 41 68          mov r8d, dword ptr [rcx + 0x68]
+  0x0027e107  eb 06                jmp 0x67e10f   ; .text
+  0x0027e109  41 b8 ff ff ff 7f    mov r8d, 0x7fffffff
+  0x0027e10f  44 8b d2             mov r10d, edx
+  0x0027e112  41 83 c2 01          add r10d, 1
+
+===== 0x27E1F0 32-bit sample copy =====
+; function rva 0x27e1f0
+  0x0027e1f0  41 56                push r14
+  0x0027e1f2  41 55                push r13
+  0x0027e1f4  57                   push rdi
+  0x0027e1f5  56                   push rsi
+  0x0027e1f6  53                   push rbx
+  0x0027e1f7  44 8b 59 60          mov r11d, dword ptr [rcx + 0x60]
+  0x0027e1fb  44 8b 49 68          mov r9d, dword ptr [rcx + 0x68]
+  0x0027e1ff  45 2b cb             sub r9d, r11d
+  0x0027e202  44 8b 41 70          mov r8d, dword ptr [rcx + 0x70]
+  0x0027e206  45 85 c0             test r8d, r8d
+  0x0027e209  7f 06                jg 0x67e211
+  0x0027e20b  41 bb 01 00 00 80    mov r11d, 0x80000001
+  0x0027e211  41 89 d2             mov r10d, edx
+  0x0027e214  33 db                xor ebx, ebx
+  0x0027e216  8b b9 e4 00 00 00    mov edi, dword ptr [rcx + 0xe4]
+  0x0027e21c  83 ef 01             sub edi, 1
+  0x0027e21f  89 d8                mov eax, ebx
+  0x0027e221  3b c7                cmp eax, edi
+  0x0027e223  0f 8f dc 00 00 00    jg 0x67e305
+  0x0027e229  2b fb                sub edi, ebx
+  0x0027e22b  83 c7 01             add edi, 1
+  0x0027e22e  45 3b d3             cmp r10d, r11d
+  0x0027e231  7d 17                jge 0x67e24a
+  0x0027e233  45 03 d1             add r10d, r9d
+  0x0027e236  41 83 e8 01          sub r8d, 1
+  0x0027e23a  45 85 c0             test r8d, r8d
+  0x0027e23d  7f 06                jg 0x67e245
+  0x0027e23f  41 bb 01 00 00 80    mov r11d, 0x80000001
+  0x0027e245  45 3b d3             cmp r10d, r11d
+  0x0027e248  7c e9                jl 0x67e233
+  0x0027e24a  90                   nop
+  0x0027e24b  49 63 f2             movsxd rsi, r10d
+  0x0027e24e  48 8b 59 50          mov rbx, qword ptr [rcx + 0x50]
+  0x0027e252  48 3b f3             cmp rsi, rbx
+  0x0027e255  7d 3b                jge 0x67e292
+  0x0027e257  80 79 76 00          cmp byte ptr [rcx + 0x76], 0
+  0x0027e25b  74 17                je 0x67e274
+  0x0027e25d  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e264  8b f0                mov esi, eax
+  0x0027e266  f7 de                neg esi
+  0x0027e268  48 63 f6             movsxd rsi, esi
+  0x0027e26b  c7 04 b3 00 00 00 00 mov dword ptr [rbx + rsi*4], 0
+  0x0027e272  eb 7f                jmp 0x67e2f3   ; .text
+  0x0027e274  48 8b b1 10 01 00 00 mov rsi, qword ptr [rcx + 0x110]
+  0x0027e27b  44 8b e8             mov r13d, eax
+  0x0027e27e  41 f7 dd             neg r13d
+  0x0027e281  4d 63 ed             movsxd r13, r13d
+  0x0027e284  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e288  41 8b 1c 9e          mov ebx, dword ptr [r14 + rbx*4]
+  0x0027e28c  42 89 1c ae          mov dword ptr [rsi + r13*4], ebx
+  0x0027e290  eb 61                jmp 0x67e2f3   ; .text
+  0x0027e292  48 8b 59 58          mov rbx, qword ptr [rcx + 0x58]
+  0x0027e296  48 3b f3             cmp rsi, rbx
+  0x0027e299  7c 3c                jl 0x67e2d7
+  0x0027e29b  80 79 76 00          cmp byte ptr [rcx + 0x76], 0
+  0x0027e29f  74 17                je 0x67e2b8
+  0x0027e2a1  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e2a8  8b f0                mov esi, eax
+  0x0027e2aa  f7 de                neg esi
+  0x0027e2ac  48 63 f6             movsxd rsi, esi
+  0x0027e2af  c7 04 b3 00 00 00 00 mov dword ptr [rbx + rsi*4], 0
+  0x0027e2b6  eb 3b                jmp 0x67e2f3   ; .text
+  0x0027e2b8  48 8b b1 10 01 00 00 mov rsi, qword ptr [rcx + 0x110]
+  0x0027e2bf  44 8b e8             mov r13d, eax
+  0x0027e2c2  41 f7 dd             neg r13d
+  0x0027e2c5  4d 63 ed             movsxd r13, r13d
+  0x0027e2c8  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e2cc  41 8b 5c 9e fc       mov ebx, dword ptr [r14 + rbx*4 - 4]
+  0x0027e2d1  42 89 1c ae          mov dword ptr [rsi + r13*4], ebx
+  0x0027e2d5  eb 1c                jmp 0x67e2f3   ; .text
+  0x0027e2d7  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e2de  44 8b e8             mov r13d, eax
+  0x0027e2e1  41 f7 dd             neg r13d
+  0x0027e2e4  4d 63 ed             movsxd r13, r13d
+  0x0027e2e7  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e2eb  41 8b 34 b6          mov esi, dword ptr [r14 + rsi*4]
+  0x0027e2ef  42 89 34 ab          mov dword ptr [rbx + r13*4], esi
+  0x0027e2f3  41 83 ea 01          sub r10d, 1
+  0x0027e2f7  83 c0 01             add eax, 1
+  0x0027e2fa  83 ef 01             sub edi, 1
+  0x0027e2fd  85 ff                test edi, edi
+  0x0027e2ff  0f 85 29 ff ff ff    jne 0x67e22e
+  0x0027e305  90                   nop
+  0x0027e306  80 79 74 00          cmp byte ptr [rcx + 0x74], 0
+  0x0027e30a  74 06                je 0x67e312
+  0x0027e30c  44 8b 41 68          mov r8d, dword ptr [rcx + 0x68]
+  0x0027e310  eb 06                jmp 0x67e318   ; .text
+  0x0027e312  41 b8 ff ff ff 7f    mov r8d, 0x7fffffff
+  0x0027e318  44 8b d2             mov r10d, edx
+  0x0027e31b  41 83 c2 01          add r10d, 1
+  0x0027e31f  ba 01 00 00 00       mov edx, 1
+  0x0027e324  8b 99 e4 00 00 00    mov ebx, dword ptr [rcx + 0xe4]
+  0x0027e32a  89 d0                mov eax, edx
+  0x0027e32c  3b c3                cmp eax, ebx
+  0x0027e32e  0f 8f b3 00 00 00    jg 0x67e3e7
+  0x0027e334  2b da                sub ebx, edx
+  0x0027e336  83 c3 01             add ebx, 1
+  0x0027e339  45 3b d0             cmp r10d, r8d
+  0x0027e33c  7c 08                jl 0x67e346
+  0x0027e33e  45 2b d1             sub r10d, r9d
+
+===== 0x27E3F0 64-bit sample copy =====
+; function rva 0x27e3f0
+  0x0027e3f0  41 56                push r14
+  0x0027e3f2  41 55                push r13
+  0x0027e3f4  57                   push rdi
+  0x0027e3f5  56                   push rsi
+  0x0027e3f6  53                   push rbx
+  0x0027e3f7  44 8b 59 60          mov r11d, dword ptr [rcx + 0x60]
+  0x0027e3fb  44 8b 49 68          mov r9d, dword ptr [rcx + 0x68]
+  0x0027e3ff  45 2b cb             sub r9d, r11d
+  0x0027e402  44 8b 41 70          mov r8d, dword ptr [rcx + 0x70]
+  0x0027e406  45 85 c0             test r8d, r8d
+  0x0027e409  7f 06                jg 0x67e411
+  0x0027e40b  41 bb 01 00 00 80    mov r11d, 0x80000001
+  0x0027e411  41 89 d2             mov r10d, edx
+  0x0027e414  33 db                xor ebx, ebx
+  0x0027e416  8b b9 e4 00 00 00    mov edi, dword ptr [rcx + 0xe4]
+  0x0027e41c  83 ef 01             sub edi, 1
+  0x0027e41f  89 d8                mov eax, ebx
+  0x0027e421  3b c7                cmp eax, edi
+  0x0027e423  0f 8f e1 00 00 00    jg 0x67e50a
+  0x0027e429  2b fb                sub edi, ebx
+  0x0027e42b  83 c7 01             add edi, 1
+  0x0027e42e  45 3b d3             cmp r10d, r11d
+  0x0027e431  7d 17                jge 0x67e44a
+  0x0027e433  45 03 d1             add r10d, r9d
+  0x0027e436  41 83 e8 01          sub r8d, 1
+  0x0027e43a  45 85 c0             test r8d, r8d
+  0x0027e43d  7f 06                jg 0x67e445
+  0x0027e43f  41 bb 01 00 00 80    mov r11d, 0x80000001
+  0x0027e445  45 3b d3             cmp r10d, r11d
+  0x0027e448  7c e9                jl 0x67e433
+  0x0027e44a  90                   nop
+  0x0027e44b  49 63 f2             movsxd rsi, r10d
+  0x0027e44e  48 8b 59 50          mov rbx, qword ptr [rcx + 0x50]
+  0x0027e452  48 3b f3             cmp rsi, rbx
+  0x0027e455  7d 3f                jge 0x67e496
+  0x0027e457  80 79 76 00          cmp byte ptr [rcx + 0x76], 0
+  0x0027e45b  74 1b                je 0x67e478
+  0x0027e45d  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e464  8b f0                mov esi, eax
+  0x0027e466  f7 de                neg esi
+  0x0027e468  48 63 f6             movsxd rsi, esi
+  0x0027e46b  48 c7 04 f3 00 00 00 00 mov qword ptr [rbx + rsi*8], 0
+  0x0027e473  e9 08 89 46 01       jmp 0x1ae6d80   ; .pdata -> gate x1 to 0x27e4f8 (.text)
+  0x0027e478  48 8b b1 10 01 00 00 mov rsi, qword ptr [rcx + 0x110]
+  0x0027e47f  44 8b e8             mov r13d, eax
+  0x0027e482  41 f7 dd             neg r13d
+  0x0027e485  4d 63 ed             movsxd r13, r13d
+  0x0027e488  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e48c  49 8b 1c de          mov rbx, qword ptr [r14 + rbx*8]
+  0x0027e490  4a 89 1c ee          mov qword ptr [rsi + r13*8], rbx
+  0x0027e494  eb 62                jmp 0x67e4f8   ; .text
+  0x0027e496  48 8b 59 58          mov rbx, qword ptr [rcx + 0x58]
+  0x0027e49a  48 3b f3             cmp rsi, rbx
+  0x0027e49d  7c 3d                jl 0x67e4dc
+  0x0027e49f  80 79 76 00          cmp byte ptr [rcx + 0x76], 0
+  0x0027e4a3  74 18                je 0x67e4bd
+  0x0027e4a5  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e4ac  8b f0                mov esi, eax
+  0x0027e4ae  f7 de                neg esi
+  0x0027e4b0  48 63 f6             movsxd rsi, esi
+  0x0027e4b3  48 c7 04 f3 00 00 00 00 mov qword ptr [rbx + rsi*8], 0
+  0x0027e4bb  eb 3b                jmp 0x67e4f8   ; .text
+  0x0027e4bd  48 8b b1 10 01 00 00 mov rsi, qword ptr [rcx + 0x110]
+  0x0027e4c4  44 8b e8             mov r13d, eax
+  0x0027e4c7  41 f7 dd             neg r13d
+  0x0027e4ca  4d 63 ed             movsxd r13, r13d
+  0x0027e4cd  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e4d1  49 8b 5c de f8       mov rbx, qword ptr [r14 + rbx*8 - 8]
+  0x0027e4d6  4a 89 1c ee          mov qword ptr [rsi + r13*8], rbx
+  0x0027e4da  eb 1c                jmp 0x67e4f8   ; .text
+  0x0027e4dc  48 8b 99 10 01 00 00 mov rbx, qword ptr [rcx + 0x110]
+  0x0027e4e3  44 8b e8             mov r13d, eax
+  0x0027e4e6  41 f7 dd             neg r13d
+  0x0027e4e9  4d 63 ed             movsxd r13, r13d
+  0x0027e4ec  4c 8b 71 40          mov r14, qword ptr [rcx + 0x40]
+  0x0027e4f0  49 8b 34 f6          mov rsi, qword ptr [r14 + rsi*8]
+  0x0027e4f4  4a 89 34 eb          mov qword ptr [rbx + r13*8], rsi
+  0x0027e4f8  41 83 ea 01          sub r10d, 1
+  0x0027e4fc  83 c0 01             add eax, 1
+  0x0027e4ff  83 ef 01             sub edi, 1
+  0x0027e502  85 ff                test edi, edi
+  0x0027e504  0f 85 24 ff ff ff    jne 0x67e42e
+  0x0027e50a  90                   nop
+  0x0027e50b  80 79 74 00          cmp byte ptr [rcx + 0x74], 0
+  0x0027e50f  74 06                je 0x67e517
+  0x0027e511  44 8b 41 68          mov r8d, dword ptr [rcx + 0x68]
+  0x0027e515  eb 06                jmp 0x67e51d   ; .text
+  0x0027e517  41 b8 ff ff ff 7f    mov r8d, 0x7fffffff
+  0x0027e51d  44 8b d2             mov r10d, edx
+  0x0027e520  41 83 c2 01          add r10d, 1
+
+===== 0x27EE10 +0xF8 vtable+0x20 before sample dispatch =====
+; function rva 0x27ee10
+  0x0027ee10  e9 ff 7f 46 01       jmp 0x1ae6e14   ; .pdata -> gate x1 to 0x27f758 (.text)
+  0x0027ee15  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ee1c  80 b8 a0 00 00 00 01 cmp byte ptr [rax + 0xa0], 1
+  0x0027ee23  75 44                jne 0x67ee69
+  0x0027ee25  48 8b 85 38 01 00 00 mov rax, qword ptr [rbp + 0x138]
+  0x0027ee2c  48 89 85 c0 00 00 00 mov qword ptr [rbp + 0xc0], rax
+  0x0027ee33  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ee3a  48 8b 80 f8 00 00 00 mov rax, qword ptr [rax + 0xf8]
+  0x0027ee41  48 89 c1             mov rcx, rax
+  0x0027ee44  48 8d 95 c0 00 00 00 lea rdx, [rbp + 0xc0]
+  0x0027ee4b  44 8b 85 40 01 00 00 mov r8d, dword ptr [rbp + 0x140]
+  0x0027ee52  48 8b 18             mov rbx, qword ptr [rax]
+  0x0027ee55  ff 53 20             call qword ptr [rbx + 0x20]
+  0x0027ee58  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ee5f  f2 0f 11 40 08       movsd qword ptr [rax + 8], xmm0
+  0x0027ee64  e9 b2 7f 46 01       jmp 0x1ae6e1b   ; .pdata -> gate x1 to 0x27eef2 (.text)
+  0x0027ee69  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ee70  48 8b 80 40 01 00 00 mov rax, qword ptr [rax + 0x140]
+  0x0027ee77  48 89 85 c0 00 00 00 mov qword ptr [rbp + 0xc0], rax
+  0x0027ee7e  48 8b 85 c0 00 00 00 mov rax, qword ptr [rbp + 0xc0]
+  0x0027ee85  8b 8d 40 01 00 00    mov ecx, dword ptr [rbp + 0x140]
+  0x0027ee8b  c1 e1 02             shl ecx, 2
+  0x0027ee8e  48 63 c9             movsxd rcx, ecx
+  0x0027ee91  48 8d 04 08          lea rax, [rax + rcx]
+  0x0027ee95  48 89 85 c8 00 00 00 mov qword ptr [rbp + 0xc8], rax
+  0x0027ee9c  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027eea3  48 8b 80 f8 00 00 00 mov rax, qword ptr [rax + 0xf8]
+  0x0027eeaa  48 89 c1             mov rcx, rax
+  0x0027eead  48 8d 95 c0 00 00 00 lea rdx, [rbp + 0xc0]
+  0x0027eeb4  44 8b 85 40 01 00 00 mov r8d, dword ptr [rbp + 0x140]
+  0x0027eebb  48 8b 18             mov rbx, qword ptr [rax]
+  0x0027eebe  ff 53 20             call qword ptr [rbx + 0x20]
+  0x0027eec1  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027eec8  f2 0f 11 40 08       movsd qword ptr [rax + 8], xmm0
+  0x0027eecd  48 8b 8d c0 00 00 00 mov rcx, qword ptr [rbp + 0xc0]
+  0x0027eed4  48 8b 95 c8 00 00 00 mov rdx, qword ptr [rbp + 0xc8]
+  0x0027eedb  4c 8b 85 38 01 00 00 mov r8, qword ptr [rbp + 0x138]
+  0x0027eee2  44 8b 8d 40 01 00 00 mov r9d, dword ptr [rbp + 0x140]
+  0x0027eee9  48 8b 05 98 c2 f5 00 mov rax, qword ptr [rip + 0xf5c298]   ; .data
+  0x0027eef0  ff 10                call qword ptr [rax]
+  0x0027eef2  8b 85 40 01 00 00    mov eax, dword ptr [rbp + 0x140]
+  0x0027eef8  89 85 0c 01 00 00    mov dword ptr [rbp + 0x10c], eax
+  0x0027eefe  e9 1f 7f 46 01       jmp 0x1ae6e22   ; .pdata -> gate x1 to 0x27f70f (.text)
+  0x0027ef03  48 8b 85 38 01 00 00 mov rax, qword ptr [rbp + 0x138]
+  0x0027ef0a  48 89 85 e0 00 00 00 mov qword ptr [rbp + 0xe0], rax
+  0x0027ef11  8b 85 40 01 00 00    mov eax, dword ptr [rbp + 0x140]
+  0x0027ef17  89 85 00 01 00 00    mov dword ptr [rbp + 0x100], eax
+  0x0027ef1d  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef24  48 8b 40 40          mov rax, qword ptr [rax + 0x40]
+  0x0027ef28  48 89 85 d0 00 00 00 mov qword ptr [rbp + 0xd0], rax
+  0x0027ef2f  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef36  48 8b 40 78          mov rax, qword ptr [rax + 0x78]
+  0x0027ef3a  48 85 c0             test rax, rax
+  0x0027ef3d  0f 84 06 02 00 00    je 0x67f149
+  0x0027ef43  48 89 c1             mov rcx, rax
+  0x0027ef46  e8 de 7e 46 01       call 0x1ae6e29   ; .pdata -> gate x1 to 0x2947e0 (.text)
+  0x0027ef4b  84 c0                test al, al
+  0x0027ef4d  0f 85 f6 01 00 00    jne 0x67f149
+  0x0027ef53  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef5a  8b 80 e4 00 00 00    mov eax, dword ptr [rax + 0xe4]
+  0x0027ef60  83 c0 04             add eax, 4
+  0x0027ef63  89 85 04 01 00 00    mov dword ptr [rbp + 0x104], eax
+  0x0027ef69  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef70  f2 0f 10 40 08       movsd xmm0, qword ptr [rax + 8]
+  0x0027ef75  e8 b6 7e 46 01       call 0x1ae6e30   ; .pdata -> gate x1 to 0xc660 (.text)
+  0x0027ef7a  89 85 f8 00 00 00    mov dword ptr [rbp + 0xf8], eax
+  0x0027ef80  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef87  80 78 74 00          cmp byte ptr [rax + 0x74], 0
+  0x0027ef8b  74 43                je 0x67efd0
+  0x0027ef8d  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef94  48 8b 40 60          mov rax, qword ptr [rax + 0x60]
+  0x0027ef98  48 89 85 80 00 00 00 mov qword ptr [rbp + 0x80], rax
+  0x0027ef9f  48 63 85 f8 00 00 00 movsxd rax, dword ptr [rbp + 0xf8]
+  0x0027efa6  48 3b 85 80 00 00 00 cmp rax, qword ptr [rbp + 0x80]
+  0x0027efad  7f 0d                jg 0x67efbc
+  0x0027efaf  48 63 85 f8 00 00 00 movsxd rax, dword ptr [rbp + 0xf8]
+  0x0027efb6  48 89 45 78          mov qword ptr [rbp + 0x78], rax
+  0x0027efba  eb 0b                jmp 0x67efc7   ; .text
+  0x0027efbc  48 8b 85 80 00 00 00 mov rax, qword ptr [rbp + 0x80]
+  0x0027efc3  48 89 45 78          mov qword ptr [rbp + 0x78], rax
+
+===== 0x27EEE0 global mix call after +0xF8 =====
+; function rva 0x27eee0
+  0x0027eee0  00 00                add byte ptr [rax], al
+  0x0027eee2  44 8b 8d 40 01 00 00 mov r9d, dword ptr [rbp + 0x140]
+  0x0027eee9  48 8b 05 98 c2 f5 00 mov rax, qword ptr [rip + 0xf5c298]   ; .data
+  0x0027eef0  ff 10                call qword ptr [rax]
+  0x0027eef2  8b 85 40 01 00 00    mov eax, dword ptr [rbp + 0x140]
+  0x0027eef8  89 85 0c 01 00 00    mov dword ptr [rbp + 0x10c], eax
+  0x0027eefe  e9 1f 7f 46 01       jmp 0x1ae6e22   ; .pdata -> gate x1 to 0x27f70f (.text)
+  0x0027ef03  48 8b 85 38 01 00 00 mov rax, qword ptr [rbp + 0x138]
+  0x0027ef0a  48 89 85 e0 00 00 00 mov qword ptr [rbp + 0xe0], rax
+  0x0027ef11  8b 85 40 01 00 00    mov eax, dword ptr [rbp + 0x140]
+  0x0027ef17  89 85 00 01 00 00    mov dword ptr [rbp + 0x100], eax
+  0x0027ef1d  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef24  48 8b 40 40          mov rax, qword ptr [rax + 0x40]
+  0x0027ef28  48 89 85 d0 00 00 00 mov qword ptr [rbp + 0xd0], rax
+  0x0027ef2f  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef36  48 8b 40 78          mov rax, qword ptr [rax + 0x78]
+  0x0027ef3a  48 85 c0             test rax, rax
+  0x0027ef3d  0f 84 06 02 00 00    je 0x67f149
+  0x0027ef43  48 89 c1             mov rcx, rax
+  0x0027ef46  e8 de 7e 46 01       call 0x1ae6e29   ; .pdata -> gate x1 to 0x2947e0 (.text)
+  0x0027ef4b  84 c0                test al, al
+  0x0027ef4d  0f 85 f6 01 00 00    jne 0x67f149
+  0x0027ef53  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef5a  8b 80 e4 00 00 00    mov eax, dword ptr [rax + 0xe4]
+  0x0027ef60  83 c0 04             add eax, 4
+  0x0027ef63  89 85 04 01 00 00    mov dword ptr [rbp + 0x104], eax
+  0x0027ef69  48 8b 85 30 01 00 00 mov rax, qword ptr [rbp + 0x130]
+  0x0027ef70  f2 0f 10 40 08       movsd xmm0, qword ptr [rax + 8]
+  0x0027ef75  e8 b6 7e 46 01       call 0x1ae6e30   ; .pdata -> gate x1 to 0xc660 (.text)
+  0x0027ef7a  89 85 f8 00 00 00    mov dword ptr [rbp + 0xf8], eax

@@ -2,8 +2,8 @@
 
 Scope: `Mixer.Voices`. This note now covers the five classes, all 17 slot
 addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors and the
-fields those bodies touch, and the slot 15 writer of `+0x2E8`. It does not
-contain a sample renderer yet.
+fields those bodies touch, the slot 15 writer of `+0x2E8`, and the first
+proven audio-sample access through the AudioClip render bridge.
 
 Addresses are RVAs in `FLEngine_x64.dll` (preferred base 0x400000). The living
 review map is in `code-review-graph.md`.
@@ -30,7 +30,7 @@ are not available from RTTI. The sizes are the Delphi instance sizes.
 |------|-------------|----------|-----------|-------------|------------------|
 | 0 | 0x9285E0 | 0x928810 | 0x9285F0 | 0x928D30 | 0x928630 |
 | 1 | 0x924E90 | 0x924E90 | 0x924E90 | 0x924EE0 | 0x924ED0 |
-| 2 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x924EA0 |
+| 2 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x9250D0 |
 | 3 | 0x925430 | 0x926A90 | 0x925430 | 0x925440 | 0x925430 |
 | 4 | 0x925190 | 0x9251E0 | 0x925190 | 0x9251A0 | 0x925190 |
 | 5 | 0x92BA00 | 0x92BA00 | 0x92BA00 | 0x92BA30 | 0x92BA00 |
@@ -41,14 +41,21 @@ are not available from RTTI. The sizes are the Delphi instance sizes.
 | 10 | 0x92BCD0 | 0x92BD00 | 0x92BCD0 | 0x92BCD0 | 0x92BCD0 |
 | 11 | 0x92B800 | 0x92B800 | 0x92B800 | 0x92B980 | 0x92B990 |
 | 12 | 0x92B7B0 | 0x926A60 | 0x92B7B0 | 0x926950 | 0x92B7B0 |
-| 13 | 0x924EB0 | 0x928A10 | 0x924EB0 | 0x926B90 | 0x924EB0 |
+| 13 | 0x924EB0 | 0x928A10 | 0x924EB0 | 0x926B90 (render bridge) | 0x924EB0 |
 | 14 | 0x924EC0 | 0x928BE0 | 0x924EC0 | 0x927030 | 0x924EC0 |
 | 15 | 0x9245E0 | 0x928700 | 0x9245E0 | 0x928C00 | 0x9245E0 |
 | 16 | 0x92BD40 | 0x92BD40 | 0x92BD40 | 0x92BD60 | 0x92BD40 |
 
-Shared entries are real evidence of the inheritance. Slot 2 is the same in all
-five classes. Slots 0, 1, 3-16 have at least one override. The base class does
+Shared entries are real evidence of the inheritance, but no slot is shared by
+all five classes. Slot 2 is shared by four; AutomationClip overrides it at
+0x9250D0. Slot 16 is shared by four; AudioClip overrides it at 0x92BD60. Slots
+0, 1, 3-16 have at least one override. The base class does
 not define a pure-virtual table; most base slots are defaults.
+
+Slot 13 is the first non-default slot with a proven downstream path:
+`TMixVoiceAudioClip` 0x926B90 calls 0x27EB90 and reaches the sample-copy
+bodies. The render-bridge role is a candidate; the call path and sample
+accesses are confirmed.
 
 ## 3. Base slot bodies 4-16
 
@@ -273,7 +280,7 @@ uses the mode and the two bytes at `+0xA0`/`+0xA1`.
   and `+0xD8`;
 - computes a byte size from `2 * mode << [self+0x48]`, rounds it to 32 bytes,
   reallocates `+0x108` with 0x9440/0x9410 when needed, and updates `+0x118`
-  and the end pointer `+0x110`.
+  and the `+0x110` regional write pointer.
 
 The caller 0x27D440 sets `+0x8` from `[+0x50]`, writes `+0xA0`/`+0xA1` and
 `+0x48`, then calls 0x27D360. If `[+0x38] < 1` it calls 0x27D4C0; otherwise it
@@ -292,8 +299,154 @@ function pointer; it returns the new object. Its body has no sample access.
 
 The bodies read here (0x27D360, 0x27D270, 0x27D440, 0x27D4C0, 0x27D4F0 and
 0x277F60) have no sample access. 0x27D360 is buffer setup, not the render entry.
-The next links are the `+0xF0` table entry and the `+0xF8` auxiliary object;
-both roles are candidates, and the sample loop is still open.
+
+### 4.7 AudioClip slot 13 render bridge and first sample access
+
+`TMixVoiceAudioClip` slot 13 is 0x926B90. It calls the object at `+0x2E8` and
+provides the output pointer and sample count:
+
+1. 0x926BB4 calls 0x9261D0(self, [rbp+0x90]).
+2. 0x926BB9 copies `[r8+0x60]` to `[r9]`.
+3. 0x926BC4 calls 0x9278D0(self).
+4. 0x926BE8 loads `buffer = [self+0x2E8]`; 0x926BEF copies `[buffer+8]` to
+   `[self+0x3B0]`.
+5. 0x926C05 and 0x926C0C set `[buffer+0xB0] = &arg+0x88`.
+6. 0x926C13 sets `rcx = buffer`; 0x926C16 sets `rdx = [rsi]`, where entry
+   0x926BA2 saved `r9` into `rsi`; 0x926C20 loads a global sample count into
+   `r8d`; 0x926C23 sets `r9b = 1`.
+7. 0x926C26 calls 0x27EB90(buffer, output, count, 1).
+8. 0x926C32 writes the returned count to the caller out pointer.
+9. After the copy, 0x926E0D loads `[buffer+0xF8]`; if non-null, 0x926E27 calls
+   `[object.vtable+0x18]` with the current time.
+
+0x27EB90 is the buffer render/dispatch routine (working label):
+
+- It checks `[buffer+0x50] < [buffer+0x58]`. If the range is empty, 0x27EC1F
+  calls a global silence helper.
+- It allocates the pointer table at `+0x140` through 0x261860, then sets
+  `+0x148` (0x27ECB2) and `+0x150`.
+- Before the format dispatch, 0x27EE15 checks `[buffer+0xA0]`:
+  - if it is 1, the local source becomes the output pointer (`[rbp+0x138]`);
+  - otherwise the local source becomes `[buffer+0x140]` and the local end is
+    source + count * 4.
+  Both paths load `[buffer+0xF8]`, call `[vtable+0x20]` at 0x27EE55 or
+  0x27EEBE with `(&local, count)`, and store the returned double at
+  `[buffer+8]`. The non-1 path then calls a global function pointer at
+  0x27EEF0 with `(source, end, output, count)`.
+- At 0x27F880 it reads `[buffer+0x48]` and dispatches to the copy body:
+  - `1` -> 0x27DFE0 (word access);
+  - `2` -> 0x27E1F0 (dword access; empty/default, see 4.8);
+  - other -> 0x27E3F0 (qword access; 3 is the loaded 32-bit stereo case).
+- It stores the `[buffer+0x110]` write ceiling in the table at `[buffer+0x148]`
+  (0x27F8DD), then calls `[buffer+0xF0]` at 0x27F8FC.
+
+The first direct sample accesses are in the selected copy body:
+
+| Body | First source read | First source-data write |
+|------|-------------------|-------------------------|
+| 0x27DFE0 | 0x27E07A `movzx rbx, word ptr [r14 + rbx*2]` | 0x27E07F `mov word ptr [rsi + r13*2], bx` |
+| 0x27E1F0 | 0x27E288 `mov ebx, dword ptr [r14 + rbx*4]` | 0x27E28C `mov dword ptr [rsi + r13*4], ebx` |
+| 0x27E3F0 | 0x27E48C `mov rbx, qword ptr [r14 + rbx*8]` | 0x27E490 `mov qword ptr [rsi + r13*8], rbx` |
+
+If `[buffer+0x76] != 0`, the same body writes zero to the destination instead
+(0x27E05B, 0x27E2AF and 0x27E46B). Those are the first writes on the silence
+branch; the table above gives the first source-data write.
+
+The source is `r14 = [buffer+0x40]`. The destination is `rsi = [buffer+0x110]`.
+The destination index is negated before the store (`neg r13d` at 0x27E070,
+0x27E282, 0x27E482), so the copy fills backwards from the `+0x110` write
+ceiling. 0x27D270 sets that pointer at 0x27D333:
+`+0x110 = +0x108 + ((mode - 1) << [+0x48])`.
+The allocation size is `2 * mode << [+0x48]`, so `+0x110` is not proven to be
+the allocation end; it is the backward write ceiling for this copy.
+
+The first sample access on this path is therefore the format-selected copy
+body, not 0x27D4F0, 0x277F60, 0x27D360 or 0x27EB90. The `+0xF8` object is not
+only after the copy: 0x27EB90 calls its vtable `+0x20` before dispatch
+(0x27EE55/0x27EEBE), and AudioClip slot 13 calls vtable `+0x18` after the copy
+(0x926E27). Both calls are outside the copy bodies' sample reads.
+
+Buffer fields used by this path:
+
+| Offset | Width | Observed use |
+|--------|-------|--------------|
+| +0x40 | qword | source base read by all three copy bodies |
+| +0x48 | dword | frame-size shift; loaded stereo 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (both candidate until source identity is proven) |
+| +0x50 / +0x58 | qword | valid-range bounds |
+| +0x60 / +0x68 / +0x70 | dword | position and step used by the copy loop |
+| +0x76 | byte | selects silence instead of a sample copy |
+| +0x108 | qword | allocation base |
+| +0x110 | qword | backward write ceiling / region pointer (candidate); not proven equal to the allocation end |
+| +0x118 | dword | allocation size |
+| +0x140 / +0x148 / +0x150 | qword | output pointer table |
+| +0xF0 | qword | callable pointer called at 0x27F8FC |
+| +0xF8 | qword | auxiliary object; vtable +0x20 called before dispatch, +0x18 after the copy |
+
+### 4.8 `+0x48` derivation and the first loaded-sample body
+
+`+0x48` is a frame-size shift, not a free constant. `0x2903C0` is the
+source-object setter:
+
+```
+[source+0x4C] = dl          channels
+[source+0x4D] = r8b         format code
+[source+0x50] = table[format] + channels - 1
+```
+
+The table at RVA 0xFE881B starts `01 02 03 00 00 01 05 02`. Its first three
+entries map format 0/1/2 to 1/2/3. `0x27D440` repeats the same calculation for
+the buffer at 0x27D46B-0x27D47D; `0x27DDA0` passes `source+0x4C` and
+`source+0x4D` from the source object.
+
+The empty sample object takes the default 2/0 path. `0x290030` calls 0x291EC0;
+that body calls 0x2903C0 with `dl = 2` and `r8b = 0` at 0x291ED6-0x291EDE.
+The initial source is therefore 2 channels and format 0:
+
+```
++0x48 = table[0] + 2 - 1 = 1 + 2 - 1 = 2
+```
+
+A loaded sample changes the format to 1. The sample loader 0x87CAA0 reads the
+source channel count at 0x87CB56, sets `r8b = 1` at 0x87CB5B, creates a new
+sample object with 0x290030 at 0x87CB7D, and calls 0x2903C0 with the channel
+count and format 1 at 0x87CB8D-0x87CB95. It then hands the object to 0x294AD0
+at 0x87D57C.
+
+0x294AD0 allocates 4 bytes per sample (`shl rcx, 2` at 0x294E8E) and preserves
+format 1: `0x294FB0` loads `source+0x4C`, `0x294FB5` sets `r8b = 1`, and
+0x294FB8 calls 0x2903C0. A loaded two-channel source therefore computes:
+
+```
++0x48 = table[1] + 2 - 1 = 2 + 2 - 1 = 3
+```
+
+`TMixVoiceAudioClip` passes `[self+0x0C]` to 0x27DDA0 at 0x92908C. This
+constructor body has no direct write to `+0x4C`/`+0x4D`; the values come from
+the source object. Its layout matches the sample object read by 0x27DDA0:
+fields +0x4C/+0x4D, +0x64/+0x6C and +0xEC/+0xF4. The engine sets
+`[self+0x0C]` outside this constructor, so the body below is the candidate
+actual for a loaded AudioClip, not a proof for every instance. A loaded 32-bit
+stereo source selects **0x27E3F0**:
+
+- read: 0x27E48C `mov rbx, qword ptr [r14 + rbx*8]`
+- write: 0x27E490 `mov qword ptr [rsi + r13*8], rbx`
+
+For an empty/default 2/0 source, `+0x48` is 2 and the first body is
+**0x27E1F0**: read 0x27E288 `mov ebx, dword ptr [r14 + rbx*4]`, write
+0x27E28C `mov dword ptr [rsi + r13*4], ebx`.
+
+The values are:
+
+| channels | format | table | `+0x48` | body |
+|----------|--------|-------|---------|------|
+| 2 | 1 | 2 | 3 | 0x27E3F0 (loaded 32-bit stereo; candidate actual) |
+| 2 | 0 | 1 | 2 | 0x27E1F0 (empty/default) |
+| 1 | 0 | 1 | 1 | 0x27DFE0 |
+| 1 | 1 | 2 | 2 | 0x27E1F0 |
+
+The formula and the loaded format-1 write are confirmed. The AudioClip source
+identity is still open, so the single loaded body remains candidate rather
+than runtime-proven.
 
 ## 5. Shared init/bind helper 0x927100
 
@@ -413,8 +566,17 @@ Hybrid/AudioClip slot 15:
   AudioClip also sets [instance+0x39C] = 1.0
 
 0x27D360 (buffer setup):
-  mode -> 0x27D270 -> +0x108 buffer, +0x118 size, +0x110 end
+  mode -> 0x27D270 -> +0x108 allocation, +0x118 size, +0x110 write ceiling
   -> +0xF0 table 0xFE6F08; 0x27D440 also handles +0xF8
+
+AudioClip slot 13 (0x926B90):
+  self+0x2E8 -> 0x27EB90(buffer, output, count, 1)
+  -> dispatch [+0x48]: 1 -> 0x27DFE0 (word)
+                       2 -> 0x27E1F0 (dword; empty/default)
+                       other -> 0x27E3F0 (qword; 3 = loaded 32-bit stereo)
+  -> [+0xF8] vtable+0x20 before dispatch (0x27EE55/0x27EEBE)
+  -> [buffer+0x148] gets the +0x110 write ceiling; call [buffer+0xF0]
+  -> after 0x27EB90: if [buffer+0xF8] != 0, [object.vtable+0x18]
 
 0x927100 (bind):
   save +0x280 -> 0x9275B0 -> 0xC660 -> 0xF2E7B0(owner)
@@ -424,9 +586,11 @@ Hybrid/AudioClip slot 15:
   -> return +0x14 != -1
 ```
 
-No body above writes audio samples. The path reaches send records and a
-buffer object at `+0x2E8`; 0x27D360 configures it but does not render. The
-render loop and the `+0xF0`/`+0xF8` uses are still open.
+The direct sample accesses are 0x27DFE0, 0x27E1F0 and 0x27E3F0, reached from
+AudioClip slot 13 through 0x27EB90. 0x27D360 configures the buffer but does not
+render. The `+0xF0` callback target and the two `+0xF8` method roles are still
+open: vtable `+0x20` runs before the sample dispatch, vtable `+0x18` after
+0x27EB90 returns.
 
 ## 8. What is proven, what is open
 
@@ -444,6 +608,27 @@ Proven:
   0xF960/0xFB40 allocation, and the 0x27D070 initializer field list.
 - 0x27D360 -> 0x27D270 buffer setup and the 0x27D440/0x27D4C0/0x27D4F0
   hand-off; the bodies read here have no sample access.
+- AudioClip slot 13 (0x926B90) passes `[self+0x2E8]` to 0x27EB90 with an output
+  pointer and a global count, then calls `[buffer+0xF8]` slot +0x18 after the
+  copy.
+- 0x27EB90 dispatches on `[buffer+0x48]` to 0x27DFE0/0x27E1F0/0x27E3F0 and
+  calls `[buffer+0xF0]` at 0x27F8FC.
+- The first source sample reads are 0x27E07A (word), 0x27E288 (dword) and
+  0x27E48C (qword); the first source-data writes are 0x27E07F, 0x27E28C and
+  0x27E490. The silence branches write zero at 0x27E05B, 0x27E2AF and
+  0x27E46B. The copy fills backwards from the `+0x110` write ceiling.
+- 0x27EB90 calls `[buffer+0xF8]` vtable +0x20 at 0x27EE55 (when
+  `[buffer+0xA0] == 1`) or 0x27EEBE (otherwise), stores the returned double at
+  `[buffer+8]`, and calls a global mix pointer at 0x27EEF0 on the second path.
+- The empty sample object sets `+0x48` to 2: 0x291EC0 calls 0x2903C0 with
+  2 channels and format 0, and 0x27D440 writes the result at 0x27D47D. This
+  selects 0x27E1F0; read 0x27E288, write 0x27E28C.
+- The loaded sample path sets format 1. 0x87CAA0 calls 0x2903C0 with the source
+  channel count and format 1 at 0x87CB8D-0x87CB95, then calls 0x294AD0 at
+  0x87D57C. 0x294AD0 allocates 4 bytes per sample at 0x294E8E and keeps format
+  1 at 0x294FB5-0x294FB8. For two channels, `+0x48 = 3`, selecting 0x27E3F0;
+  read 0x27E48C, write 0x27E490. The AudioClip source pointer is set outside
+  the constructor, so this is the candidate actual, not runtime-proven.
 
 Open:
 
@@ -454,13 +639,47 @@ Open:
   them.
 - The API name of the slot 15 factory/initializer. It runs on the new instance,
   but its public name is not recovered.
-- How the `+0xF0` table entry and the `+0xF8` auxiliary object reach the render
-  thread. The sample loop has not been read.
+- The target and role of the `+0xF0` callback called at 0x27F8FC; the table
+  entry at 0xFE6F08 is selected but its callable target is not proven.
+- What the `+0xF8` object's vtable +0x20 does before dispatch and +0x18 after
+  the copy. Both are called; their bodies are not read.
+- Whether `+0x110` is a per-channel ceiling or the allocation end. The copy
+  direction is proven; the exact region boundary is not.
+- The loop rate/interpolation around the copy bodies. The bodies read the
+  position/step fields but the surrounding 0x27EB90 loop is not fully decoded.
+  The copy body has two passes: the first writes backwards from `+0x110`, and
+  the second writes forward from `+0x110`; `crates/rustdaw-mixer` models the
+  width and silence primitive, not the two-pass scheduling.
+- Whether the AudioClip source `[self+0x0C]` is the object initialized by
+  0x290030 or the object loaded through 0x87CAA0/0x294AD0. The source pointer
+  is set outside the constructor and is not proven.
+- A runtime capture of `source+0x4C`/`source+0x4D` at 0x27DDA0, or of
+  `[buffer+0x48]` at 0x27F880, to prove the loaded 3 -> 0x27E3F0 body.
+- Whether the three copy widths are source formats, destination formats, or
+  channel packing. The accesses and widths are proven; the format names are
+  not.
 - The role of the object at `+0x2E8`; only its writes and buffer fields are
   proven.
 - Why the `+0x274` branch exists; this path sets `+0x228 = 1` before the test.
 
-## 9. Reproduction
+## 9. Rust translation
+
+`crates/rustdaw-mixer` mirrors the documented layer with safe Rust:
+
+- `layout`: five class sizes and refs, all 17 slots, `Slot` bounds.
+- `voice`: exact raw byte image, slot-8 reset, GenPlug/Hybrid/AudioClip/
+  AutomationClip setup, slot-10 mode.
+- `records`: 0x24-byte send records with the `0x5CE230` branches, and the
+  0x30-byte route record.
+- `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, and the
+  word/dword/qword copy primitive with the silence branch.
+
+The crate has unit tests for the class/slot tables, the slot-8 reset, the
+documented initializer fields, the send/route records and the buffer geometry.
+The slot-15 factory, the shared bind helper, the full two-pass copy loop and
+the AudioClip source identity remain open.
+
+## 10. Reproduction
 
 ```bash
 ENGINE=/c/Users/user/RustDAW/reference/FLEngine_x64.dll
@@ -486,6 +705,11 @@ py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D440 --count 80
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D4C0 --count 30
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D4F0 --count 60
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x277F60 --count 200
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x926B90 --count 170
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27EB90 --count 130
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27DFE0 --count 90
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27E1F0 --count 100
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27E3F0 --count 90
 py -3 tools/xref.py "$ENGINE" callers 0x927100
 py -3 tools/xref.py "$ENGINE" callers 0x928700
 py -3 tools/xref.py "$ENGINE" callers 0x928C00
@@ -504,3 +728,5 @@ Dumps:
 | `dumps/mixvoice-base-and-init.disasm.txt` | base slots 4-16, Hybrid/GenPlug slot 0 and helpers |
 | `dumps/mixvoice-2e8-writer.disasm.txt` | slot 15 writers, 0x10320/0xF960/0xFB40 allocator, 0x27D070 initializer, wrappers |
 | `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
+| `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |
+| `dumps/mixvoice-48-resolution.disasm.txt` | 0x2903C0 setter, 0x291EC0 empty 2/0, 0x87CAA0 loader format 1, 0x294AD0 32-bit format 1, 0x27DDA0 source reads, 0x27D440 write, table 0xFE881B |
