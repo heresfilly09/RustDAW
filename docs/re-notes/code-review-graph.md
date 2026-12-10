@@ -168,7 +168,7 @@ a runtime trace proves the source identity.
 flowchart LR
   app["rustdaw-app<br/>main only"]
   engine["rustdaw-engine<br/>empty"]
-  mixer["rustdaw-mixer<br/>empty"]
+  mixer["rustdaw-mixer<br/>voice layout + state + buffer"]
   dsp["rustdaw-dsp<br/>empty"]
   seq["rustdaw-sequencer<br/>empty"]
   plugins["rustdaw-plugins<br/>empty"]
@@ -182,7 +182,9 @@ flowchart LR
   engine -.->|"planned"| plugins
 
   classDef grey fill:#e9ecef,stroke:#6c757d,color:#000
-  class app,engine,mixer,dsp,seq,plugins,ui grey
+  classDef partial fill:#fff3cd,stroke:#b26a00,color:#000
+  class app,engine,dsp,seq,plugins,ui grey
+  class mixer partial
 ```
 
 ## 4. Review ledger
@@ -217,7 +219,8 @@ flowchart LR
 | AudioClip source identity | open | 0x92908C reads `[self+0x0C]`; no static writer proves it is the 0x87CAA0-loaded object |
 | Audio sample copy path | branches confirmed; loaded body candidate | `05-mixer-voices.md` section 4.8, `dumps/mixvoice-render-samples.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust crates | empty | `crates/*/src/lib.rs` |
+| Rust mixer model | partial | `crates/rustdaw-mixer`: layout, voice state/records and buffer geometry with tests |
+| Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 

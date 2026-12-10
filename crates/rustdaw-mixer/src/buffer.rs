@@ -1,0 +1,620 @@
+//! Mixer buffer geometry and sample-copy selection.
+//!
+//! The buffer object is reached through voice `+0x2E8`. Only the documented
+//! prefix is modelled; `BUFFER_MIN_BYTES` is the last field used by this note,
+//! not a proven full object size.
+//!
+//! Source: `docs/re-notes/05-mixer-voices.md` sections 4.6, 4.7 and 4.8.
+
+use crate::MixerError;
+
+/// Byte offset of the source base.
+pub const SOURCE: usize = 0x40;
+/// Byte offset of the frame-size shift.
+pub const FRAME_SHIFT: usize = 0x48;
+/// Byte offset of the low range bound.
+pub const RANGE_START: usize = 0x50;
+/// Byte offset of the high range bound.
+pub const RANGE_END: usize = 0x58;
+/// Byte offset of the position.
+pub const POSITION: usize = 0x60;
+/// Byte offset of the end position.
+pub const END_POSITION: usize = 0x68;
+/// Byte offset of the step.
+pub const STEP: usize = 0x70;
+/// Byte offset of the resample flag.
+pub const RESAMPLE: usize = 0x74;
+/// Byte offset of the silence flag.
+pub const SILENCE: usize = 0x76;
+/// Byte offset of the mode/frame count.
+pub const MODE: usize = 0xE4;
+/// Byte offset of the allocation base.
+pub const ALLOCATION: usize = 0x108;
+/// Byte offset of the backward write ceiling.
+pub const WRITE_CEILING: usize = 0x110;
+/// Byte offset of the allocation size.
+pub const ALLOCATION_SIZE: usize = 0x118;
+/// Byte offset of the output pointer table.
+pub const OUTPUT_TABLE: usize = 0x140;
+/// Byte offset of the output table end.
+pub const OUTPUT_TABLE_END: usize = 0x148;
+/// Byte offset of the output table cursor.
+pub const OUTPUT_TABLE_CURSOR: usize = 0x150;
+/// Byte offset of the callback pointer.
+pub const CALLBACK_F0: usize = 0xF0;
+/// Byte offset of the auxiliary object.
+pub const AUXILIARY_F8: usize = 0xF8;
+
+/// Smallest storage image that contains every field in this note.
+pub const BUFFER_MIN_BYTES: usize = 0x158;
+
+/// Format table at RVA `0xFE881B`, first three entries.
+pub const FORMAT_TABLE: [u8; 3] = [1, 2, 3];
+
+/// Copy body selected by the frame shift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyBody {
+    /// `[buffer+0x48] == 1`; 16-bit elements.
+    Word,
+    /// `[buffer+0x48] == 2`; 32-bit elements.
+    Dword,
+    /// Any other shift; 64-bit elements. `3` is loaded 32-bit stereo.
+    Qword,
+}
+
+impl CopyBody {
+    /// Select the body with the exact `0x27F880` comparisons.
+    pub const fn from_shift(shift: i32) -> Self {
+        if shift == 1 {
+            Self::Word
+        } else if shift == 2 {
+            Self::Dword
+        } else {
+            Self::Qword
+        }
+    }
+
+    /// Element width in bytes.
+    pub const fn width(self) -> usize {
+        match self {
+            Self::Word => 2,
+            Self::Dword => 4,
+            Self::Qword => 8,
+        }
+    }
+
+    /// Reference RVA of the copy body.
+    pub const fn address(self) -> u32 {
+        match self {
+            Self::Word => 0x27DFE0,
+            Self::Dword => 0x27E1F0,
+            Self::Qword => 0x27E3F0,
+        }
+    }
+
+    /// RVA of the first source read in the body.
+    pub const fn first_read(self) -> u32 {
+        match self {
+            Self::Word => 0x27E07A,
+            Self::Dword => 0x27E288,
+            Self::Qword => 0x27E48C,
+        }
+    }
+
+    /// RVA of the first source-data write in the body.
+    pub const fn first_write(self) -> u32 {
+        match self {
+            Self::Word => 0x27E07F,
+            Self::Dword => 0x27E28C,
+            Self::Qword => 0x27E490,
+        }
+    }
+
+    /// RVA of the first silence write in the body.
+    pub const fn silence_write(self) -> u32 {
+        match self {
+            Self::Word => 0x27E05B,
+            Self::Dword => 0x27E2AF,
+            Self::Qword => 0x27E46B,
+        }
+    }
+}
+
+/// Source metadata at `source+0x4C` and `source+0x4D`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SampleSource {
+    /// Channel count.
+    pub channels: u8,
+    /// Format code, 0..=2.
+    pub format: u8,
+}
+
+impl SampleSource {
+    /// The empty/default source from `0x291EC0`: two channels, format 0.
+    pub const EMPTY: Self = Self {
+        channels: 2,
+        format: 0,
+    };
+
+    /// The loaded stereo source: two channels, format 1.
+    pub const LOADED_STEREO: Self = Self {
+        channels: 2,
+        format: 1,
+    };
+
+    /// Build a source and reject zero channels or an unknown format.
+    pub const fn new(channels: u8, format: u8) -> Result<Self, MixerError> {
+        if channels == 0 {
+            return Err(MixerError::InvalidChannels(channels));
+        }
+        if format >= FORMAT_TABLE.len() as u8 {
+            return Err(MixerError::InvalidFormat(format));
+        }
+        Ok(Self { channels, format })
+    }
+
+    /// The `+0x48` value: `table[format] + channels - 1`.
+    pub const fn frame_shift(self) -> i32 {
+        FORMAT_TABLE[self.format as usize] as i32 + self.channels as i32 - 1
+    }
+
+    /// The copy body selected by this source.
+    pub const fn copy_body(self) -> CopyBody {
+        CopyBody::from_shift(self.frame_shift())
+    }
+}
+
+/// The documented buffer state. The storage is a byte image to keep padding
+/// and unobserved fields intact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Buffer {
+    bytes: [u8; BUFFER_MIN_BYTES],
+}
+
+impl Default for Buffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Buffer {
+    /// A zeroed buffer prefix.
+    pub const fn new() -> Self {
+        Self {
+            bytes: [0u8; BUFFER_MIN_BYTES],
+        }
+    }
+
+    /// Raw object prefix.
+    pub const fn raw(&self) -> &[u8; BUFFER_MIN_BYTES] {
+        &self.bytes
+    }
+
+    /// Mutable raw object prefix.
+    pub fn raw_mut(&mut self) -> &mut [u8; BUFFER_MIN_BYTES] {
+        &mut self.bytes
+    }
+
+    /// Source base handle at `+0x40`.
+    pub fn source(&self) -> u64 {
+        self.get_u64(SOURCE)
+    }
+
+    /// Set source base handle.
+    pub fn set_source(&mut self, handle: u64) {
+        self.put_u64(SOURCE, handle);
+    }
+
+    /// Frame shift at `+0x48`.
+    pub fn frame_shift(&self) -> i32 {
+        self.get_i32(FRAME_SHIFT)
+    }
+
+    /// Set the frame shift from a source object.
+    pub fn apply_source(&mut self, source: SampleSource) {
+        self.put_i32(FRAME_SHIFT, source.frame_shift());
+    }
+
+    /// Set any frame shift directly.
+    pub fn set_frame_shift(&mut self, shift: i32) {
+        self.put_i32(FRAME_SHIFT, shift);
+    }
+
+    /// Low valid-range bound.
+    pub fn range_start(&self) -> i64 {
+        self.get_i64(RANGE_START)
+    }
+
+    /// High valid-range bound.
+    pub fn range_end(&self) -> i64 {
+        self.get_i64(RANGE_END)
+    }
+
+    /// Set both valid-range bounds.
+    pub fn set_range(&mut self, start: i64, end: i64) {
+        self.put_i64(RANGE_START, start);
+        self.put_i64(RANGE_END, end);
+    }
+
+    /// Current position.
+    pub fn position(&self) -> i32 {
+        self.get_i32(POSITION)
+    }
+
+    /// Set the current position.
+    pub fn set_position(&mut self, value: i32) {
+        self.put_i32(POSITION, value);
+    }
+
+    /// End position.
+    pub fn end_position(&self) -> i32 {
+        self.get_i32(END_POSITION)
+    }
+
+    /// Set end position.
+    pub fn set_end_position(&mut self, value: i32) {
+        self.put_i32(END_POSITION, value);
+    }
+
+    /// Step.
+    pub fn step(&self) -> i32 {
+        self.get_i32(STEP)
+    }
+
+    /// Set step.
+    pub fn set_step(&mut self, value: i32) {
+        self.put_i32(STEP, value);
+    }
+
+    /// Resample flag at `+0x74`.
+    pub fn resample(&self) -> bool {
+        self.bytes[RESAMPLE] != 0
+    }
+
+    /// Set the resample flag.
+    pub fn set_resample(&mut self, value: bool) {
+        self.bytes[RESAMPLE] = u8::from(value);
+    }
+
+    /// Silence flag at `+0x76`.
+    pub fn silence(&self) -> bool {
+        self.bytes[SILENCE] != 0
+    }
+
+    /// Set the silence flag.
+    pub fn set_silence(&mut self, value: bool) {
+        self.bytes[SILENCE] = u8::from(value);
+    }
+
+    /// Mode/frame count at `+0xE4`.
+    pub fn mode(&self) -> i32 {
+        self.get_i32(MODE)
+    }
+
+    /// Set mode/frame count.
+    pub fn set_mode(&mut self, value: i32) {
+        self.put_i32(MODE, value);
+    }
+
+    /// Allocation handle at `+0x108`.
+    pub fn allocation(&self) -> u64 {
+        self.get_u64(ALLOCATION)
+    }
+
+    /// Write ceiling at `+0x110`.
+    pub fn write_ceiling(&self) -> u64 {
+        self.get_u64(WRITE_CEILING)
+    }
+
+    /// Allocation size at `+0x118`.
+    pub fn allocation_size(&self) -> u32 {
+        self.get_u32(ALLOCATION_SIZE)
+    }
+
+    /// Apply the documented allocation fields from `0x27D270`.
+    ///
+    /// The mode must be at least 1. The byte size is
+    /// `2 * mode << shift`, rounded up to 32 bytes. The ceiling is
+    /// `base + ((mode - 1) << shift)`.
+    pub fn set_allocation(&mut self, base: u64, mode: i32) -> Result<(), MixerError> {
+        if mode < 1 {
+            return Err(MixerError::InvalidMode(mode));
+        }
+        let shift = self.frame_shift();
+        if !(0..=31).contains(&shift) {
+            return Err(MixerError::InvalidFrameShift(shift));
+        }
+        let raw_size = (2i64 * mode as i64)
+            .checked_shl(shift as u32)
+            .ok_or(MixerError::InvalidMode(mode))?;
+        let rounded = raw_size
+            .checked_add(31)
+            .ok_or(MixerError::InvalidMode(mode))?;
+        let size = u32::try_from(rounded & !31).map_err(|_| MixerError::InvalidMode(mode))?;
+        let ceiling = base
+            .checked_add(((mode - 1) as u64) << shift)
+            .ok_or(MixerError::InvalidMode(mode))?;
+        self.put_u64(ALLOCATION, base);
+        self.put_u64(WRITE_CEILING, ceiling);
+        self.put_u32(ALLOCATION_SIZE, size);
+        self.set_mode(mode);
+        Ok(())
+    }
+
+    /// Selected copy body.
+    pub fn copy_body(&self) -> CopyBody {
+        CopyBody::from_shift(self.frame_shift())
+    }
+
+    /// Output table pointer at `+0x140`.
+    pub fn output_table(&self) -> u64 {
+        self.get_u64(OUTPUT_TABLE)
+    }
+
+    /// Output table end at `+0x148`.
+    pub fn output_table_end(&self) -> u64 {
+        self.get_u64(OUTPUT_TABLE_END)
+    }
+
+    /// Output table cursor at `+0x150`.
+    pub fn output_table_cursor(&self) -> u64 {
+        self.get_u64(OUTPUT_TABLE_CURSOR)
+    }
+
+    /// Set the three output-table handles.
+    pub fn set_output_table(&mut self, start: u64, end: u64, cursor: u64) {
+        self.put_u64(OUTPUT_TABLE, start);
+        self.put_u64(OUTPUT_TABLE_END, end);
+        self.put_u64(OUTPUT_TABLE_CURSOR, cursor);
+    }
+
+    /// Callback pointer at `+0xF0`.
+    pub fn callback(&self) -> u64 {
+        self.get_u64(CALLBACK_F0)
+    }
+
+    /// Auxiliary object at `+0xF8`.
+    pub fn auxiliary(&self) -> u64 {
+        self.get_u64(AUXILIARY_F8)
+    }
+
+    fn get_u32(&self, offset: usize) -> u32 {
+        let raw = &self.bytes[offset..offset + 4];
+        u32::from_le_bytes(raw.try_into().expect("four bytes"))
+    }
+
+    fn put_u32(&mut self, offset: usize, value: u32) {
+        self.bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn get_i32(&self, offset: usize) -> i32 {
+        self.get_u32(offset) as i32
+    }
+
+    fn put_i32(&mut self, offset: usize, value: i32) {
+        self.put_u32(offset, value as u32);
+    }
+
+    fn get_u64(&self, offset: usize) -> u64 {
+        let raw = &self.bytes[offset..offset + 8];
+        u64::from_le_bytes(raw.try_into().expect("eight bytes"))
+    }
+
+    fn put_u64(&mut self, offset: usize, value: u64) {
+        self.bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn get_i64(&self, offset: usize) -> i64 {
+        self.get_u64(offset) as i64
+    }
+
+    fn put_i64(&mut self, offset: usize, value: i64) {
+        self.put_u64(offset, value as u64);
+    }
+}
+
+/// One copy-body operation: copy one element or write silence.
+///
+/// The full 0x27E3F0 loop writes two ranges and uses the position/step state.
+/// This primitive covers the proven read/write width and silence branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameCopy {
+    /// Body selected by the frame shift.
+    pub body: CopyBody,
+    /// Silence branch flag.
+    pub silence: bool,
+}
+
+impl FrameCopy {
+    /// Build a copy operation from buffer state.
+    pub const fn new(body: CopyBody, silence: bool) -> Self {
+        Self { body, silence }
+    }
+
+    /// Copy one source element to one destination element.
+    pub fn copy_element(
+        &self,
+        source: &[u8],
+        source_index: usize,
+        output: &mut [u8],
+        output_index: usize,
+    ) -> Result<(), MixerError> {
+        let width = self.body.width();
+        let output_offset = output_index
+            .checked_mul(width)
+            .ok_or(MixerError::OutputOutOfBounds)?;
+        let output_end = output_offset
+            .checked_add(width)
+            .ok_or(MixerError::OutputOutOfBounds)?;
+        if output_end > output.len() {
+            return Err(MixerError::OutputOutOfBounds);
+        }
+        if self.silence {
+            output[output_offset..output_end].fill(0);
+            return Ok(());
+        }
+        let source_offset = source_index
+            .checked_mul(width)
+            .ok_or(MixerError::OutputOutOfBounds)?;
+        let source_end = source_offset
+            .checked_add(width)
+            .ok_or(MixerError::OutputOutOfBounds)?;
+        if source_end > source.len() {
+            return Err(MixerError::BufferTooShort {
+                needed: source_end,
+                available: source.len(),
+            });
+        }
+        output[output_offset..output_end].copy_from_slice(&source[source_offset..source_end]);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_table_and_empty_source_are_exact() {
+        assert_eq!(FORMAT_TABLE, [1, 2, 3]);
+        assert_eq!(SampleSource::EMPTY.frame_shift(), 2);
+        assert_eq!(SampleSource::EMPTY.copy_body(), CopyBody::Dword);
+        assert_eq!(SampleSource::EMPTY.copy_body().address(), 0x27E1F0);
+    }
+
+    #[test]
+    fn loaded_stereo_selects_qword_body() {
+        assert_eq!(SampleSource::LOADED_STEREO.frame_shift(), 3);
+        assert_eq!(SampleSource::LOADED_STEREO.copy_body(), CopyBody::Qword);
+        assert_eq!(SampleSource::LOADED_STEREO.copy_body().address(), 0x27E3F0);
+    }
+
+    #[test]
+    fn mono_sources_follow_the_four_cases() {
+        let mono16 = SampleSource::new(1, 0).unwrap();
+        let mono32 = SampleSource::new(1, 1).unwrap();
+        assert_eq!(mono16.frame_shift(), 1);
+        assert_eq!(mono16.copy_body(), CopyBody::Word);
+        assert_eq!(mono16.copy_body().address(), 0x27DFE0);
+        assert_eq!(mono32.frame_shift(), 2);
+        assert_eq!(mono32.copy_body(), CopyBody::Dword);
+    }
+
+    #[test]
+    fn invalid_sources_are_rejected() {
+        assert_eq!(SampleSource::new(0, 0), Err(MixerError::InvalidChannels(0)));
+        assert_eq!(SampleSource::new(2, 3), Err(MixerError::InvalidFormat(3)));
+    }
+
+    #[test]
+    fn copy_body_metadata_matches_the_dumps() {
+        assert_eq!(CopyBody::Word.first_read(), 0x27E07A);
+        assert_eq!(CopyBody::Word.first_write(), 0x27E07F);
+        assert_eq!(CopyBody::Word.silence_write(), 0x27E05B);
+        assert_eq!(CopyBody::Dword.first_read(), 0x27E288);
+        assert_eq!(CopyBody::Dword.first_write(), 0x27E28C);
+        assert_eq!(CopyBody::Dword.silence_write(), 0x27E2AF);
+        assert_eq!(CopyBody::Qword.first_read(), 0x27E48C);
+        assert_eq!(CopyBody::Qword.first_write(), 0x27E490);
+        assert_eq!(CopyBody::Qword.silence_write(), 0x27E46B);
+    }
+
+    #[test]
+    fn allocation_uses_two_times_mode_shifted() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::LOADED_STEREO);
+        buffer.set_allocation(0x1000, 5).unwrap();
+        assert_eq!(buffer.mode(), 5);
+        assert_eq!(buffer.allocation(), 0x1000);
+        assert_eq!(buffer.allocation_size(), 96); // 2*5*8 = 80, rounded to 32
+        assert_eq!(buffer.write_ceiling(), 0x1020); // 0x1000 + (4 << 3)
+        assert_eq!(buffer.copy_body(), CopyBody::Qword);
+    }
+
+    #[test]
+    fn allocation_rounds_to_thirty_two_bytes() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::EMPTY);
+        buffer.set_allocation(0, 3).unwrap();
+        assert_eq!(buffer.allocation_size(), 32);
+        assert_eq!(buffer.write_ceiling(), 8);
+    }
+
+    #[test]
+    fn allocation_rejects_bad_mode_or_shift() {
+        let mut buffer = Buffer::new();
+        assert_eq!(buffer.set_allocation(0, 0), Err(MixerError::InvalidMode(0)));
+        buffer.set_frame_shift(32);
+        assert_eq!(
+            buffer.set_allocation(0, 2),
+            Err(MixerError::InvalidFrameShift(32))
+        );
+    }
+
+    #[test]
+    fn every_documented_buffer_field_has_its_offset() {
+        let mut buffer = Buffer::new();
+        buffer.set_source(1);
+        buffer.apply_source(SampleSource::LOADED_STEREO);
+        buffer.set_range(-1, 99);
+        buffer.set_position(7);
+        buffer.set_end_position(8);
+        buffer.set_step(9);
+        buffer.set_resample(true);
+        buffer.set_silence(true);
+        buffer.set_mode(4);
+        buffer.set_output_table(10, 11, 12);
+        buffer.put_u64(CALLBACK_F0, 13);
+        buffer.put_u64(AUXILIARY_F8, 14);
+        assert_eq!(buffer.source(), 1);
+        assert_eq!(buffer.frame_shift(), 3);
+        assert_eq!(buffer.range_start(), -1);
+        assert_eq!(buffer.range_end(), 99);
+        assert_eq!(buffer.position(), 7);
+        assert_eq!(buffer.end_position(), 8);
+        assert_eq!(buffer.step(), 9);
+        assert!(buffer.resample());
+        assert!(buffer.silence());
+        assert_eq!(buffer.mode(), 4);
+        assert_eq!(buffer.output_table(), 10);
+        assert_eq!(buffer.output_table_end(), 11);
+        assert_eq!(buffer.output_table_cursor(), 12);
+        assert_eq!(buffer.callback(), 13);
+        assert_eq!(buffer.auxiliary(), 14);
+    }
+
+    #[test]
+    fn frame_copy_uses_the_selected_width() {
+        let source = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let mut output = [0u8; 8];
+        let copy = FrameCopy::new(CopyBody::Dword, false);
+        copy.copy_element(&source, 1, &mut output, 1).unwrap();
+        assert_eq!(&output[..], &[0, 0, 0, 0, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn frame_copy_silence_writes_zero_without_a_source_read() {
+        let mut output = [0xAAu8; 8];
+        let copy = FrameCopy::new(CopyBody::Qword, true);
+        copy.copy_element(&[], 99, &mut output, 0).unwrap();
+        assert_eq!(output, [0u8; 8]);
+    }
+
+    #[test]
+    fn frame_copy_bounds_are_checked() {
+        let source = [0u8; 4];
+        let mut output = [0u8; 4];
+        let copy = FrameCopy::new(CopyBody::Dword, false);
+        assert_eq!(
+            copy.copy_element(&source, 2, &mut output, 0),
+            Err(MixerError::BufferTooShort {
+                needed: 12,
+                available: 4
+            })
+        );
+        assert_eq!(
+            copy.copy_element(&source, 0, &mut output, 2),
+            Err(MixerError::OutputOutOfBounds)
+        );
+    }
+}
