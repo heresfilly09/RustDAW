@@ -7,10 +7,12 @@
 //!
 //! See `docs/re-notes/05-mixer-voices.md` and `code-review-graph.md`.
 
+pub mod buffer;
 pub mod layout;
 pub mod records;
 pub mod voice;
 
+pub use buffer::{Buffer, CopyBody, FrameCopy, SampleSource, BUFFER_MIN_BYTES, FORMAT_TABLE};
 pub use layout::{
     Slot, VoiceKind, BASE_SLOT_ADDRESSES, CLASS_REF_TMIXVOICE, CLASS_REF_TMIXVOICE_AUDIOCLIP,
     CLASS_REF_TMIXVOICE_AUTOMATIONCLIP, CLASS_REF_TMIXVOICE_GENPLUG, CLASS_REF_TMIXVOICE_HYBRID,
@@ -58,6 +60,10 @@ pub enum MixerError {
     },
     /// A sample-copy destination index is outside the output buffer.
     OutputOutOfBounds,
+    /// A buffer mode below one.
+    InvalidMode(i32),
+    /// A frame shift outside the safe 0..=31 range.
+    InvalidFrameShift(i32),
 }
 
 impl fmt::Display for MixerError {
@@ -86,6 +92,8 @@ impl fmt::Display for MixerError {
                 "field at 0x{offset:X} width {width} leaves a {size}-byte object"
             ),
             Self::OutputOutOfBounds => write!(f, "sample-copy destination is out of bounds"),
+            Self::InvalidMode(mode) => write!(f, "invalid buffer mode {mode}"),
+            Self::InvalidFrameShift(shift) => write!(f, "invalid frame shift {shift}"),
         }
     }
 }

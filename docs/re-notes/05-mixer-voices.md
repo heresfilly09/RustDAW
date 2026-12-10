@@ -647,6 +647,9 @@ Open:
   direction is proven; the exact region boundary is not.
 - The loop rate/interpolation around the copy bodies. The bodies read the
   position/step fields but the surrounding 0x27EB90 loop is not fully decoded.
+  The copy body has two passes: the first writes backwards from `+0x110`, and
+  the second writes forward from `+0x110`; `crates/rustdaw-mixer` models the
+  width and silence primitive, not the two-pass scheduling.
 - Whether the AudioClip source `[self+0x0C]` is the object initialized by
   0x290030 or the object loaded through 0x87CAA0/0x294AD0. The source pointer
   is set outside the constructor and is not proven.
@@ -659,7 +662,23 @@ Open:
   proven.
 - Why the `+0x274` branch exists; this path sets `+0x228 = 1` before the test.
 
-## 9. Reproduction
+## 9. Rust translation
+
+`crates/rustdaw-mixer` mirrors the documented layer with safe Rust:
+
+- `layout`: five class sizes and refs, all 17 slots, `Slot` bounds.
+- `voice`: exact raw byte image, slot-8 reset, GenPlug/Hybrid/AudioClip/
+  AutomationClip setup, slot-10 mode.
+- `records`: 0x24-byte send records with the `0x5CE230` branches, and the
+  0x30-byte route record.
+- `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, and the
+  word/dword/qword copy primitive with the silence branch.
+
+The crate has unit tests for every table row, offset group and branch listed
+here. The full two-pass copy loop and the AudioClip source identity remain
+open.
+
+## 10. Reproduction
 
 ```bash
 ENGINE=/c/Users/user/RustDAW/reference/FLEngine_x64.dll
