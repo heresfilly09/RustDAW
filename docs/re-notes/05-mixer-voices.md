@@ -448,6 +448,59 @@ The formula and the loaded format-1 write are confirmed. The AudioClip source
 identity is still open, so the single loaded body remains candidate rather
 than runtime-proven.
 
+### 4.9 The per-frame copy body
+
+All three bodies (0x27DFE0, 0x27E1F0, 0x27E3F0) run the same sequence with
+16/32/64-bit loads. The first pass walks backwards: the source index and the
+destination index both decrease, and the destination is written at
+`[+0x110] - i * width`.
+
+```
+r11d = [buf+0x60]                  ; threshold for the catch-up loop
+r9d  = [buf+0x68] - r11d           ; delta added per catch-up step
+r8d  = [buf+0x70]                  ; step budget
+if r8d <= 0: r11d = 0x80000001     ; disables the catch-up loop
+r10d = edx                         ; source position for this call
+eax  = 0                           ; written-frame index
+edi  = [buf+0xE4]                  ; mode, the frame count
+
+while edi != 0:
+    while r8d > 0 and r10d < r11d:
+        r10d += r9d; r8d -= 1
+        if r8d <= 0: r11d = 0x80000001
+    rsi = sign-extend(r10d)
+    if rsi < [buf+0x50]:           ; before the range
+        silence ? write 0 : copy source[[buf+0x50]]
+    else if rsi >= [buf+0x58]:     ; at or after the range end
+        silence ? write 0 : copy source[[buf+0x58] - 1]
+    else:
+        copy source[rsi]
+    r10d -= 1; eax += 1; edi -= 1
+```
+
+Read as facts:
+
+- **Range clamp.** A frame before `+0x50` repeats the first valid frame
+  (0x27E066/0x27E07A). A frame at or after `+0x58` repeats the last valid
+  frame (0x27E0BF/0x27E0E0), one element lower in all three bodies. An
+  in-range frame reads its own index.
+- **Zero pad.** `+0x76 != 0` writes zero only for frames outside the range:
+  below at 0x27E047/0x27E05B, above at 0x27E08F/0x27E0A3, and the matching
+  dword and qword pairs. An in-range frame always reads the source; those
+  bodies have no `+0x76` test (0x27E0CC, 0x27E2D7, 0x27E4DC).
+- **Direction.** The destination index is negated (0x27E054/0x27E070,
+  0x27E264/0x27E27E, 0x27E464/0x27E482), so the pass fills backwards from
+  `+0x110`.
+- **Length.** The loop count is `[+0xE4]` frames, not the argument count.
+- **Two passes.** After the backwards pass the body resets the source index to
+  `edx + 1`, reads `+0x74` for the next threshold and starts a second pass
+  (0x27E10F, 0x27E318, 0x27E51D). Its role is not decoded yet.
+- **No state write.** The body does not store `+0x60`; the caller advances the
+  position.
+
+The Rust model keeps the branch as `FrameCopy::pick` and `FrameCopy::copy_frame`.
+The catch-up loop and the second pass stay out of the model.
+
 ## 5. Shared init/bind helper 0x927100
 
 This helper is called by GenPlug slot 0 and Hybrid slot 0. `tools/xref.py` finds
@@ -615,8 +668,10 @@ Proven:
   calls `[buffer+0xF0]` at 0x27F8FC.
 - The first source sample reads are 0x27E07A (word), 0x27E288 (dword) and
   0x27E48C (qword); the first source-data writes are 0x27E07F, 0x27E28C and
-  0x27E490. The silence branches write zero at 0x27E05B, 0x27E2AF and
-  0x27E46B. The copy fills backwards from the `+0x110` write ceiling.
+  0x27E490. The zero-pad branches write zero at 0x27E05B, 0x27E2AF and
+  0x27E46B for frames outside the range; the in-range path always reads the
+  source (0x27E0CC, 0x27E2D7, 0x27E4DC). The copy fills backwards from the
+  `+0x110` write ceiling.
 - 0x27EB90 calls `[buffer+0xF8]` vtable +0x20 at 0x27EE55 (when
   `[buffer+0xA0] == 1`) or 0x27EEBE (otherwise), stores the returned double at
   `[buffer+8]`, and calls a global mix pointer at 0x27EEF0 on the second path.
@@ -649,7 +704,7 @@ Open:
   position/step fields but the surrounding 0x27EB90 loop is not fully decoded.
   The copy body has two passes: the first writes backwards from `+0x110`, and
   the second writes forward from `+0x110`; `crates/rustdaw-mixer` models the
-  width and silence primitive, not the two-pass scheduling.
+  width and the per-frame range clamp, not the two-pass scheduling.
 - Whether the AudioClip source `[self+0x0C]` is the object initialized by
   0x290030 or the object loaded through 0x87CAA0/0x294AD0. The source pointer
   is set outside the constructor and is not proven.
@@ -672,7 +727,8 @@ Open:
 - `records`: 0x24-byte send records with the `0x5CE230` branches, and the
   0x30-byte route record.
 - `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, and the
-  word/dword/qword copy primitive with the silence branch.
+  word/dword/qword per-frame copy with the range clamp and out-of-range zero
+  pad.
 
 The crate has unit tests for the class/slot tables, the slot-8 reset, the
 documented initializer fields, the send/route records and the buffer geometry.

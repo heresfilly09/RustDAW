@@ -217,16 +217,16 @@ flowchart LR
 | `+0x48` empty/default | candidate | 0x291EC0 calls 0x2903C0 with 2 channels, format 0; 0x27D47D stores 2 |
 | First empty/default body | candidate | `+0x48 == 2` -> 0x27E1F0; read 0x27E288, write 0x27E28C |
 | AudioClip source identity | open | 0x92908C reads `[self+0x0C]`; no static writer proves it is the 0x87CAA0-loaded object |
-| Audio sample copy path | branches confirmed; loaded body candidate | `05-mixer-voices.md` section 4.8, `dumps/mixvoice-render-samples.disasm.txt` |
+| Audio sample copy path | per-frame body confirmed; loaded body candidate | Range clamp, out-of-range zero pad and backwards writes from 0x27E03B/0x27E24B/0x27E44B; the `+0x70` catch-up loop and second pass are open. `05-mixer-voices.md` sections 4.8 and 4.9, `dumps/mixvoice-render-samples.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records and copy selection done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 46 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection and the per-frame copy branch done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 53 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
 1. Read the `+0xF0` callback target at 0x27F8FC and the `+0xF8` vtable +0x20/+0x18 bodies.
 2. Prove that AudioClip's `[self+0x0C]` is the object loaded through 0x87CAA0/0x294AD0, or capture its `+0x4C/+0x4D` at 0x27DDA0 runtime.
-3. Decode the 0x27EB90 rate/interpolation loop around the three copy bodies.
+3. Decode the 0x27EB90 caller staging, the `+0x70` catch-up loop and the second pass inside the copy bodies.
 4. Identify the class/role of the 0x27D070 object at `+0x2E8`.
 5. Follow `+0x0C` to the object that owns the five sends.
 6. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
@@ -277,3 +277,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Corrected the `+0xF8` order: vtable +0x20 runs before sample dispatch, +0x18 after the copy; relabelled `+0x110` as a backward write ceiling. |
 | 2026-12-10 | Traced the loaded sample path: 0x87CAA0/0x294AD0 keep format 1, so stereo `+0x48` is 3 and the candidate actual first body is 0x27E3F0; empty/default 2 selects 0x27E1F0. |
 | 2026-12-10 | Matched the README badges to the crate: layout, records and copy selection done; voice state and buffer geometry in progress. `MixVoice::route` now keeps all 0x30 bytes. |
+| 2026-12-10 | Decoded the per-frame copy body: backwards walk, range clamp to the first or last valid frame, zero pad only outside the range and the `[+0xE4]` frame count. Added `FrameCopy::pick`, `copy_frame` and `Buffer::copy_frame`. |

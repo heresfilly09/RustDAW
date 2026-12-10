@@ -4,7 +4,7 @@
 //! prefix is modelled; `BUFFER_MIN_BYTES` is the last field used by this note,
 //! not a proven full object size.
 //!
-//! Source: `docs/re-notes/05-mixer-voices.md` sections 4.6, 4.7 and 4.8.
+//! Source: `docs/re-notes/05-mixer-voices.md` sections 4.6 through 4.9.
 
 use crate::MixerError;
 
@@ -363,6 +363,24 @@ impl Buffer {
         CopyBody::from_shift(self.frame_shift())
     }
 
+    /// Copy one frame with this buffer's body, silence flag and range.
+    pub fn copy_frame(
+        &self,
+        source: &[u8],
+        position: i64,
+        output: &mut [u8],
+        output_index: usize,
+    ) -> Result<(), MixerError> {
+        FrameCopy::new(self.copy_body(), self.silence()).copy_frame(
+            source,
+            position,
+            self.range_start(),
+            self.range_end(),
+            output,
+            output_index,
+        )
+    }
+
     /// Output table pointer at `+0x140`.
     pub fn output_table(&self) -> u64 {
         self.get_u64(OUTPUT_TABLE)
@@ -432,8 +450,9 @@ impl Buffer {
 
 /// One copy-body operation: copy one element or write silence.
 ///
-/// The full 0x27E3F0 loop writes two ranges and uses the position/step state.
-/// This primitive covers the proven read/write width and silence branch.
+/// The full 0x27E3F0 body runs two passes and uses the position/step state.
+/// This type covers the proven read/write width and the per-frame range
+/// clamp. The silence flag zero-pads only frames outside the range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameCopy {
     /// Body selected by the frame shift.
@@ -442,13 +461,80 @@ pub struct FrameCopy {
     pub silence: bool,
 }
 
+/// Source choice for one copied frame.
+///
+/// The branches at `0x27E03B`, `0x27E24B` and `0x27E44B` clamp a position to
+/// the valid range and let the silence flag skip the read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FramePick {
+    /// Read the source frame at this index.
+    Source(usize),
+    /// Write zero and do not read the source.
+    Silence,
+}
+
 impl FrameCopy {
     /// Build a copy operation from buffer state.
     pub const fn new(body: CopyBody, silence: bool) -> Self {
         Self { body, silence }
     }
 
+    /// Choose the source frame with the three body branches.
+    ///
+    /// A frame before `start` repeats the first valid frame. A frame at or
+    /// after `end` repeats the last valid frame. The silence flag replaces
+    /// both out-of-range samples with zeros. An in-range frame always reads
+    /// the source: the bodies have no silence test on that path.
+    ///
+    /// The reference has no range guard. This function rejects a negative
+    /// start or an empty range so a bad range cannot index outside the source.
+    pub fn pick(&self, position: i64, start: i64, end: i64) -> Result<FramePick, MixerError> {
+        if start < 0 || end <= start {
+            return Err(MixerError::InvalidRange { start, end });
+        }
+        if position < start {
+            return Ok(self.pad_or(start as usize));
+        }
+        if position >= end {
+            return Ok(self.pad_or((end - 1) as usize));
+        }
+        Ok(FramePick::Source(position as usize))
+    }
+
+    fn pad_or(&self, index: usize) -> FramePick {
+        if self.silence {
+            FramePick::Silence
+        } else {
+            FramePick::Source(index)
+        }
+    }
+
+    /// Copy one frame with the range clamp and the out-of-range zero pad.
+    pub fn copy_frame(
+        &self,
+        source: &[u8],
+        position: i64,
+        start: i64,
+        end: i64,
+        output: &mut [u8],
+        output_index: usize,
+    ) -> Result<(), MixerError> {
+        match self.pick(position, start, end)? {
+            FramePick::Silence => {
+                FrameCopy::new(self.body, true).copy_element(source, 0, output, output_index)
+            }
+            FramePick::Source(index) => {
+                // The silence flag only pads out-of-range frames, so the
+                // in-range copy must run with it cleared.
+                FrameCopy::new(self.body, false).copy_element(source, index, output, output_index)
+            }
+        }
+    }
+
     /// Copy one source element to one destination element.
+    ///
+    /// A set `silence` flag writes zeros instead. `copy_frame` clears it for
+    /// in-range frames, because the reference does not mute them.
     pub fn copy_element(
         &self,
         source: &[u8],
@@ -657,5 +743,75 @@ mod tests {
             copy.copy_element(&source, 0, &mut output, 2),
             Err(MixerError::OutputOutOfBounds)
         );
+    }
+
+    #[test]
+    fn frame_pick_clamps_to_the_valid_range() {
+        let copy = FrameCopy::new(CopyBody::Word, false);
+        assert_eq!(copy.pick(2, 4, 9), Ok(FramePick::Source(4)));
+        assert_eq!(copy.pick(8, 4, 9), Ok(FramePick::Source(8)));
+        assert_eq!(copy.pick(9, 4, 9), Ok(FramePick::Source(8)));
+        assert_eq!(copy.pick(40, 4, 9), Ok(FramePick::Source(8)));
+    }
+
+    #[test]
+    fn frame_pick_silence_pads_only_outside_the_range() {
+        let copy = FrameCopy::new(CopyBody::Qword, true);
+        assert_eq!(copy.pick(-100, 0, 4), Ok(FramePick::Silence));
+        assert_eq!(copy.pick(4, 0, 4), Ok(FramePick::Silence));
+        assert_eq!(copy.pick(2, 0, 4), Ok(FramePick::Source(2)));
+    }
+
+    #[test]
+    fn frame_pick_rejects_an_empty_range() {
+        let copy = FrameCopy::new(CopyBody::Dword, false);
+        assert_eq!(
+            copy.pick(0, 4, 4),
+            Err(MixerError::InvalidRange { start: 4, end: 4 })
+        );
+        assert_eq!(
+            copy.pick(0, -1, 4),
+            Err(MixerError::InvalidRange { start: -1, end: 4 })
+        );
+    }
+
+    #[test]
+    fn copy_frame_uses_the_clamped_frame() {
+        let source = [11u8, 0, 22, 0, 33, 0]; // three 16-bit frames
+        let mut output = [0u8; 2];
+        let copy = FrameCopy::new(CopyBody::Word, false);
+        copy.copy_frame(&source, -3, 1, 3, &mut output, 0).unwrap();
+        assert_eq!(output, [22, 0]);
+    }
+
+    #[test]
+    fn copy_frame_silence_pads_outside_the_range() {
+        let mut output = [0xAAu8; 4];
+        let copy = FrameCopy::new(CopyBody::Word, true);
+        copy.copy_frame(&[], -1, 2, 5, &mut output, 0).unwrap();
+        assert_eq!(output, [0, 0, 0xAA, 0xAA]);
+    }
+
+    #[test]
+    fn copy_frame_silence_still_reads_inside_the_range() {
+        let source = [11u8, 0, 22, 0, 33, 0];
+        let mut output = [0u8; 2];
+        let copy = FrameCopy::new(CopyBody::Word, true);
+        copy.copy_frame(&source, 1, 0, 3, &mut output, 0).unwrap();
+        assert_eq!(output, [22, 0]);
+    }
+
+    #[test]
+    fn buffer_copies_with_its_own_range_and_silence() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::LOADED_STEREO);
+        buffer.set_range(0, 2);
+        buffer.set_silence(true);
+        let mut output = [0xAAu8; 8];
+        buffer.copy_frame(&[], 5, &mut output, 0).unwrap();
+        assert_eq!(output, [0u8; 8]);
+        let source = [1u8, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0];
+        buffer.copy_frame(&source, 1, &mut output, 0).unwrap();
+        assert_eq!(output, [2u8, 0, 0, 0, 0, 0, 0, 0]);
     }
 }
