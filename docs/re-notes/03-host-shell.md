@@ -58,7 +58,9 @@ Call chain:
         -> instance->vtable[0]()
 ```
 
-`0x7560` returns 0 in every path; the real lifetime is the engine call at 0x77b2.
+`0x7560` returns 0 in every path. The only candidate for the app lifetime is the
+create call at 0x6F37. Slot 0 at 0x77B9 is teardown; the lifetime is unproven
+(section 6).
 
 ## 3. Media Foundation gate
 
@@ -201,9 +203,9 @@ entry. The object is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the A slot
 destroys A. W calls 0xDC2790, destroys W, and tail-calls 0xDC2790. 0xDC2790 is a
 finalizer: it resets globals and frees lists and a 502 x 10 pointer table.
 
-The host has no other run call. The app must run inside `CreateFruityInstance` and return
-on exit; slot 0 then frees. This is a static inference; I did not run it. After it
-returns, the host calls `FreeLibrary`
+The host has no other run call. Create is the only place the app can run, but this
+does not prove it: the engine could start a thread and return. The lifetime is
+unproven; I did not observe it. Slot 0 is teardown. After it returns, the host calls `FreeLibrary`
 on the engine HMODULE (0x77bb-0x77c4), frees the descriptor, and exits 0. See
 `04-engine-instance.md`.
 
@@ -291,11 +293,11 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
 - The contract to preserve for a FL-compatible engine is:
   `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)`, where `host` is a 0x38-byte
   record with a 1/0 tag at +8/+0xC, a product name at +0x18 and a 32 KB ANSI path buffer
-  at +0x30, and `instance` is the A object; slot 0 is the teardown chain, and the app
-  runs during `CreateFruityInstance`.
+  at +0x30, and `instance` is the A object; slot 0 is teardown. The app lifetime is
+  probably inside create, but it is unproven.
 - The returned object (`TFruityInstanceA`) is the host's handle to the engine, not a
-  plugin or a document. The engine owns the UI and the lifetime (its 78 forms are the UI
-  surface in `00-triage.md` §6); the host only waits and then unloads it.
+  plugin or a document. The engine owns the UI (its 78 forms are the UI surface in
+  `00-triage.md` §6). The host has no other wait; it calls slot 0 and unloads.
 - The signature check is anti-tamper around the engine DLL. It is not part of the API and
   should not be reproduced in RustDAW.
 - The Media Foundation check is a real runtime dependency of this engine build. RustDAW's
@@ -313,7 +315,7 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
    (`04-engine-instance.md`). 0x11C60F0 holds W; 0xDC2790 is a finalizer. The semantics of
    W slots 1-19 are still open.
 4. Why the host accepts status 2 as well as 0, and what produces 2.
-5. Slot 0 is the teardown chain and destroys both wrappers. Why 0xDC2790 is called twice
+5. Slot 0 is the teardown chain and destroys both wrappers. Why 0xDC2790 is entered twice
    is open.
 
 ## 11. Reproduction

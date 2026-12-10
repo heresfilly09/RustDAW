@@ -58,6 +58,7 @@ The host calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/instance-w-slots.disasm.txt` | `TFruityInstanceW` class table and slots |
 | `dumps/w-slot0-callees.disasm.txt` | 0xDC2790 and its cleanup callees |
 | `dumps/w-slots-analysis.txt` | W slot entry, string and call summary |
+| `dumps/w-slots-full.disasm.txt` | recursive bodies for W slots 1, 2, 5, 15, 18 |
 | `dumps/mixvoice-classes.txt` | five `Mixer.Voices` class records and slot lists |
 | `dumps/mixvoice-bodies.disasm.txt` | base slots 0-3 and two subclass slot-0 bodies |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
@@ -161,7 +162,8 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
    (unit `FL_Instance`, parent `TFruityComInstance`), 20 slots. 0x11C60F0 holds the
    `TFruityInstanceW` implementation. A slot 0 hands off to W slot 0 and frees both
    wrappers; the exact chain and slot map are in `04-engine-instance.md`. This is the
-   teardown; `CreateFruityInstance` is the app lifetime. The export returns A.
+   teardown. Create is the only place the app can run, but the lifetime is unproven.
+   The export returns A.
 
 ## 6. Subsystem map — evidence status
 
