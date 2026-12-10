@@ -42,6 +42,10 @@ pub const OUTPUT_TABLE: usize = 0x140;
 pub const OUTPUT_TABLE_END: usize = 0x148;
 /// Byte offset of the output table cursor.
 pub const OUTPUT_TABLE_CURSOR: usize = 0x150;
+/// Byte offset of the source channel count.
+pub const SOURCE_CHANNELS: usize = 0x4C;
+/// Byte offset of the source format code.
+pub const SOURCE_FORMAT: usize = 0x4D;
 /// Byte offset of the callback pointer.
 pub const CALLBACK_F0: usize = 0xF0;
 /// Byte offset of the stretch settings/source handle.
@@ -179,6 +183,15 @@ impl SampleSource {
         channels: 2,
         format: 1,
     };
+
+    /// Read the metadata from a sample-object byte image: channels at
+    /// `+0x4C`, format at `+0x4D`. The AudioClip voice holds this object at
+    /// `+0x0C`; `0x2903C0` writes the bytes and `0x27DDA0` reads them.
+    pub fn from_object_bytes(bytes: &[u8]) -> Option<Self> {
+        let channels = *bytes.get(SOURCE_CHANNELS)?;
+        let format = *bytes.get(SOURCE_FORMAT)?;
+        Self::new(channels, format).ok()
+    }
 
     /// Build a source and reject zero channels or an unknown format.
     pub const fn new(channels: u8, format: u8) -> Result<Self, MixerError> {
@@ -642,6 +655,23 @@ mod tests {
         assert_eq!(mono16.copy_body().address(), 0x27DFE0);
         assert_eq!(mono32.frame_shift(), 2);
         assert_eq!(mono32.copy_body(), CopyBody::Dword);
+    }
+
+    #[test]
+    fn source_metadata_reads_the_object_bytes() {
+        let mut object = [0u8; 0x50];
+        object[SOURCE_CHANNELS] = 2;
+        object[SOURCE_FORMAT] = 1;
+        assert_eq!(
+            SampleSource::from_object_bytes(&object),
+            Some(SampleSource::LOADED_STEREO)
+        );
+        object[SOURCE_FORMAT] = 0;
+        assert_eq!(
+            SampleSource::from_object_bytes(&object),
+            Some(SampleSource::EMPTY)
+        );
+        assert_eq!(SampleSource::from_object_bytes(&object[..0x4D]), None);
     }
 
     #[test]

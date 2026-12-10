@@ -199,7 +199,7 @@ flowchart LR
 | Base slots 4-16 | confirmed | `dumps/mixvoice-base-and-init.disasm.txt` |
 | Hybrid/GenPlug constructor order | confirmed | same dump |
 | `0x927100` bind/register | candidate | call order and `+0x14` success test |
-| `+0x0C` channel pointer | candidate | Hybrid reads `+0x170` and `+0x214` |
+| `+0x0C` owner pointer | candidate in the base class; confirmed for AudioClip | Hybrid reads `+0x170` and `+0x214`; the AudioClip voice holds the 0x290030 sample object (runtime trace, 05 section 4.8.1) |
 | `+0x22C` voice kind | candidate | GenPlug sets 1; AutomationClip sets -1; Hybrid/AudioClip do not write it |
 | Slot 15 factory allocation | confirmed | classref -> 0x10320 -> VMT -0x30 (0xF960) -> 0x9410/0xFB40; 0x928728 replaces self |
 | `+0x2E8` store | instance write confirmed; object role candidate | 0x92873F / 0x928C3F write the new instance; 0x27D070 result |
@@ -219,16 +219,16 @@ flowchart LR
 | First loaded copy body | candidate | `+0x48 == 3` -> 0x27E3F0; read 0x27E48C, write 0x27E490 |
 | `+0x48` empty/default | candidate | 0x291EC0 calls 0x2903C0 with 2 channels, format 0; 0x27D47D stores 2 |
 | First empty/default body | candidate | `+0x48 == 2` -> 0x27E1F0; read 0x27E288, write 0x27E28C |
-| AudioClip source identity | open | 0x92908C reads `[self+0x0C]`; no static writer proves it is the 0x87CAA0-loaded object |
+| AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
 | Audio sample copy path | per-frame body confirmed; loaded body candidate | Range clamp, out-of-range zero pad and backwards writes from 0x27E03B/0x27E24B/0x27E44B; the `+0x70` catch-up loop and second pass are open. `05-mixer-voices.md` sections 4.8 and 4.9, `dumps/mixvoice-render-samples.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection, callback selection and the per-frame copy branch done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 56 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection, callback selection and the per-frame copy branch done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 57 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
 1. Map the 0x27EB90 caller staging and the second copy pass. The `+0xF8` vtable bodies are SDK-owned and cannot be read statically.
-2. Prove that AudioClip's `[self+0x0C]` is the object loaded through 0x87CAA0/0x294AD0, or capture its `+0x4C/+0x4D` at 0x27DDA0 runtime.
+2. Trace a format-1 AudioClip source to confirm the 0x27E3F0 body at runtime. The source identity itself is confirmed; the sampler loader 0x87CAA0 is not used by the AudioClip path.
 3. Decode the 0x27EB90 caller staging, the `+0x70` catch-up loop and the second pass inside the copy bodies.
 4. Identify the class/role of the 0x27D070 object at `+0x2E8`.
 5. Follow `+0x0C` to the object that owns the five sends.
@@ -283,3 +283,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Decoded the per-frame copy body: backwards walk, range clamp to the first or last valid frame, zero pad only outside the range and the `[+0xE4]` frame count. Added `FrameCopy::pick`, `copy_frame` and `Buffer::copy_frame`. |
 | 2026-12-10 | Decoded the `+0xF0` bucket/index selection and the `+0xF8` stretch gate. Found that `+0xF8` is a licensed time-stretch SDK object, so its vtable bodies are outside the image. |
 | 2026-12-10 | Verified every `+0xF0` slot against the exception directory: 24/24 reachable slots are function starts, and the two table bases share one qword block. |
+| 2026-12-10 | Runtime trace proved the AudioClip source identity: `[self+0x0C]` is the 0x290030 sample object and the 0x27DDA0 source argument; 0x27D360 read `+0xF0 = 0x2799F0` for mode 12. |

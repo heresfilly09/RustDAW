@@ -24,3 +24,7 @@ Cargo.lock
 
 # Keep only the reference README
 !/reference/README.md
+
+# Local trace output
+/tools/*.log
+/tools/*.stdout

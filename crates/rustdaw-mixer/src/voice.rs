@@ -24,7 +24,9 @@ pub const AUTOMATION_MAX: i32 = 0x7FFF_FFFF;
 
 /// Documented voice field offsets.
 pub mod field {
-    /// Channel/owner pointer (candidate).
+    /// Owner pointer. Candidate as a channel for the base class; confirmed as
+    /// the sample/source object for `TMixVoiceAudioClip`, where 0x92908C
+    /// passes it to 0x27DDA0.
     pub const CHANNEL: usize = 0x0C;
     /// Bind handle.
     pub const BIND_HANDLE: usize = 0x14;

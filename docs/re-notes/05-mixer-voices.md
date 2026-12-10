@@ -195,6 +195,8 @@ The body calls `TMixVoice` slot 0 through the gate at 0x17934B2 (target
   `[[self+0x2E8]+0x100]`, otherwise writes 0.
 
 The body is 2,945 bytes and continues into clip setup. It is not fully read.
+It reads `[self+0x0C]` at 0x92908C and passes it to 0x27DDA0. Section 4.8.1
+proves this is the sample object created by 0x290030.
 
 ### 4.4 `TMixVoiceAutomationClip` slot 0 (0x928630)
 
@@ -422,12 +424,10 @@ format 1: `0x294FB0` loads `source+0x4C`, `0x294FB5` sets `r8b = 1`, and
 +0x48 = table[1] + 2 - 1 = 2 + 2 - 1 = 3
 ```
 
-`TMixVoiceAudioClip` passes `[self+0x0C]` to 0x27DDA0 at 0x92908C. This
-constructor body has no direct write to `+0x4C`/`+0x4D`; the values come from
-the source object. Its layout matches the sample object read by 0x27DDA0:
-fields +0x4C/+0x4D, +0x64/+0x6C and +0xEC/+0xF4. The engine sets
-`[self+0x0C]` outside this constructor, so the body below is the candidate
-actual for a loaded AudioClip, not a proof for every instance. A loaded 32-bit
+`TMixVoiceAudioClip` reads `[self+0x0C]` at 0x92908C and passes it to
+0x27DDA0. The constructor body has no direct write to `+0x4C`/`+0x4D`; the
+values come from the source object. Its layout matches the sample object read
+by 0x27DDA0: fields +0x4C/+0x4D, +0x64/+0x6C and +0xEC/+0xF4. A loaded 32-bit
 stereo source selects **0x27E3F0**:
 
 - read: 0x27E48C `mov rbx, qword ptr [r14 + rbx*8]`
@@ -446,9 +446,38 @@ The values are:
 | 1 | 0 | 1 | 1 | 0x27DFE0 |
 | 1 | 1 | 2 | 2 | 0x27E1F0 |
 
-The formula and the loaded format-1 write are confirmed. The AudioClip source
-identity is still open, so the single loaded body remains candidate rather
-than runtime-proven.
+The formula and the loaded format-1 write are confirmed. The loaded body is
+still static-only: the trace below saw format 0 only.
+
+#### 4.8.1 Runtime proof of the AudioClip source object
+
+`tools/trace-audioclip-source.py` spawned `reference-host.exe`, attached Frida
+17.31.1 and hooked 0x928D30, 0x27DDA0, 0x2903C0, 0x290030 and 0x27D360. The
+engine module is byte-identical to `reference/reference-engine.dll` (MD5
+`60a4e5191250b2f4dbaf33c1bc11ca7b`); the host loads it under its installed
+file name. Base 0x628A0000. An audio file was put on a playlist track. The script writes
+JSON lines to `tools/audioclip-source-run3.log` (local, untracked).
+
+| hook | first clip | second clip |
+|------|-----------|-------------|
+| 0x290030 return (sample object) | 0x61A0F10 | 0xADE2070 |
+| 0x2903C0 on that object | +0x4C=2, +0x4D=0, +0x50=2 | same |
+| 0x928D30 entry, self | 0xCB78A50 | 0xCB78A50 |
+| `[self+0x0C]` | 0x61A0F10 | 0xADE2070 |
+| 0x27DDA0 source argument | 0x61A0F10 | 0xADE2070 |
+| buffer 0xB011180 `+0x48` after the call | 2 | 2 |
+
+`[self+0x0C]` is the sample/source object, not a mixer channel. It is the
+object that 0x290030 creates, 0x2903C0 configures and 0x27DDA0 copies from.
+The identity is confirmed for `TMixVoiceAudioClip`.
+
+0x87CAA0 and 0x294AD0 had zero hits: a playlist audio clip builds its source
+with 0x290030 and does not use the sampler loader path. Both traced sources
+were 2 channels, format 0, so the format-1 body 0x27E3F0 remains candidate.
+
+The same run hit 0x27D360 with mode 12 and read `+0xF0 = 0x2799F0`, the q16
+slot for two channels and plane 0 (`3*4 + 2*2 + 0 = 16`). This matches the
+table result in section 4.10.
 
 ### 4.9 The per-frame copy body
 
