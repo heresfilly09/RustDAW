@@ -2,7 +2,7 @@
 
 A digital audio workstation built from scratch in Rust — real-time audio engine, plugin hosting, sequencing, mixing, and arrangement.
 
-> **Status:** Phase 1 — RE triage. The reference is analysed: **FL Studio 26.1.0.5530** engine (Image-Line, x64 Delphi) and its **FL64.exe** host shell. Subsystem map and Delphi class model are mapped (3,504 classes, 529 units); the exact `CreateFruityInstance` contract is read; per-subsystem decompilation is next. See [docs/re-notes/00-triage.md](docs/re-notes/00-triage.md), [docs/re-notes/02-rtti-vmt.md](docs/re-notes/02-rtti-vmt.md) and [docs/re-notes/03-host-shell.md](docs/re-notes/03-host-shell.md).
+> **Status:** Phase 1 — RE triage. The reference is analysed: **FL Studio 26.1.0.5530** engine (Image-Line, x64 Delphi) and its **FL64.exe** host shell. Subsystem map and Delphi class model are mapped (3,504 classes, 529 units); the exact `CreateFruityInstance` contract and the returned `TFruityInstanceA`/20-slot interface are read; per-subsystem decompilation is next. See [docs/re-notes/00-triage.md](docs/re-notes/00-triage.md), [docs/re-notes/02-rtti-vmt.md](docs/re-notes/02-rtti-vmt.md), [docs/re-notes/03-host-shell.md](docs/re-notes/03-host-shell.md) and [docs/re-notes/04-engine-instance.md](docs/re-notes/04-engine-instance.md).
 
 ---
 
@@ -40,9 +40,10 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Call-resolution probe | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/probe_calls.py`: 4,503 direct calls in 1,500 functions — 88% one gate, 10% two, 1.5% direct |
 | Delphi class map | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 3,504 | `tools/rtti_map.py`: Win64 VMT + `TTypeInfo`; name, size, parent, unit, 51,931 virtual slots, 529 units |
 | Code attribution | ![Partial](https://img.shields.io/badge/-Partial-orange) | | Class VMTs give real FL method entry points; FL literals still live in DFM data and `.idata` bindings are scrambled |
-| Per-subsystem RE notes | ![In Progress](https://img.shields.io/badge/-In%20Progress-yellow) | 3/20 | `01-module-shell.md`: packaging, export, section layout, obfuscated regions, hidden import names. `02-rtti-vmt.md`: class model, units, slots. `03-host-shell.md`: `FL64.exe` startup, descriptor, engine call, first vtable entry |
-| Host shell (`FL64.exe`) | ![Partial](https://img.shields.io/badge/-Partial-orange) | | `03-host-shell.md`: 1,116 functions, 6 DLLs / 112 imports, Media Foundation gate, 0x38-byte host descriptor, exact `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` call and `instance->vtable[0]()`; entry known, rest of the vtable open |
-| Data structures (Phase 1) | ![Partial](https://img.shields.io/badge/-Partial-orange) | | 10 identified in `00-triage.md` §10, including the Delphi VMT, `TTypeInfo`, host descriptor and engine singleton; published-method encoding still open |
+| Per-subsystem RE notes | ![In Progress](https://img.shields.io/badge/-In%20Progress-yellow) | 4/20 | `01-module-shell.md`: packaging, export, section layout, obfuscated regions, hidden import names. `02-rtti-vmt.md`: class model, units, slots. `03-host-shell.md`: `FL64.exe` startup, descriptor, engine call. `04-engine-instance.md`: `TFruityInstanceA`/`W`, 20 slots, run entry |
+| Host shell (`FL64.exe`) | ![Partial](https://img.shields.io/badge/-Partial-orange) | | `03-host-shell.md`: 1,116 functions, 6 DLLs / 112 imports, Media Foundation gate, 0x38-byte host descriptor, exact `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` call and `instance->vtable[0]()`; the instance class is in `04` |
+| Engine instance interface | ![Partial](https://img.shields.io/badge/-Partial-orange) | | `04-engine-instance.md`: `TFruityInstanceA`/`W`, 32 bytes, 20 slots; slot 0 runs the application object at 0x11C60F0 and destroys the wrapper; most slots 1-19 forward to it; semantics and application class open |
+| Data structures (Phase 1) | ![Partial](https://img.shields.io/badge/-Partial-orange) | | 12 identified in `00-triage.md` §10, including the Delphi VMT, `TTypeInfo`, host descriptor, engine singleton and 20-slot engine instance; published-method encoding still open |
 | Decompiler | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | No Ghidra/IDA/borer here; disassembly only for now |
 
 ### Core Engine
