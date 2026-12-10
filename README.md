@@ -2,7 +2,7 @@
 
 A digital audio workstation built from scratch in Rust — real-time audio engine, plugin hosting, sequencing, mixing, and arrangement.
 
-> **Status:** Phase 1 — RE triage. The reference module is analysed: **FL Studio 26.1.0.5530** engine (Image-Line, x64 Delphi). Subsystem map and Delphi class model are complete (3,277 classes, 529 units); per-subsystem decompilation is next. See [docs/re-notes/00-triage.md](docs/re-notes/00-triage.md) and [docs/re-notes/02-rtti-vmt.md](docs/re-notes/02-rtti-vmt.md).
+> **Status:** Phase 1 — RE triage. The reference module is analysed: **FL Studio 26.1.0.5530** engine (Image-Line, x64 Delphi). Subsystem map and Delphi class model are mapped (3,504 classes, 529 units); per-subsystem decompilation is next. See [docs/re-notes/00-triage.md](docs/re-notes/00-triage.md) and [docs/re-notes/02-rtti-vmt.md](docs/re-notes/02-rtti-vmt.md).
 
 ---
 
@@ -38,7 +38,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Triage of the reference module | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Layers 1–5 done on FL Studio 26.1.0.5530: 24 DLLs, 740 imports, 3 exports, 58,455 functions |
 | Cross-reference index | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/xref.py`: 58,455 functions, 234,786 call edges, 47,197 refs into `.data`, cached |
 | Call-resolution probe | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/probe_calls.py`: 4,503 direct calls in 1,500 functions — 88% one gate, 10% two, 1.5% direct |
-| Delphi class map | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 3,277 | `tools/rtti_map.py`: Win64 VMT + `TTypeInfo`; name, size, parent, unit, 51,460 virtual slots, 529 units |
+| Delphi class map | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 3,504 | `tools/rtti_map.py`: Win64 VMT + `TTypeInfo`; name, size, parent, unit, 51,931 virtual slots, 529 units |
 | Code attribution | ![Partial](https://img.shields.io/badge/-Partial-orange) | | Class VMTs give real FL method entry points; FL literals still live in DFM data and `.idata` bindings are scrambled |
 | Per-subsystem RE notes | ![In Progress](https://img.shields.io/badge/-In%20Progress-yellow) | 2/20 | `01-module-shell.md`: packaging, export, section layout, obfuscated regions, hidden import names. `02-rtti-vmt.md`: class model, units, slots |
 | Data structures (Phase 1) | ![Partial](https://img.shields.io/badge/-Partial-orange) | | 7 identified in `00-triage.md` §10, including the Delphi VMT and `TTypeInfo`; published-method encoding still open |

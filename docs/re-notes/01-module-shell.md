@@ -96,7 +96,7 @@ recovered at load time. The import *list* is still usable as an architecture map
 
 - **Object model.** Delphi RTTI strings give 166 unit names and 314 class names (72 of the
   unit names start with `T`, so they are nested classes, not units). The VMT reader in
-  `02-rtti-vmt.md` supersedes this string count: 3,277 classes in 529 units, each with a
+  `02-rtti-vmt.md` supersedes this string count: 3,504 classes in 529 units, each with a
   validated name, size and parent. Engine-relevant units:
   `Voices` (`TMixVoice`, `TMixVoiceHybrid`, `TMixVoiceGenPlug`, `TMixVoiceAudioClip`,
   `TMixVoiceAutomationClip`), `ChannelSamplePool`, `Channels`, `AutomationDelay`,
