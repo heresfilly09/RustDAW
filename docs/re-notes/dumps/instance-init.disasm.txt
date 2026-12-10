@@ -1,0 +1,32 @@
+; function rva 0xdad280
+  0x00dad280  48 8b 0d a9 58 0a 00 mov rcx, qword ptr [rip + 0xa58a9]   ; .text
+  0x00dad287  b2 01                mov dl, 1
+  0x00dad289  e8 06 d2 a6 00       call 0x1c1a494   ; .pdata -> gate x1 to 0xe53470 (.text)
+  0x00dad28e  48 8b 0d 7b b4 42 00 mov rcx, qword ptr [rip + 0x42b47b]   ; .data
+  0x00dad295  48 89 01             mov qword ptr [rcx], rax
+  0x00dad298  48 8b 0d d1 56 0a 00 mov rcx, qword ptr [rip + 0xa56d1]   ; .text
+  0x00dad29f  b2 01                mov dl, 1
+  0x00dad2a1  e8 f5 d1 a6 00       call 0x1c1a49b   ; .pdata -> gate x1 to 0xe52de0 (.text)
+  0x00dad2a6  48 8b 0d 83 cc 42 00 mov rcx, qword ptr [rip + 0x42cc83]   ; .data
+  0x00dad2ad  48 89 01             mov qword ptr [rcx], rax
+  0x00dad2b0  83 05 61 cb 40 00 01 add dword ptr [rip + 0x40cb61], 1   ; .data
+  0x00dad2b7  48 8b 0d 22 bc 42 00 mov rcx, qword ptr [rip + 0x42bc22]   ; .data
+  0x00dad2be  48 8d 15 33 03 00 00 lea rdx, [rip + 0x333]   ; .text
+  0x00dad2c5  e8 d8 d1 a6 00       call 0x1c1a4a2   ; .pdata -> gate x1 to 0x133f0 (.text)
+  0x00dad2ca  48 8b 05 1f f2 42 00 mov rax, qword ptr [rip + 0x42f21f]   ; .data
+  0x00dad2d1  66 c7 00 3f 03       mov word ptr [rax], 0x33f
+  0x00dad2d6  66 b9 3f 03          mov cx, 0x33f
+  0x00dad2da  e8 ca d1 a6 00       call 0x1c1a4a9   ; .pdata -> gate x1 to 0x23a570 (.text)
+  0x00dad2df  e8 cc d1 a6 00       call 0x1c1a4b0   ; .pdata -> gate x1 to 0xa0e0 (.text)
+  0x00dad2e4  e8 ce d1 a6 00       call 0x1c1a4b7   ; .pdata -> gate x2 to .idata slot 0x1568cd0 (import, name hidden)
+  0x00dad2e9  48 8b 0d f8 b2 42 00 mov rcx, qword ptr [rip + 0x42b2f8]   ; .data
+  0x00dad2f0  89 01                mov dword ptr [rcx], eax
+  0x00dad2f2  48 8b 0d 87 62 4b ff mov rcx, qword ptr [rip - 0xb49d79]   ; .text
+  0x00dad2f9  b2 01                mov dl, 1
+  0x00dad2fb  4d 33 c0             xor r8, r8
+  0x00dad2fe  e8 bb d1 a6 00       call 0x1c1a4be   ; .pdata -> gate x1 to 0x263900 (.text)
+  0x00dad303  48 8b 0d 2e ef 42 00 mov rcx, qword ptr [rip + 0x42ef2e]   ; .data
+  0x00dad30a  48 89 01             mov qword ptr [rcx], rax
+  0x00dad30d  48 8b 0d 6c 62 4b ff mov rcx, qword ptr [rip - 0xb49d94]   ; .text
+  0x00dad314  b2 01                mov dl, 1
+

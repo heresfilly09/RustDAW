@@ -195,9 +195,12 @@ On an accepted status the host does exactly this:
 ```
 
 The host treats slot 0 as the application entry: it calls it once and then unloads the
-engine. Only `rcx` is set, so the method takes no arguments other than `this`. After it
-returns, the host calls `FreeLibrary` on the engine HMODULE (0x77bb-0x77c4), frees the
-descriptor, and exits 0.
+engine. Only `rcx` is set, so the method takes no arguments other than `this`. The object
+is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the instance slot at 0x11C60E8, calls
+slot 0 of the application object at 0x11C60F0 if present, then destroys the wrapper. It
+returns when that application call returns. After it returns, the host calls `FreeLibrary`
+on the engine HMODULE (0x77bb-0x77c4), frees the descriptor, and exits 0. See
+`04-engine-instance.md`.
 
 Status `2` is accepted but not produced by any path seen in the export; status `-2` is the
 signature-verification failure.
@@ -284,9 +287,9 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
   `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)`, where `host` is a 0x38-byte
   record with a 1/0 tag at +8/+0xC, a product name at +0x18 and a 32 KB ANSI path buffer
   at +0x30, and `instance` is an object whose slot 0 is the application entry.
-- The object is the application, not a plugin or a document. The engine owns the UI and
-the lifetime (its 78 forms are the UI surface in `00-triage.md` §6); the host only waits
-and then unloads it.
+- The returned object (`TFruityInstanceA`) is the host's handle to the application, not a
+  plugin or a document. The engine owns the UI and the lifetime (its 78 forms are the UI
+  surface in `00-triage.md` §6); the host only waits and then unloads it.
 - The signature check is anti-tamper around the engine DLL. It is not part of the API and
   should not be reproduced in RustDAW.
 - The Media Foundation check is a real runtime dependency of this engine build. RustDAW's
@@ -300,11 +303,12 @@ and then unloads it.
 2. `ShowEngineChoice`: is the returned string a path, a file name, or a build variant?
    The `"Builds\"` directory is checked before the probe; how it relates to the returned
    choice is open.
-3. The instance vtable beyond slot 0: number of slots, class name, and the rest of the
-   engine API. Slot 0 is the only one the host calls.
+3. The instance class is resolved: `TFruityInstanceA`, 20 slots (`04-engine-instance.md`).
+   The class of the application object at 0x11C60F0 and the semantics of slots 1-19 are
+   still open.
 4. Why the host accepts status 2 as well as 0, and what produces 2.
-5. Whether slot 0 ever returns during a normal session; the host unloads the DLL right
-   after it returns.
+5. Slot 0 returns after the application object's slot 0 returns and has already destroyed
+   the wrapper; what the application object's slot 0 does is open.
 
 ## 11. Reproduction
 
