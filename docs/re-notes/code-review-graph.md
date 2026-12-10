@@ -70,7 +70,7 @@ flowchart LR
   alloc["+0x108 buffer<br/>0x27D270 allocation"]
   shift["+0x48 frame shift<br/>table[format]+channels-1<br/>loaded stereo 3 / empty 2"]
   aux["+0xF8 auxiliary object<br/>0x277F60 (candidate)"]
-  fmt["+0xF0 table 0xFE6F08<br/>entry role (candidate)"]
+  fmt["+0xF0 copy callback table 0xFE6F08<br/>24 slots confirmed"]
   render["AudioClip slot 13<br/>0x926B90 render bridge<br/>role candidate"]
   bufmix["0x27EB90<br/>render dispatch/copy<br/>role candidate"]
   s16["0x27DFE0<br/>word-access copy<br/>read 0x27E07A / copy write 0x27E07F"]
@@ -207,10 +207,11 @@ flowchart LR
 | `0x27D360` buffer setup | confirmed | 0x27D270 allocates `+0x108`; 0x27D360 sets `+0xE8`/`+0xF0`; read bodies have no sample access |
 | `+0xF8` auxiliary object | candidate | created by 0x277F60 when `+0x78` is non-null; vtable +0x20 before dispatch, +0x18 after the copy |
 | `+0xF8` ordering | confirmed | 0x27EE55/0x27EEBE call +0x20 before 0x27F880 dispatch; 0x926E27 calls +0x18 after 0x27EB90 returns |
-| `+0xF0` table entry | candidate | table 0xFE6F08, selected by mode and channel bytes; called at 0x27F8FC |
+| `+0xF0` table entry | confirmed | table 0xFE6F08, selected by mode and channel bytes; called at 0x27F8FC |
 | AudioClip slot 13 -> 0x27EB90 | confirmed call path; slot role candidate | 0x926C26 passes `[self+0x2E8]`, output pointer and global count |
 | `0x27EB90` format dispatch | confirmed | 0x27F880: `[buffer+0x48]` 1/2/other -> 0x27DFE0/0x27E1F0/0x27E3F0 |
-| `+0xF0` callback selection | confirmed | 0x27D360: mode buckets 1/2/3, allocation mode capped at 0x200, index `bucket*4 + channels*2 + plane` with channels 1 or 2, tables 0xFE6F08/0xFE6F68 |
+| `+0xF0` callback selection | confirmed | 0x27D360: mode buckets 1/2/3, allocation mode capped at 0x200, index `bucket*4 + channels*2 + plane` with channels 1 or 2, shared table 0xFE6F08 (second base 0xFE6F68) |
+| `+0xF0` table entries | confirmed | 24/24 reachable slots are `.pdata` function starts in `.text`; buckets 1-2 never read `+0xE4`, bucket 3 does; the last slots q16/q17 at 0xFE6F88/0xFE6F90 overlap the second table's q4/q5 |
 | `+0xF8` stretch object | creation confirmed; vtable outside the image | 0x27D4F0 gates on `+0x78`, 0x277F60 returns a licensed time-stretch SDK object; +0x18/+0x20 are SDK methods |
 | First audio-sample access | confirmed | source reads word 0x27E07A, dword 0x27E288, qword 0x27E48C; source-data writes 0x27E07F/0x27E28C/0x27E490; silence writes 0x27E05B/0x27E2AF/0x27E46B |
 | Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` backward write ceiling (not proven equal to allocation end); negated index writes backwards |
@@ -281,3 +282,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Matched the README badges to the crate: layout, records and copy selection done; voice state and buffer geometry in progress. `MixVoice::route` now keeps all 0x30 bytes. |
 | 2026-12-10 | Decoded the per-frame copy body: backwards walk, range clamp to the first or last valid frame, zero pad only outside the range and the `[+0xE4]` frame count. Added `FrameCopy::pick`, `copy_frame` and `Buffer::copy_frame`. |
 | 2026-12-10 | Decoded the `+0xF0` bucket/index selection and the `+0xF8` stretch gate. Found that `+0xF8` is a licensed time-stretch SDK object, so its vtable bodies are outside the image. |
+| 2026-12-10 | Verified every `+0xF0` slot against the exception directory: 24/24 reachable slots are function starts, and the two table bases share one qword block. |

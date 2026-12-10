@@ -271,7 +271,8 @@ candidate.
 Hybrid slot 0 calls 0x27D360(`[self+0x2E8]`, mode). The body maps the mode to
 1, 3, or the capped mode value and calls 0x27D270. It then copies `+0xE4` to
 `+0xE8` and selects a qword from the table at 0xFE6F08 into `+0xF0`. The index
-uses the mode and the two bytes at `+0xA0`/`+0xA1`.
+uses the mode bucket, the channel count at `+0xA0` and the plane at `+0xA1`;
+section 4.10 gives the exact formula and every entry.
 
 0x27D270 is the buffer allocation/update body:
 
@@ -530,21 +531,41 @@ where `channels` is `[+0xA0]` as a count (1 or 2), not a 0-based index. A
 count of 0 would read qwords 4/5, the doubles pi and pi/2 at 0xFE6F28 and
 0xFE6F30, which cannot be a call target; 0x27D440 only stores 1 or 2 there.
 
-First table at 0xFE6F08:
+First table at 0xFE6F08. Slot numbers are qword indices from that base:
 
-| bucket | 1 ch / plane 0 | 1 ch / plane 1 | 2 ch / plane 0 | 2 ch / plane 1 |
-|--------|----------------|----------------|----------------|----------------|
-| 1 | 0x2789E0 | 0x278A80 | 0x278A20 | 0x278AC0 |
-| 2 | 0x278B10 | 0x278EB0 | 0x278C60 | 0x278FF0 |
-| 3 | 0x279530 | 0x279E90 | 0x2799F0 | 0x27A330 |
+| bucket | channels | plane 0 | plane 1 | slots |
+|--------|----------|---------|---------|-------|
+| 1 | 1 | 0x2789E0 | 0x278A80 | q6/q7 @ 0xFE6F38, 0xFE6F40 |
+| 1 | 2 | 0x278A20 | 0x278AC0 | q8/q9 @ 0xFE6F48, 0xFE6F50 |
+| 2 | 1 | 0x278B10 | 0x278EB0 | q10/q11 @ 0xFE6F58, 0xFE6F60 |
+| 2 | 2 | 0x278C60 | 0x278FF0 | q12/q13 @ 0xFE6F68, 0xFE6F70 |
+| 3 | 1 | 0x279530 | 0x279E90 | q14/q15 @ 0xFE6F78, 0xFE6F80 |
+| 3 | 2 | 0x2799F0 | 0x27A330 | q16/q17 @ 0xFE6F88, 0xFE6F90 |
 
 Second table at 0xFE6F68, used when the global byte is set:
 
-| bucket | 1 ch / plane 0 | 1 ch / plane 1 | 2 ch / plane 0 | 2 ch / plane 1 |
-|--------|----------------|----------------|----------------|----------------|
-| 1 | 0x27A720 | 0x27A890 | 0x27A7B0 | 0x27A910 |
-| 2 | 0x27A9B0 | 0x27B170 | 0x27AC80 | 0x27B3D0 |
-| 3 | 0x27BC70 | 0x27C8B0 | 0x27C2A0 | 0x27CEB0 |
+| bucket | channels | plane 0 | plane 1 | slots |
+|--------|----------|---------|---------|-------|
+| 1 | 1 | 0x27A720 | 0x27A890 | q6/q7 @ 0xFE6F98, 0xFE6FA0 |
+| 1 | 2 | 0x27A7B0 | 0x27A910 | q8/q9 @ 0xFE6FA8, 0xFE6FB0 |
+| 2 | 1 | 0x27A9B0 | 0x27B170 | q10/q11 @ 0xFE6FB8, 0xFE6FC0 |
+| 2 | 2 | 0x27AC80 | 0x27B3D0 | q12/q13 @ 0xFE6FC8, 0xFE6FD0 |
+| 3 | 1 | 0x27BC70 | 0x27C8B0 | q14/q15 @ 0xFE6FD8, 0xFE6FE0 |
+| 3 | 2 | 0x27C2A0 | 0x27CEB0 | q16/q17 @ 0xFE6FE8, 0xFE6FF0 |
+
+All 24 reachable slots are `.pdata` function starts in `.text`. The 16 slots of
+buckets 1 and 2 never read `+0xE4` in their whole body. 0x2789E0 and 0x278A20
+read the source pointer pair at `+0x140`/`+0x148`, convert one or two samples
+per iteration and take the frame count in `r8d`. The 8 slots of bucket 3 do
+read `+0xE4` and keep the count argument in a stack slot (0x279530, 0x2799F0).
+That split matches the mode: bucket 3 is the resampling range.
+
+The two bases are 0x60 bytes apart, so the arrays share one qword block: slots
+12-17 of the first table are slots 0-5 of the second table. That overlap is
+safe because the second table is only read from q6 upward. The first table's
+last slots, q16/q17 at 0xFE6F88 and 0xFE6F90 (bucket 3 with 2 channels), are
+numerically the second table's q4/q5, which a channel count of 0 would need.
+The first table therefore has no slot of its own past 0xFE6F90.
 
 0x278A20 shows what a callback does: it reads the current source pointer from
 `[buffer+0x140]` and the end pointer from `[buffer+0x148]`, loads 16-bit
@@ -780,8 +801,6 @@ Open:
   them.
 - The API name of the slot 15 factory/initializer. It runs on the new instance,
   but its public name is not recovered.
-- Bucket 1 of the 0xFE6F08 table holds doubles, not code pointers. Whether the
-  mode<3 path reaches the `+0xF0` call, or that bucket is unused, is open.
 - The `+0xF8` object's vtable +0x20 and +0x18 bodies. The object comes from a
   licensed time-stretch SDK, so the bodies are outside this image.
 - Whether `+0x110` is a per-channel ceiling or the allocation end. The copy
