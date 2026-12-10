@@ -376,20 +376,14 @@ impl MixVoice {
         true
     }
 
-    /// Read the route record at `+0x2B0`.
+    /// Read the whole route record at `+0x2B0`, padding included.
     ///
     /// `None` when the class storage ends before the record.
     pub fn route(&self) -> Option<RouteRecord> {
-        if field::ROUTE + ROUTE_RECORD_SIZE > self.bytes.len() {
-            return None;
-        }
-        let mut record = RouteRecord::default();
-        let _ = record.set_u32(0, self.get_u32(field::ROUTE));
-        let _ = record.set_u32(4, self.get_u32(field::ROUTE + 4));
-        for offset in [0x0C, 0x10, 0x14, 0x18, 0x2C] {
-            let _ = record.set_u32(offset, self.get_u32(field::ROUTE + offset));
-        }
-        Some(record)
+        let bytes = self
+            .bytes
+            .get(field::ROUTE..field::ROUTE + ROUTE_RECORD_SIZE)?;
+        RouteRecord::from_bytes(bytes).ok()
     }
 
     /// Write a route record at `+0x2B0`. Returns `false` when it does not fit.
@@ -746,6 +740,24 @@ mod tests {
             }
             assert!(Slot::new(17).is_none());
         }
+    }
+
+    #[test]
+    fn route_record_keeps_every_stored_byte() {
+        let mut voice = voice(VoiceKind::Hybrid);
+        let mut record = RouteRecord::new();
+        assert!(record.set_u32(0x08, 0x1122_3344));
+        assert!(record.set_u32(0x1C, 0x5566_7788));
+        assert!(voice.set_route(record));
+        assert_eq!(voice.route(), Some(record));
+        assert_eq!(
+            voice.raw()[field::ROUTE + 0x08..][..4],
+            0x1122_3344u32.to_le_bytes()
+        );
+        assert_eq!(
+            voice.route().expect("route").u32_at(0x1C),
+            Some(0x5566_7788)
+        );
     }
 
     #[test]
