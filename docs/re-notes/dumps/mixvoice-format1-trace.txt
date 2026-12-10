@@ -1,0 +1,35 @@
+; Runtime trace: format-1 AudioClip source and the qword copy body
+; Tool: tools/trace-audioclip-source.py --seconds 12
+; Host: reference-host.exe, command-line render (/R /Ewav /F<one-project folder>)
+; Engine: reference-engine.dll copy (byte-identical), base 0x628A0000
+; The JSONL log is local and untracked; these are the relevant lines.
+
+; --- source object for the first AudioClip voice ---
+SRC_ALLOC      0x290030 entry   obj=0x0FF41EF0
+SRC_ALLOC_RET  0x290030 return  ret=0x0FF41EF0
+SRC_SET        0x2903C0         obj=0x0FF41EF0 ch_arg=2 fmt_arg=0 now_ch=2 now_fmt=0 now_shift=2
+SRC_SET        0x2903C0         obj=0x0FF41EF0 ch_arg=2 fmt_arg=0 now_ch=2 now_fmt=0 now_shift=2
+SRC_SET        0x2903C0         obj=0x0FF41EF0 ch_arg=2 fmt_arg=1 now_ch=2 now_fmt=1 now_shift=3
+
+; --- first AudioClip voice and source setter ---
+AC_CTOR        0x928D30         self=0x0FF08A00 src=0x0FF41EF0 src_ch=2 src_fmt=1
+AC_SET         0x27DDA0         buf=0x0C86B660 src=0x0FF41EF0 src_ch=2 src_fmt=1
+AC_SET_RET     0x27DDA0 return  shift=3
+
+; --- first 2-channel format-1 render ---
+RENDER         0x27EB90         buf=0x0C86B7E0 out=0x2AD97290 count=184 shift=3 channels=2
+                                source=0x7FF4A1530020 fmt_flag=1 ret=0x631C6C2B (RVA 0x926C2B)
+RENDER_RET     0x27EB90 return  written=184
+COPY_BODY      0x27E3F0         body=copy_qword buf=0x0C86B7E0 frame=0 shift=3
+                                source=0x7FF4A1530020
+
+; 0x926C2B is 0x926C26 + 5, the instruction after the AudioClip slot 13
+; call to 0x27EB90.
+
+; --- counts in the 12 s run ---
+AC_CTOR        59   (45 x 2 channels/format 1, 14 x 1 channel/format 1)
+AC_SET_RET     59   (45 x shift 3, 14 x shift 2)
+RENDER         200  (all shift 3; hook cap)
+COPY_BODY      200  (all copy_qword shift 3; hook cap)
+copy_dword     0    (the 200 logged render calls were stereo; the cap hides later mono calls)
+ERROR          0

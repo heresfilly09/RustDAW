@@ -8,11 +8,25 @@
 //! See `docs/re-notes/05-mixer-voices.md` and `code-review-graph.md`.
 
 pub mod buffer;
+pub mod callback_tables;
+pub mod chan_sample;
 pub mod layout;
 pub mod records;
+pub mod resampler;
 pub mod voice;
 
-pub use buffer::{Buffer, CopyBody, FrameCopy, SampleSource, BUFFER_MIN_BYTES, FORMAT_TABLE};
+pub use buffer::{
+    callback_bucket, callback_index, Buffer, CallbackBucket, CopyBody, FrameCopy, FramePick,
+    SampleSource, TailAction, BUFFER_MIN_BYTES, FORMAT_TABLE, MAX_ALLOCATION_MODE,
+};
+pub use callback_tables::{
+    bucket3_callback, table_layout, Bucket3Callback, CallbackFrame, CallbackTables, TableLayout,
+    BUCKET3_CALLBACKS,
+};
+pub use chan_sample::{
+    ChanWavSampleClass, SampleSends, CHAN_SEND_BASE, CHAN_SEND_COUNT, CHAN_SEND_END,
+    CHAN_SEND_STRIDE, CHAN_WAV_SAMPLE_CLASS, CHAN_WAV_SAMPLE_CLASS_REF, CHAN_WAV_SAMPLE_SIZE,
+};
 pub use layout::{
     Slot, VoiceKind, BASE_SLOT_ADDRESSES, CLASS_REF_TMIXVOICE, CLASS_REF_TMIXVOICE_AUDIOCLIP,
     CLASS_REF_TMIXVOICE_AUTOMATIONCLIP, CLASS_REF_TMIXVOICE_GENPLUG, CLASS_REF_TMIXVOICE_HYBRID,
@@ -20,6 +34,7 @@ pub use layout::{
     SIZE_TMIXVOICE_GENPLUG, SIZE_TMIXVOICE_HYBRID, SLOT_COUNT,
 };
 pub use records::{RouteRecord, SendRecord, SendSource, ROUTE_RECORD_SIZE, SEND_RECORD_COUNT};
+pub use resampler::{apply_resampler_defaults, ResamplerClass, RESAMPLER_CLASS};
 pub use voice::{
     AudioClipInit, AutomationClipInit, GenPlugInit, HybridInit, MixVoice, AUTOMATION_MAX, NO_HANDLE,
 };
@@ -55,6 +70,20 @@ pub enum MixerError {
     InvalidMode(i32),
     /// A frame shift outside the safe 0..=31 range.
     InvalidFrameShift(i32),
+    /// A sample range whose start is negative or whose end is not after it.
+    InvalidRange {
+        /// First valid frame.
+        start: i64,
+        /// Exclusive end frame.
+        end: i64,
+    },
+    /// A staging image smaller than the `2 * mode` fill.
+    StagingTooShort {
+        /// Required bytes.
+        needed: usize,
+        /// Available bytes.
+        available: usize,
+    },
 }
 
 impl fmt::Display for MixerError {
@@ -77,6 +106,15 @@ impl fmt::Display for MixerError {
             Self::OutputOutOfBounds => write!(f, "sample-copy destination is out of bounds"),
             Self::InvalidMode(mode) => write!(f, "invalid buffer mode {mode}"),
             Self::InvalidFrameShift(shift) => write!(f, "invalid frame shift {shift}"),
+            Self::InvalidRange { start, end } => {
+                write!(f, "invalid sample range {start}..{end}")
+            }
+            Self::StagingTooShort { needed, available } => {
+                write!(
+                    f,
+                    "staging block too short: need {needed} bytes, have {available}"
+                )
+            }
         }
     }
 }

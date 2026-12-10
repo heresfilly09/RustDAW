@@ -57,25 +57,26 @@ flowchart LR
   handle["+0x14 bind handle"]
   entry["+0x2A8 selected entry<br/>table 0x12B1098"]
   rec["+0x2B0 record<br/>0x5774F0"]
-  sends["5 send records<br/>+0xA8 + i*0x24"]
-  dest["[+0x0C]+0x170 + i*0xA0"]
-  buf["+0x2E8<br/>written on new voice instance; role candidate"]
+  sends["5 voice send records<br/>+0xA8 + i*0x24"]
+  chan["+0x260 channel<br/>TChannel family"]
+  sample["+0x0C TChanWAVSample<br/>class ref 0x5CE550, 0x498 bytes<br/>5 x 0xA0 sources at +0x170"]
+  buf["+0x2E8<br/>TResampler instance<br/>class ref 0x278980, 352 bytes"]
   cfg["0x27D360<br/>buffer config"]
   slot15h["Hybrid slot 15<br/>0x928700"]
   slot15a["AudioClip slot 15<br/>0x928C00"]
   inst["new Hybrid/AudioClip instance<br/>0x10320 -> 0xF960 / 0xFB40"]
-  builder["0x27D070<br/>object initializer"]
+  builder["0x27D070<br/>TResampler constructor"]
   clsinit["class-ref wrapper group (candidate)<br/>0x92BDE0 / 0x92BD80"]
   prep["0x27D440<br/>buffer prepare (candidate)"]
   alloc["+0x108 buffer<br/>0x27D270 allocation"]
-  shift["+0x48 frame shift<br/>table[format]+channels-1<br/>loaded stereo 3 / empty 2"]
+  shift["+0x48 frame shift<br/>table[format]+channels-1<br/>loaded 2ch format 1 -> 3 (confirmed)<br/>empty 2 (candidate)"]
   aux["+0xF8 auxiliary object<br/>0x277F60 (candidate)"]
-  fmt["+0xF0 table 0xFE6F08<br/>entry role (candidate)"]
+  fmt["+0xF0 copy callback table 0xFE6F08<br/>24 slots confirmed"]
   render["AudioClip slot 13<br/>0x926B90 render bridge<br/>role candidate"]
-  bufmix["0x27EB90<br/>render dispatch/copy<br/>role candidate"]
+  bufmix["0x27EB90<br/>render dispatch/copy<br/>two-pass staging confirmed"]
   s16["0x27DFE0<br/>word-access copy<br/>read 0x27E07A / copy write 0x27E07F"]
   s32["0x27E1F0<br/>dword-access copy<br/>empty/default 2; read 0x27E288 / copy write 0x27E28C"]
-  s64["0x27E3F0<br/>qword-access copy<br/>candidate actual loaded 3; read 0x27E48C / copy write 0x27E490"]
+  s64["0x27E3F0<br/>qword-access copy<br/>loaded 2ch format 1, runtime-proven 4.8.2; read 0x27E48C / copy write 0x27E490"]
   slots["base slots 4-16<br/>6 ret, two 0.0, two 0, clear, mode, setup/cleanup"]
 
   base --> hybrid
@@ -94,7 +95,8 @@ flowchart LR
   hybrid --> entry
   entry --> rec
   hybrid --> sends
-  sends --> dest
+  chan -->|"0x9248AB / +0x330"| sample
+  sample -->|"0x5CE230 x5"| sends
   hybrid --> slot15h
   audio --> slot15a
   clsinit -->|"class ref"| slot15h
@@ -125,12 +127,13 @@ flowchart LR
   classDef confirmed fill:#d4edda,stroke:#2e7d32,color:#000
   classDef candidate fill:#fff3cd,stroke:#b26a00,color:#000
   classDef open fill:#f8d7da,stroke:#c62828,color:#000
-  class base,hybrid,gen,audio,auto,slot0,entry,rec,sends,slots,slot15h,slot15a,inst,alloc,s16,s32,s64 confirmed
-  class bind,handle,dest,buf,cfg,builder,clsinit,kind,prep,shift,aux,fmt,render,bufmix candidate
+  class base,hybrid,gen,audio,auto,slot0,entry,rec,sends,sample,slots,slot15h,slot15a,inst,alloc,s16,s32,s64 confirmed
+  class bind,handle,chan,buf,cfg,builder,clsinit,kind,prep,shift,aux,fmt,render,bufmix candidate
 ```
 
-The five sends are the strongest link to the mixer: five 0x24-byte records at
-`+0xA8`, each paired with an object at `[+0x0C]+0x170+i*0xA0`. The render path
+The five sends are the strongest link to the mixer: the `TChanWAVSample` at
+`+0x0C` owns five 0xA0-byte source records at `+0x170+i*0xA0`, and 0x5CE230
+copies each into the voice at `+0xA8+i*0x24`. The render path
 is now proven through the first sample copy: AudioClip slot 13 passes the
 `+0x2E8` buffer to 0x27EB90, which dispatches on `[buffer+0x48]` to
 0x27DFE0/0x27E1F0/0x27E3F0. The API names and the `+0xF0`/`+0xF8` roles remain
@@ -158,9 +161,11 @@ The loaded sample path derives `+0x48` as 3 for stereo. 0x87CAA0 sets format
 samples and keeps format 1 at 0x294E8E/0x294FB8. 0x27D440 then writes
 `[buffer+0x48]` at 0x27D47D, so the candidate actual first body is 0x27E3F0.
 The empty/default path 0x291EC0 uses 2 channels and format 0, giving 2 and
-selecting 0x27E1F0. AudioClip passes `[self+0x0C]` to 0x27DDA0, but that
-pointer is set outside the constructor, so the loaded body is candidate until
-a runtime trace proves the source identity.
+selecting 0x27E1F0. AudioClip passes `[self+0x0C]` to 0x27DDA0; a runtime trace proved this is
+the sample object (05 section 4.8.1), and the static class is `TChanWAVSample`
+(05 section 4.5.2); no live class ref was read. The object's base init is
+0x290030 inside 0x5CE5C0. The empty body
+is proven; the loaded format-1 body is still candidate.
 
 ## 3. Rust target
 
@@ -199,38 +204,45 @@ flowchart LR
 | Base slots 4-16 | confirmed | `dumps/mixvoice-base-and-init.disasm.txt` |
 | Hybrid/GenPlug constructor order | confirmed | same dump |
 | `0x927100` bind/register | candidate | call order and `+0x14` success test |
-| `+0x0C` channel pointer | candidate | Hybrid reads `+0x170` and `+0x214` |
+| `+0x0C` sample object | confirmed (static) | 0x9248AB sets it to `[[+0x260]+0x330]`; 0xBE4570 creates that object with class ref 0x5CE550 = `TChanWAVSample` (0x498 bytes, unit `Instruments`); 0x5CE5C0 fills five 0xA0 records at `+0x170`; 05 section 4.5.2 |
+| `TChanWAVSample` five sends | confirmed (static) | 0x170 + 5*0xA0 = 0x490, eight bytes before the instance end; 0x5CE0A0 initialises each record; 0x5CE230 copies six fields into the voice; `dumps/mixvoice-chan-sample.disasm.txt` |
+| `TChanWAVSample` live class ref | open | 4.8.1 read `[self+0x0C]` and the 0x290030 object, but not a class ref; the class identity comes from class ref 0x5CE550 in the static chain |
 | `+0x22C` voice kind | candidate | GenPlug sets 1; AutomationClip sets -1; Hybrid/AudioClip do not write it |
 | Slot 15 factory allocation | confirmed | classref -> 0x10320 -> VMT -0x30 (0xF960) -> 0x9410/0xFB40; 0x928728 replaces self |
-| `+0x2E8` store | instance write confirmed; object role candidate | 0x92873F / 0x928C3F write the new instance; 0x27D070 result |
-| `0x27D070` object initializer | candidate | initializes `+0x18`/+0x20/+0x28/+0x30, `+0xB0`, `+0xE0`, `+0x100` | 
+| `+0x2E8` store | instance write confirmed; object is `TResampler` | 0x92873F / 0x928C3F store the 0x27D070 result; the class ref 0x278980 comes from slot 0x2788B8 |
+| `0x27D070` TResampler constructor | confirmed | class ref slot 0x2788B8 -> 0x278980; 352 bytes, unit `DSP_Resample`; writes `+0x18`/`+0x20`/`+0x28`/`+0x30`, `+0xB0`, `+0xE0`, `+0x100`; six callers, all load 0x2788B8 |
 | `0x27D360` buffer setup | confirmed | 0x27D270 allocates `+0x108`; 0x27D360 sets `+0xE8`/`+0xF0`; read bodies have no sample access |
 | `+0xF8` auxiliary object | candidate | created by 0x277F60 when `+0x78` is non-null; vtable +0x20 before dispatch, +0x18 after the copy |
 | `+0xF8` ordering | confirmed | 0x27EE55/0x27EEBE call +0x20 before 0x27F880 dispatch; 0x926E27 calls +0x18 after 0x27EB90 returns |
-| `+0xF0` table entry | candidate | table 0xFE6F08, selected by mode and channel bytes; called at 0x27F8FC |
+| `+0xF0` table entry | confirmed | table 0xFE6F08, selected by mode and channel bytes; called at 0x27F61D/0x27F6DC (0x27EB90) and 0x27F8FC/0x27F98F (0x27F790) |
 | AudioClip slot 13 -> 0x27EB90 | confirmed call path; slot role candidate | 0x926C26 passes `[self+0x2E8]`, output pointer and global count |
-| `0x27EB90` format dispatch | confirmed | 0x27F880: `[buffer+0x48]` 1/2/other -> 0x27DFE0/0x27E1F0/0x27E3F0 |
+| `0x27EB90` format dispatch | confirmed | 0x27F880: `[buffer+0x48]` 1/2/other -> 0x27DFE0/0x27E1F0/0x27E3F0; the staging block and cache fill are in 0x27EF03-0x27F768 |
+| `+0xF0` callback selection | confirmed | 0x27D360: mode buckets 1/2/3, allocation mode capped at 0x200, index `bucket*4 + channels*2 + plane` with channels 1 or 2, shared table 0xFE6F08 (second base 0xFE6F68) |
+| `+0xF0` table entries | confirmed | 24/24 reachable slots are `.pdata` function starts in `.text`; buckets 1-2 never read `+0xE4`, bucket 3 does; the last slots q16/q17 at 0xFE6F88/0xFE6F90 overlap the second table's q4/q5 |
+| `+0xF8` stretch object | creation confirmed; vtable outside the image | 0x27D4F0 gates on `+0x78`, 0x277F60 returns a licensed time-stretch SDK object; +0x18/+0x20 are SDK methods |
+| Copy loop window | confirmed | 0x27DDA0 writes `+0x60`/`+0x68` as qwords from the source loop points (0x27DE90/0x27DEB8) and `+0x74` at 0x27DDBB; `+0x70` is the wrap counter; 0x27D200 derives the cached range |
+| Two-pass staging fill | confirmed | `+0xE4 == mode` at 0x27D281; pivot `+0x110` at 0x27D333; both passes cover `mode` frames and fill `2*mode` elements; cache refill at 0x27F53E-0x27F5DC |
+| Bucket-3 table contract | confirmed | All eight bucket-3 callbacks read `[+0x140]` and `[+0x148]` once; frame `k` pairs a stride-8 fraction with a stride-8 pointer from index 0 of each chunk. Pass 1 (fractions) writes four doubles per frame; pass 2 (pointers) reads them and writes one `f32` per frame per channel: 4 bytes mono, 8 bytes stereo. `+0x150` is `count4*0x40` scratch in two `count*0x20` halves. The second-table group uses a different window formula and one more call level. `05-mixer-voices.md` 4.10.1, `dumps/mixvoice-callback-tables.disasm.txt` |
+| Bucket-3 helper bodies | open | 0x279657 (fraction table) and 0x27969B (window bridge) call load-time pointers whose on-disk slots land in `.wd0`, which is not code |
 | First audio-sample access | confirmed | source reads word 0x27E07A, dword 0x27E288, qword 0x27E48C; source-data writes 0x27E07F/0x27E28C/0x27E490; silence writes 0x27E05B/0x27E2AF/0x27E46B |
-| Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` backward write ceiling (not proven equal to allocation end); negated index writes backwards |
-| `+0x48` loaded stereo | candidate | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3 |
-| First loaded copy body | candidate | `+0x48 == 3` -> 0x27E3F0; read 0x27E48C, write 0x27E490 |
+| Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` pivot; pass 1 writes backwards from it, pass 2 forwards from `+0x110 + 1`; the two passes fill `[+0x108, +0x108 + 2*mode)` |
+| `+0x48` loaded stereo | confirmed (runtime) | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3. Command-line render trace: a 2-channel format-1 AudioClip source; 0x27DDA0 wrote `+0x48 = 3` and 0x27EB90 read 3. `05-mixer-voices.md` 4.8.2, `dumps/mixvoice-format1-trace.txt` |
+| First loaded copy body | confirmed (runtime) | `+0x48 == 3` -> 0x27E3F0; read 0x27E48C, write 0x27E490. The qword body ran 200 times on the 2-channel format-1 render (the hook cap). `05-mixer-voices.md` 4.8.2, `dumps/mixvoice-format1-trace.txt` |
 | `+0x48` empty/default | candidate | 0x291EC0 calls 0x2903C0 with 2 channels, format 0; 0x27D47D stores 2 |
 | First empty/default body | candidate | `+0x48 == 2` -> 0x27E1F0; read 0x27E288, write 0x27E28C |
-| AudioClip source identity | open | 0x92908C reads `[self+0x0C]`; no static writer proves it is the 0x87CAA0-loaded object |
-| Audio sample copy path | branches confirmed; loaded body candidate | `05-mixer-voices.md` section 4.8, `dumps/mixvoice-render-samples.disasm.txt` |
+| AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
+| Audio sample copy path | confirmed | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. The 2-channel format-1 render ran 0x27E3F0 (4.8.2). `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records and copy selection done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 46 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record and the `TChanWAVSample` send-source decode done; voice state in progress | `crates/rustdaw-mixer`: 79 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
-1. Read the `+0xF0` callback target at 0x27F8FC and the `+0xF8` vtable +0x20/+0x18 bodies.
-2. Prove that AudioClip's `[self+0x0C]` is the object loaded through 0x87CAA0/0x294AD0, or capture its `+0x4C/+0x4D` at 0x27DDA0 runtime.
-3. Decode the 0x27EB90 rate/interpolation loop around the three copy bodies.
-4. Identify the class/role of the 0x27D070 object at `+0x2E8`.
-5. Follow `+0x0C` to the object that owns the five sends.
-6. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
-7. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+1. The two bucket-3 helpers are load-time pointers into `.wd0`; a runtime trace of 0x11D8BD0 and 0x11DB388 could name them. The `+0xF8` vtable bodies are SDK-owned and stay unreadable.
+2. Give the `TResampler` constructor doubles at `+0x18`/`+0x20`/`+0x28`/`+0x30` a role, or leave them unnamed.
+3. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
+4. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
+5. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
 ## 6. How to update this graph
 
@@ -277,3 +289,12 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Corrected the `+0xF8` order: vtable +0x20 runs before sample dispatch, +0x18 after the copy; relabelled `+0x110` as a backward write ceiling. |
 | 2026-12-10 | Traced the loaded sample path: 0x87CAA0/0x294AD0 keep format 1, so stereo `+0x48` is 3 and the candidate actual first body is 0x27E3F0; empty/default 2 selects 0x27E1F0. |
 | 2026-12-10 | Matched the README badges to the crate: layout, records and copy selection done; voice state and buffer geometry in progress. `MixVoice::route` now keeps all 0x30 bytes. |
+| 2026-12-10 | Decoded the per-frame copy body: backwards walk, range clamp to the first or last valid frame, zero pad only outside the range and the `[+0xE4]` frame count. Added `FrameCopy::pick`, `copy_frame` and `Buffer::copy_frame`. |
+| 2026-12-10 | Decoded the `+0xF0` bucket/index selection and the `+0xF8` stretch gate. Found that `+0xF8` is a licensed time-stretch SDK object, so its vtable bodies are outside the image. |
+| 2026-12-10 | Verified every `+0xF0` slot against the exception directory: 24/24 reachable slots are function starts, and the two table bases share one qword block. |
+| 2026-12-10 | Runtime trace proved the AudioClip source identity: `[self+0x0C]` is the 0x290030 sample object and the 0x27DDA0 source argument; 0x27D360 read `+0xF0 = 0x2799F0` for mode 12. |
+| 2026-12-10 | Decoded the 0x27EB90 staging, the second copy pass and the loop wrap. Corrected `+0x60`/`+0x68` to the loop window and `+0x74` to the loop flag; the model now fills the `2*mode` block. |
+| 2026-12-10 | Decoded the bucket-3 `+0xF0` table reads: one stride-8 fraction and one stride-8 pointer per frame from index 0, split over two passes, with `count4*0x40` scratch. Corrected the 0x27F8FC call to the separate function 0x27F790 and added the table contract to the model. |
+| 2026-12-10 | Identified the `+0x2E8` object as a `TResampler` (class ref 0x278980, 352 bytes, unit `DSP_Resample`, parent `TElastiqueResampleSourceInputProvider`). 0x27D070 is its constructor; all six callers load `[0x2788B8]`. Added the class record and constructor defaults to the model. |
+| 2026-12-10 | Followed `+0x0C` to `[[+0x260]+0x330]` and identified the object as `TChanWAVSample` (class ref 0x5CE550, 0x498 bytes, unit `Instruments`, parent `TWAVSample`). 0xBE4570 creates it; 0x5CE5C0 fills five 0xA0-byte send sources at `+0x170`, which 0x5CE230 copies into the voice. Added the class record and send-source view to the model. |
+| 2026-12-10 | Ran a command-line render of a project with a 2-channel format-1 AudioClip source: 0x2903C0 set 2/1, 0x27DDA0 wrote `+0x48 = 3`, 0x27EB90 returned to 0x926C2B and 0x27E3F0 ran 200 times (the hook cap). Promoted the loaded shift and first loaded body to confirmed; added the trace dump and the 79th test. |

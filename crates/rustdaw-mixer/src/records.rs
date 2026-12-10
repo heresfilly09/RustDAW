@@ -33,6 +33,26 @@ pub struct SendSource {
 }
 
 impl SendSource {
+    /// Read the six fields that `0x5CE230` uses from one `0xA0` record.
+    ///
+    /// The records live at `TChanWAVSample + 0x170 + i*0xA0`; the base and
+    /// stride are in `crate::chan_sample`. Missing bytes return `None`.
+    pub fn from_record(record: &[u8]) -> Option<Self> {
+        let word = |offset: usize| -> Option<u32> {
+            Some(u32::from_le_bytes(
+                record.get(offset..offset + 4)?.try_into().ok()?,
+            ))
+        };
+        Some(Self {
+            flags: *record.first()?,
+            gate: word(0x04)? as i32,
+            selector: word(0x0C)? as i32,
+            active: word(0x58)? as i32,
+            mode: word(0x5C)? as i32,
+            position: word(0x60)?,
+        })
+    }
+
     /// A source that produces a zero-gain state-1 record.
     pub const fn silent() -> Self {
         Self {

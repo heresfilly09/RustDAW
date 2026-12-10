@@ -1,0 +1,227 @@
+; TChanWAVSample at voice +0x0C
+; Reference: reference-engine.dll (scrubbed name)
+; Sections: docs/re-notes/05-mixer-voices.md 4.2, 4.3, 4.5.2, 6, 7
+;
+; All addresses are RVAs. The image base is not part of these excerpts.
+
+; ---------------------------------------------------------------------------
+; 0x924820: voice setup copies the channel and its sample object
+; ---------------------------------------------------------------------------
+0x00924863  48 8b 40 14             mov rax, qword ptr [rax + 0x14]
+0x00924867  48 8b 4d 20             mov rcx, qword ptr [rbp + 0x20]
+0x0092486b  48 89 81 60 02 00 00    mov qword ptr [rcx + 0x260], rax
+0x00924872  48 8b 45 28             mov rax, qword ptr [rbp + 0x28]
+0x00924876  8b 00                   mov eax, dword ptr [rax]
+0x00924878  48 8b 4d 20             mov rcx, qword ptr [rbp + 0x20]
+0x0092487c  89 81 70 02 00 00       mov dword ptr [rcx + 0x270], eax
+0x00924882  8b 45 30                mov eax, dword ptr [rbp + 0x30]
+0x00924885  89 81 74 02 00 00       mov dword ptr [rcx + 0x274], eax
+0x0092488b  48 8b 45 28             mov rax, qword ptr [rbp + 0x28]
+0x0092488f  8b 40 20                mov eax, dword ptr [rax + 0x20]
+0x00924892  48 8b 4d 20             mov rcx, qword ptr [rbp + 0x20]
+0x00924896  89 41 1c                mov dword ptr [rcx + 0x1c], eax
+0x00924899  48 8b 81 60 02 00 00    mov rax, qword ptr [rcx + 0x260]
+0x009248a0  48 8b 80 30 03 00 00    mov rax, qword ptr [rax + 0x330]
+0x009248a7  48 8b 4d 20             mov rcx, qword ptr [rbp + 0x20]
+0x009248ab  48 89 41 0c             mov qword ptr [rcx + 0xc], rax
+
+; ---------------------------------------------------------------------------
+; 0xBE4570: channel init replaces [channel+0x330] with a new object
+; ---------------------------------------------------------------------------
+0x00be45a1  48 8b 88 30 03 00 00    mov rcx, qword ptr [rax + 0x330]
+0x00be45a8  e8 c9 19 c0 00          call 0x1be5f76   ; gate to 0xFAA0
+0x00be45ad  48 8b 0d d4 9e 9e ff    mov rcx, qword ptr [rip - 0x61612c] ; class ref 0x5CE550
+0x00be45b4  b2 01                   mov dl, 1
+0x00be45b6  e8 c2 19 c0 00          call 0x1be5f7d   ; gate to 0x5CE5C0
+0x00be45bb  48 8b 4d 20             mov rcx, qword ptr [rbp + 0x20]
+0x00be45bf  48 89 81 30 03 00 00    mov qword ptr [rcx + 0x330], rax
+
+; ---------------------------------------------------------------------------
+; 0x5CE5C0: TChanWAVSample constructor
+; ---------------------------------------------------------------------------
+0x005ce5c0  55                      push rbp
+0x005ce5c1  53                      push rbx
+0x005ce5c2  48 83 ec 48             sub rsp, 0x48
+0x005ce5c6  48 8b ec                mov rbp, rsp
+0x005ce5c9  48 89 6d 28             mov qword ptr [rbp + 0x28], rbp
+0x005ce5cd  48 89 4d 60             mov qword ptr [rbp + 0x60], rcx
+0x005ce5d1  88 55 68                mov byte ptr [rbp + 0x68], dl
+0x005ce5d4  80 7d 68 00             cmp byte ptr [rbp + 0x68], 0
+0x005ce5d8  74 12                   je 0x9ce5ec
+0x005ce5da  48 8b 4d 60             mov rcx, qword ptr [rbp + 0x60]
+0x005ce5de  48 0f b6 55 68          movzx rdx, byte ptr [rbp + 0x68]
+0x005ce5e3  e8 20 c2 16 01          call 0x1b3a808   ; gate to 0x10320
+0x005ce5e8  48 89 45 60             mov qword ptr [rbp + 0x60], rax
+0x005ce5ec  90                      nop
+0x005ce5ed  48 8b 4d 60             mov rcx, qword ptr [rbp + 0x60]
+0x005ce5f1  33 d2                   xor edx, edx
+0x005ce5f3  e8 17 c2 16 01          call 0x1b3a80f   ; gate to 0x290030
+0x005ce5f8  c7 45 3c 00 00 00 00    mov dword ptr [rbp + 0x3c], 0
+0x005ce5ff  48 8b 45 60             mov rax, qword ptr [rbp + 0x60]
+0x005ce603  48 63 4d 3c             movsxd rcx, dword ptr [rbp + 0x3c]
+0x005ce607  48 c1 e1 02             shl rcx, 2
+0x005ce60b  48 8d 0c 89             lea rcx, [rcx + rcx*4]
+0x005ce60f  48 8d 8c c8 70 01 00 00 lea rcx, [rax + rcx*8 + 0x170]
+0x005ce617  e8 fa c1 16 01          call 0x1b3a816   ; gate to 0x5CE0A0
+0x005ce61c  83 45 3c 01             add dword ptr [rbp + 0x3c], 1
+0x005ce620  83 7d 3c 05             cmp dword ptr [rbp + 0x3c], 5
+0x005ce624  75 d9                   jne 0x9ce5ff
+0x005ce626  90                      nop
+0x005ce627  48 8b 45 60             mov rax, qword ptr [rbp + 0x60]
+0x005ce62b  48 8d 80 10 02 00 00    lea rax, [rax + 0x210]
+0x005ce632  48 89 45 30             mov qword ptr [rbp + 0x30], rax
+0x005ce636  48 8b 45 30             mov rax, qword ptr [rbp + 0x30]
+0x005ce63a  48 0f b6 00             movzx rax, byte ptr [rax]
+0x005ce63e  48 8b 4d 30             mov rcx, qword ptr [rbp + 0x30]
+0x005ce642  0a 05 88 00 00 00       or al, byte ptr [rip + 0x88]
+0x005ce648  88 01                   mov byte ptr [rcx], al
+0x005ce64a  48 8b 45 30             mov rax, qword ptr [rbp + 0x30]
+0x005ce64e  c7 40 40 9b ff ff ff    mov dword ptr [rax + 0x40], 0xffffff9b
+0x005ce655  48 8b 45 60             mov rax, qword ptr [rbp + 0x60]
+0x005ce659  48 8d 88 10 02 00 00    lea rcx, [rax + 0x210]
+0x005ce660  e8 b8 c1 16 01          call 0x1b3a81d   ; gate to 0x5CDE60
+
+; ---------------------------------------------------------------------------
+; 0x5CE0A0: one 0xA0-byte send record
+; ---------------------------------------------------------------------------
+0x005ce0a0  48 83 ec 28             sub rsp, 0x28
+0x005ce0a4  48 0f b6 05 8c 00 00 00 movzx rax, byte ptr [rip + 0x8c]
+0x005ce0ac  88 01                   mov byte ptr [rcx], al
+0x005ce0ae  c7 41 04 00 00 00 00    mov dword ptr [rcx + 4], 0
+0x005ce0b5  c7 41 08 64 00 00 00    mov dword ptr [rcx + 8], 0x64
+0x005ce0bc  c7 41 0c 20 4e 00 00    mov dword ptr [rcx + 0xc], 0x4e20
+0x005ce0c3  c7 41 10 20 4e 00 00    mov dword ptr [rcx + 0x10], 0x4e20
+0x005ce0ca  c7 41 14 30 75 00 00    mov dword ptr [rcx + 0x14], 0x7530
+0x005ce0d1  c7 41 18 32 00 00 00    mov dword ptr [rcx + 0x18], 0x32
+0x005ce0d8  c7 41 1c 20 4e 00 00    mov dword ptr [rcx + 0x1c], 0x4e20
+0x005ce0df  c7 41 20 00 00 00 00    mov dword ptr [rcx + 0x20], 0
+0x005ce0e6  ba 03 00 00 00          mov edx, 3
+0x005ce0eb  48 8d 41 38             lea rax, [rcx + 0x38]
+0x005ce0ef  c7 00 00 00 00 00       mov dword ptr [rax], 0
+0x005ce0f5  48 83 c0 04             add rax, 4
+0x005ce0f9  83 ea 01                sub edx, 1
+0x005ce0fc  85 d2                   test edx, edx
+0x005ce0fe  75 ef                   jne 0x9ce0ef
+0x005ce100  90                      nop
+0x005ce101  c7 41 24 64 00 00 00    mov dword ptr [rcx + 0x24], 0x64
+0x005ce108  c7 41 28 20 4e 00 00    mov dword ptr [rcx + 0x28], 0x4e20
+0x005ce10f  c7 41 2c 00 00 00 00    mov dword ptr [rcx + 0x2c], 0
+0x005ce116  c7 41 30 b6 80 00 00    mov dword ptr [rcx + 0x30], 0x80b6
+0x005ce11d  c7 41 34 00 00 00 00    mov dword ptr [rcx + 0x34], 0
+0x005ce124  c7 41 78 00 00 00 00    mov dword ptr [rcx + 0x78], 0
+0x005ce12b  e8 30 fd ff ff          call 0x9cde60
+
+; ---------------------------------------------------------------------------
+; 0x928810: Hybrid copies the five source records
+; ---------------------------------------------------------------------------
+0x00928925  48 8b 43 0c             mov rax, qword ptr [rbx + 0xc]
+0x00928929  4c 8d a8 70 01 00 00    lea r13, [rax + 0x170]
+0x00928930  33 ff                   xor edi, edi
+0x00928932  48 63 c7                movsxd rax, edi
+0x00928935  48 8b c8                mov rcx, rax
+0x00928938  48 8d 0c c9             lea rcx, [rcx + rcx*8]
+0x0092893c  48 8d 8c 8b a8 00 00 00 lea rcx, [rbx + rcx*4 + 0xa8]
+0x00928944  48 c1 e0 02             shl rax, 2
+0x00928948  48 8d 04 80             lea rax, [rax + rax*4]
+0x0092894c  49 8d 54 c5 00          lea rdx, [r13 + rax*8]
+0x00928951  e8 bd aa e6 00          call 0x1b93413   ; gate to 0x5CE230
+0x00928956  83 c7 01                add edi, 1
+0x00928959  83 ff 05                cmp edi, 5
+0x0092895c  75 d4                   jne 0x928932
+0x0092895e  90                      nop
+0x0092895f  83 bb 28 02 00 00 00    cmp dword ptr [rbx + 0x228], 0
+0x00928966  75 1d                   jne 0x928985
+0x00928968  41 83 bd a4 00 00 00 00 cmp dword ptr [r13 + 0xa4], 0
+0x00928970  75 13                   jne 0x928985
+0x00928972  83 bb cc 01 00 00 00    cmp dword ptr [rbx + 0x1cc], 0
+0x00928979  75 0a                   jne 0x928985
+0x0092897b  c7 83 74 02 00 00 fe ff ff 7f mov dword ptr [rbx + 0x274], 0x7ffffffe
+
+; ---------------------------------------------------------------------------
+; 0x5CE230: copy fields from one source record
+; ---------------------------------------------------------------------------
+0x005ce230  c7 01 00 00 00 00       mov dword ptr [rcx], 0
+0x005ce236  83 7a 58 00             cmp dword ptr [rdx + 0x58], 0
+0x005ce23a  7e 16                   jle 0x9ce252
+0x005ce23c  83 7a 04 00             cmp dword ptr [rdx + 4], 0
+0x005ce240  74 10                   je 0x9ce252
+0x005ce242  c7 41 0c 00 00 00 00    mov dword ptr [rcx + 0xc], 0
+0x005ce249  c7 41 10 00 00 00 00    mov dword ptr [rcx + 0x10], 0
+0x005ce250  eb 47                   jmp 0x9ce299
+0x005ce252  c7 41 0c 01 00 00 00    mov dword ptr [rcx + 0xc], 1
+0x005ce259  48 0f b6 02             movzx rax, byte ptr [rdx]
+0x005ce25d  a8 04                   test al, 4
+0x005ce25f  74 06                   je 0x9ce267
+0x005ce261  83 7a 04 00             cmp dword ptr [rdx + 4], 0
+0x005ce265  74 0c                   je 0x9ce273
+0x005ce267  83 7a 04 00             cmp dword ptr [rdx + 4], 0
+0x005ce26b  74 25                   je 0x9ce292
+0x005ce26d  83 7a 0c 64             cmp dword ptr [rdx + 0xc], 0x64
+0x005ce271  75 1f                   jne 0x9ce292
+0x005ce273  c7 41 10 00 00 80 3f    mov dword ptr [rcx + 0x10], 0x3f800000
+0x005ce27a  83 7a 5c 00             cmp dword ptr [rdx + 0x5c], 0
+
+; ---------------------------------------------------------------------------
+; Class record: TChanWAVSample
+; ---------------------------------------------------------------------------
+; class ref       0x5CE550
+; class-ref slot  0x5CE488 -> 0x9CE550 (VA)
+; instance size   0x498 (1176 bytes)
+; unit            Instruments
+; parent          TWAVSample, class ref 0x28FED8
+; virtual slots   0x290400, 0x291550, 0x5CE860
+; constructor     0x5CE5C0
+; type info       0x5CE588
+;
+; Five records: 0x170 + i*0xA0 for i = 0..4
+; Last record end: 0x490; instance end: 0x498; tail: 8 bytes.
+; +0x210 is record 1; the constructor's post-loop init writes record 1
+; +0x40 = -101 and calls 0x5CDE60.
+
+; ---------------------------------------------------------------------------
+; rtti_map output for TChanWAVSample
+; ---------------------------------------------------------------------------
+; class TChanWAVSample
+;   class ref       0x5ce550
+;   instance size   1176
+;   parent          TWAVSample
+;   unit            Instruments
+;   published props 0
+;   type info       0x5ce588
+;   virtual slots   3
+;   slots           0x290400, 0x291550, 0x5ce860
+;
+; ---------------------------------------------------------------------------
+; read-class.py output for global slot 0x5CE488
+; ---------------------------------------------------------------------------
+; global slot 0x5ce488 value=0x9ce550 class_ref=0x5ce550
+; name      TChanWAVSample
+; size      1176
+; parent    0x28fed8 TWAVSample
+; typeinfo  (7, 'TChanWAVSample', 'Instruments')
+; slots     ['0x290400', '0x291550', '0x5ce860']
+;    -200: 0x00000000009ce550
+;    -192: 0x0000000000000000
+;    -184: 0x0000000000000000
+;    -176: 0x0000000000000000
+;    -168: 0x00000000009ce588
+;    -160: 0x0000000000000000
+;    -152: 0x00000000009ce568
+;    -144: 0x0000000000000000
+;    -136: 0x00000000009ce56e
+;    -128: 0x0000000000000498
+;    -120: 0x000000000068fe10
+;    -112: 0x000000000040fcd0
+;    -104: 0x000000000040fce0
+;     -96: 0x0000000000410040
+;     -88: 0x0000000000410030
+;     -80: 0x0000000000410070
+;     -72: 0x0000000000410080
+;     -64: 0x0000000000410090
+;     -56: 0x0000000000410060
+;     -48: 0x000000000040f960
+;     -40: 0x000000000040f990
+;     -32: 0x00000000009ce6e0
+;     -24: 0x000000000040f9b0
+;     -16: 0x000000000040f9c0
+;      -8: 0x000000000040f9d0
