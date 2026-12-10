@@ -6,7 +6,7 @@ VMTs with name, instance size, ancestor, unit and virtual-slot pointers.
 ## 1. Why the first attempt found nothing
 
 The reader started with the Win32 header constants (`SelfPtr` at −88, `ClassName` at −24).
-That layout does not exist in this module: `FLEngine_x64.dll` is Win64, and the header is
+That layout does not exist in this module: `reference-engine.dll` is Win64, and the header is
 200 bytes long, not 88. A second error was the pointer encoding: the image base is
 0x400000 and stored pointers are **preferred-base VAs** (`RVA + 0x400000`), not bare RVAs.
 The loader relocates them at load time.
@@ -61,7 +61,7 @@ lookup, so the class and its subsystem come from one record.
 
 ## 4. Results
 
-`python3 tools/rtti_map.py reference/FLEngine_x64.dll` prints the full table; the checked
+`python3 tools/rtti_map.py reference/reference-engine.dll` prints the full table; the checked
 copy is `dumps/rtti-classes.txt`.
 
 | Measure | Value |
@@ -99,24 +99,24 @@ Examples read from the dump:
 | `TPluginModule` | `0x8f3988` | 64 | 1 | `Mixer.Modules` |
 | `TChannelModule` | `0x8f3c00` | 80 | 1 | `Mixer.Modules` |
 | `TPluginRackModule` | `0x8f3ab0` | 112 | 1 | `Mixer.Modules` |
-| `TFruityPlugHost` | `0x3b6410` | 264 | 46 | `FP_PlugClass` |
+| `TPluginHost` | `0x3b6410` | 264 | 46 | `FP_PlugClass` |
 | `TPluginScanner` | `0x775170` | 296 | 6 | `Plugin.Scanner` |
 | `TPluginFormatVST2` | `0x6cc598` | 48 | 15 | `Plugin.Formats.VST` |
 | `TCustomVirtualStringTree` | `0x5e88d8` | 3,840 | 297 | `VirtualTrees` |
 | `TChannelSample` | `0x697468` | 208 | 0 | `il.ChannelSample` |
 | `TPLArrangement` | `0xedf428` | 138,400 | 0 | `NewPlayList` |
-| `TFruityLoopsMainForm` | `0xd620d0` | 13,632 | 110 | `TechUnit` |
+| `TMainForm` | `0xd620d0` | 13,632 | 110 | `TechUnit` |
 | `TDataBrowserTree` | `0x644b88` | 3,904 | 291 | `DataBrowser.Controls.Tree` |
 
 The slot value is an RVA into `.text`, so a class reference leads straight to code:
-`tools/disasm_at.py reference/FLEngine_x64.dll --rva <slot> --follow` disassembles it.
+`tools/disasm_at.py reference/reference-engine.dll --rva <slot> --follow` disassembles it.
 
 ## 5. Method table and limits
 
 `vmtMethodTable` (−152) has at least two shapes. 1,368 classes point at a header with a
 `u32`, a `u16`, the class name and then a pointer to the `TTypeInfo` from §3. The other 2,136
 use a different layout; `TObject`, `Exception` and `TMultiWaitEvent` point at a `u16` count
-followed by method entries. Form classes such as `TFruityLoopsMainForm` carry named published methods with code
+followed by method entries. Form classes such as `TMainForm` carry named published methods with code
 addresses, for example `AddToPDBMenuClick` and `MLParam_HumanizeMenuClick`. The entry
 encoding is not the documented `Count/Size/Address/Name` layout in either shape, so this
 note does **not** claim a published-method map. The virtual-slot count comes from the slot
@@ -135,7 +135,7 @@ Other limits:
 ## 6. Reproduce
 
 ```bash
-python3 tools/rtti_map.py reference/FLEngine_x64.dll > docs/re-notes/dumps/rtti-classes.txt
-.venv/bin/python tools/rtti_map.py reference/FLEngine_x64.dll --class TMixVoice
-.venv/bin/python tools/rtti_map.py reference/FLEngine_x64.dll --unit Mixer.Voices
+python3 tools/rtti_map.py reference/reference-engine.dll > docs/re-notes/dumps/rtti-classes.txt
+.venv/bin/python tools/rtti_map.py reference/reference-engine.dll --class TMixVoice
+.venv/bin/python tools/rtti_map.py reference/reference-engine.dll --unit Mixer.Voices
 ```

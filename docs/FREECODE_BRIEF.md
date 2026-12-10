@@ -17,7 +17,7 @@ For every component:
 3. **Transliterate to Rust** — port the decompiled logic directly into Rust. Same algorithm, same field layout, same constants, same edge-case handling. The decompiled code IS the base — you are translating it, not rewriting from scratch. Use Rust idioms where they fit (enums, traits, ownership) but preserve the logic flow.
 4. **Verify** — test that your implementation matches the reference's behavior for the same inputs. Byte-level accuracy where possible.
 
-The reference binary to analyze: `FLEngine_x64.dll` and related binaries in the installation directory. Use `reverse-engineer-anything` skill, borer `load_binary`, REA `open_binary`, and craft-anything for investigation tracking.
+The reference binary to analyze: `reference-engine.dll` and related binaries in the installation directory. Use `reverse-engineer-anything` skill, borer `load_binary`, REA `open_binary`, and craft-anything for investigation tracking.
 
 ## What To RE And Copy
 

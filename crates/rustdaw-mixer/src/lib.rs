@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
-//! Safe Rust model of the `Mixer.Voices` subsystem in `FLEngine_x64.dll`.
+//! Safe Rust model of the `Mixer.Voices` subsystem in `reference-engine.dll`.
 //!
-//! The reference is FL Studio 26.1.0.5530 (x64 Delphi). The model keeps the
+//! The reference is the reference DAW (x64 Delphi). The model keeps the
 //! documented field offsets, class sizes, virtual-slot indices and constants.
 //! It does not call the reference module. RVAs are evidence labels only.
 //!

@@ -1,28 +1,22 @@
 # reference/
 
-The reference module lives here for analysis. This folder is committed on purpose, so the
-repository **must stay private** — `FLEngine_x64.dll` is third-party code and publishing it
-would be distribution.
+This folder holds reference binaries for local analysis only. **Nothing in this folder is tracked by git.**
 
-Rule: if this repository ever goes public, remove `reference/*.dll` from the working tree and
-from history first.
+Place the reference engine DLL and any additional binaries here for RE work. The tools in `tools/` expect them at these paths.
 
-## What is in here
+## Expected files
 
-| Field | Value |
-|-------|-------|
-| File | `FLEngine_x64.dll` |
-| Product | FL Studio 26.1.0.5530 (Image-Line) |
-| Size | 26,907,128 bytes |
-| MD5 | `60a4e5191250b2f4dbaf33c1bc11ca7b` |
-| Compiler | Delphi / Object Pascal, x64 |
-
-Findings: `docs/re-notes/00-triage.md` and `docs/re-notes/01-module-shell.md`.
+| File | Description |
+|------|-------------|
+| `reference-engine.dll` | The reference DAW engine module (x64 Delphi) |
+| `reference-host.exe` | The reference DAW host executable |
+| `Plugins/` | Built-in plugin DLLs |
+| `VST2/` | VSTi bridge DLLs |
 
 ## Re-run the triage
 
 ```
-python tools/pe_triage.py reference/FLEngine_x64.dll > docs/re-notes/dumps/engine.triage.txt
-.venv/bin/python tools/disasm_at.py reference/FLEngine_x64.dll --rva 0xf729d0 \
-    > docs/re-notes/dumps/export-createfruityinstance.disasm.txt
+python tools/pe_triage.py reference/reference-engine.dll > docs/re-notes/dumps/engine.triage.txt
 ```
+
+Findings: `docs/re-notes/00-triage.md` and `docs/re-notes/01-module-shell.md`.

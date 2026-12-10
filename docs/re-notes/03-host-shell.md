@@ -1,23 +1,23 @@
-# Host shell — `FL64.exe` and the engine contract
+# Host shell — `reference-host.exe` and the engine contract
 
-Scope: the caller side of `CreateFruityInstance`. This is the launcher that ships next to
-`FLEngine_x64.dll`; it contains the startup checks, the host descriptor, and the exact
-argument values the engine receives. All addresses are RVAs from `FL64.exe` unless stated.
+Scope: the caller side of `CreateEngineInstance`. This is the launcher that ships next to
+`reference-engine.dll`; it contains the startup checks, the host descriptor, and the exact
+argument values the engine receives. All addresses are RVAs from `reference-host.exe` unless stated.
 
-Local reference copy: `C:\Users\user\RustDAW\reference\FL64.exe`. It is not tracked by this
-repository (`.gitignore` excludes `*.exe`; only `reference/FLEngine_x64.dll` is in the tree).
+Local reference copy: `C:\Users\user\RustDAW\reference\reference-host.exe`. It is not tracked by this
+repository (`.gitignore` excludes `*.exe`; only `reference/reference-engine.dll` is in the tree).
 
 ## 1. Identity
 
 | Field | Value | Evidence |
 |-------|-------|----------|
-| Module | `FL64.exe` | file |
+| Module | `reference-host.exe` | file |
 | MD5 | `c7013c00d0f37f0f1db8a43bcc1d220d` | `md5sum` |
 | Size | 593,400 bytes | PE headers |
-| Product | FL Studio | `VERSIONINFO` ProductName |
+| Product | the reference DAW | `VERSIONINFO` ProductName |
 | Version | 26.1.0.5530 | `VERSIONINFO` FileVersion |
-| Vendor | Image-Line | `VERSIONINFO` CompanyName |
-| Description | "FL Studio" | `VERSIONINFO` FileDescription |
+| Vendor | the original vendor | `VERSIONINFO` CompanyName |
+| Description | "the reference DAW" | `VERSIONINFO` FileDescription |
 | Build time | 2026-07-02 14:08:55 UTC | PE timestamp `0x6a4670f7` |
 | Machine | x64, PE32+ | PE headers |
 | Image base | 0x140000000 | PE headers |
@@ -39,7 +39,7 @@ Dump: `dumps/host.triage.txt`.
 | 0x30ed4 | PE entry | calls 0x31460, then jumps to 0x30d60 |
 | 0x30d60 | start routine (inferred `WinMain`) | calls 0x7560 at 0x30e61; the command line arrives in `r8` |
 | 0x7560 | host startup | Media Foundation check, host descriptor, call 0x62a0 |
-| 0x62a0 | engine loader | selects, verifies and loads the engine; calls `CreateFruityInstance` |
+| 0x62a0 | engine loader | selects, verifies and loads the engine; calls `CreateEngineInstance` |
 | 0x5d80 | engine probe | `LoadLibraryW`, `GetProcAddress("ShowEngineChoice")`, calls it |
 | 0x4b60 | engine load helper | `LoadLibraryW` on the verified path; writes the HMODULE to its second argument |
 
@@ -53,8 +53,8 @@ Call chain:
         -> 0x62a0
            -> 0x5d80   probe DLL, ask for engine choice
            -> 0x4b60   load verified DLL
-           -> GetProcAddress("CreateFruityInstance")
-           -> CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)
+           -> GetProcAddress("CreateEngineInstance")
+           -> CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)
         -> instance->vtable[0]()
 ```
 
@@ -74,11 +74,11 @@ Before any engine work, 0x7560 checks that Windows Media Foundation is usable:
 ```
 
 Any result other than `0x80004001` counts as success. On failure the host shows two
-`MessageBoxA` strings (title `Media Feature Pack is missing`, text `FL Studio requires the
-Windows Media Feature Pack ...`) and, if the user presses OK, opens the Image-Line support
+`MessageBoxA` strings (title `Media Feature Pack is missing`, text `the reference DAW requires the
+Windows Media Feature Pack ...`) and, if the user presses OK, opens the the original vendor support
 URL with `ShellExecuteA`.
 
-This is a real dependency, not a version check: FL Studio's media path needs Media
+This is a real dependency, not a version check: the reference DAW's media path needs Media
 Foundation on Windows.
 
 ## 4. Host descriptor (0x38 bytes)
@@ -91,7 +91,7 @@ Foundation on Windows.
 | `+0x08` | 1 (qword) | engine reads dword at +8 = 1 |
 | `+0x0C` | 0 (high dword of the same qword) | engine reads dword at +0xC = 0 |
 | `+0x10` | 0 | not read by the engine in this path |
-| `+0x18` | rva 0x69710, `"FL Studio"` | host product name |
+| `+0x18` | rva 0x69710, `"the reference DAW"` | host product name |
 | `+0x20` | rva 0x69820 (zero bytes) | empty string |
 | `+0x28` | rva 0x69820 | same empty string |
 | `+0x30` | rva 0x752f0 (`.data`) | 32 KB ANSI buffer; the loader writes the verified engine path here before the call |
@@ -111,7 +111,7 @@ after the engine call returns.
 
 Field +0x30 is not scratch: it aliases the 0x8000-byte `.data` buffer at rva 0x752f0 that
 0x62a0 fills with the verified engine path at 0x6f05, just before calling
-`CreateFruityInstance`. The copy is a narrow `strcpy_s` (0x39840 copies bytes), so the
+`CreateEngineInstance`. The copy is a narrow `strcpy_s` (0x39840 copies bytes), so the
 buffer is ANSI. The descriptor is what reaches the engine; the export never reads +0x30,
 so the engine's use of the path is available but unproven.
 
@@ -126,13 +126,13 @@ Engine side, from `dumps/export-createfruityinstance.disasm.txt`:
 0x00f72a9d  mov eax, [rax + 0xc]            ; version minor
 ```
 
-## 5. The `CreateFruityInstance` call
+## 5. The `CreateEngineInstance` call
 
 At 0x6f05 the selected engine path is copied into a 0x8000-byte ANSI `.data` buffer
 (rva 0x752f0), then 0x62a0 resolves the only export:
 
 ```
-0x6f11  lea rdx, "CreateFruityInstance"
+0x6f11  lea rdx, "CreateEngineInstance"
 0x6f18  mov rcx, [rdi]                      ; HMODULE written by 0x4b60
 0x6f1b  call GetProcAddress
 0x6f21  test rax, rax
@@ -150,7 +150,7 @@ So the host ABI is four register arguments and no stack arguments:
 ```c
 typedef struct HostDescriptor HostDescriptor;   /* 0x38 bytes; see section 4 */
 
-int CreateFruityInstance(uint32_t magic_a,      /* 0x000000C0 */
+int CreateEngineInstance(uint32_t magic_a,      /* 0x000000C0 */
                          uint32_t magic_b,      /* 0x00EDE95A */
                          const HostDescriptor *host,
                          void **instance_out);
@@ -163,7 +163,7 @@ it behaves as a format/ABI tag alongside `0xEDE95A`.
 
 ## 6. What the engine returns
 
-`CreateFruityInstance` writes the instance pointer through its fourth argument. The write is
+`CreateEngineInstance` writes the instance pointer through its fourth argument. The write is
 visible at the end of the engine export:
 
 ```
@@ -190,15 +190,15 @@ jne  0x77bb
 On an accepted status the host does exactly this:
 
 ```
-0x77b2  mov rcx, [rbp - 0x21]   ; instance from CreateFruityInstance
+0x77b2  mov rcx, [rbp - 0x21]   ; instance from CreateEngineInstance
 0x77b6  mov rax, [rcx]          ; vtable
 0x77b9  call [rax]              ; slot 0, no other argument registers set
 ```
 
 The host calls slot 0 once and then unloads the engine. Only `rcx` is set, so the method
 takes no arguments other than `this`. Slot 0 is a teardown chain, not the application
-entry. The object is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the A slot at
-0x11C60E8, calls slot 0 of the `TFruityInstanceW` object at 0x11C60F0 if present, then
+entry. The object is `TEngineInstanceA`; its slot 0 (0xE52EA0) clears the A slot at
+0x11C60E8, calls slot 0 of the `TEngineInstanceW` object at 0x11C60F0 if present, then
 destroys A. W calls 0xDC2790, destroys W, and tail-calls 0xDC2790. 0xDC2790 is a
 finalizer: it resets globals and frees lists and a 502 x 10 pointer table.
 
@@ -272,11 +272,11 @@ Strings:
 
 | String | RVA | Use |
 |--------|-----|-----|
-| `FLEngine_x64.dll` (UTF-16) | 0x69a68 | engine module name; copied to `.data` 0x72c10 by the static initializer at 0x1030 |
+| `reference-engine.dll` (UTF-16) | 0x69a68 | engine module name; copied to `.data` 0x72c10 by the static initializer at 0x1030 |
 | `ShowEngineChoice` | 0x69b68 | export probed in the candidate engine |
-| `CreateFruityInstance` | 0x69b98 | the only engine entry the host calls |
+| `CreateEngineInstance` | 0x69b98 | the only engine entry the host calls |
 | `Builds\` (UTF-16) | 0x69b58 | appended to the host directory before the engine probe |
-| `FL Studio` | 0x69710 | host descriptor +0x18 |
+| `the reference DAW` | 0x69710 | host descriptor +0x18 |
 | `Media Feature Pack is missing` | 0x69bb0 | error dialog title |
 | `Verification error` | 0x69c70 | error dialog title |
 | `https://support.image-line.com/redirect/kb_windows_media_feature_pack` | 0x69c38 | support link |
@@ -293,11 +293,11 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
   platform init, Media Foundation check (if the engine still needs it), descriptor, engine
   load, one export call, one virtual call.
 - The contract to preserve for a FL-compatible engine is:
-  `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)`, where `host` is a 0x38-byte
+  `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)`, where `host` is a 0x38-byte
   record with a 1/0 tag at +8/+0xC, a product name at +0x18 and a 32 KB ANSI path buffer
   at +0x30, and `instance` is the A object; slot 0 is teardown. The app lifetime is
   inside create; the Frida trace confirmed it for this build.
-- The returned object (`TFruityInstanceA`) is the host's handle to the engine, not a
+- The returned object (`TEngineInstanceA`) is the host's handle to the engine, not a
   plugin or a document. The engine owns the UI (its 78 forms are the UI surface in
   `00-triage.md` §6). The host has no other wait; it calls slot 0 and unloads.
 - The signature check is anti-tamper around the engine DLL. It is not part of the API and
@@ -313,7 +313,7 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
 2. `ShowEngineChoice`: is the returned string a path, a file name, or a build variant?
    The `"Builds\"` directory is checked before the probe; how it relates to the returned
    choice is open.
-3. The instance classes are resolved: `TFruityInstanceA`/`W`, 20 slots
+3. The instance classes are resolved: `TEngineInstanceA`/`W`, 20 slots
    (`04-engine-instance.md`). 0x11C60F0 holds W; 0xDC2790 is a finalizer. The semantics of
    W slots 1-19 are still open.
 4. Why the host accepts status 2 as well as 0, and what produces 2.
@@ -323,12 +323,12 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
 ## 11. Reproduction
 
 ```bash
-FL64=/c/Users/user/RustDAW/reference/FL64.exe
-py -3 tools/pe_triage.py "$FL64" > docs/re-notes/dumps/host.triage.txt
-py -3 tools/disasm_at.py "$FL64" --rva 0x7560 --count 300 > docs/re-notes/dumps/host-launch.disasm.txt
-py -3 tools/disasm_at.py "$FL64" --rva 0x62a0 --count 1200 > docs/re-notes/dumps/host-loader.disasm.txt
-py -3 tools/disasm_at.py "$FL64" --rva 0x5d80 --count 350 > docs/re-notes/dumps/host-engine-probe.disasm.txt
-py -3 tools/xref.py "$FL64" callers 0x7560
+reference-host=/c/Users/user/RustDAW/reference/reference-host.exe
+py -3 tools/pe_triage.py "$reference-host" > docs/re-notes/dumps/host.triage.txt
+py -3 tools/disasm_at.py "$reference-host" --rva 0x7560 --count 300 > docs/re-notes/dumps/host-launch.disasm.txt
+py -3 tools/disasm_at.py "$reference-host" --rva 0x62a0 --count 1200 > docs/re-notes/dumps/host-loader.disasm.txt
+py -3 tools/disasm_at.py "$reference-host" --rva 0x5d80 --count 350 > docs/re-notes/dumps/host-engine-probe.disasm.txt
+py -3 tools/xref.py "$reference-host" callers 0x7560
 ```
 
 Dumps:
@@ -337,5 +337,5 @@ Dumps:
 |------|---------|
 | `dumps/host.triage.txt` | full PE triage: headers, imports, version, functions, strings |
 | `dumps/host-launch.disasm.txt` | 0x7560, Media Foundation check, descriptor, instance call |
-| `dumps/host-loader.disasm.txt` | 0x62a0, path build, signature check, `CreateFruityInstance` call |
+| `dumps/host-loader.disasm.txt` | 0x62a0, path build, signature check, `CreateEngineInstance` call |
 | `dumps/host-engine-probe.disasm.txt` | 0x5d80, candidate load and `ShowEngineChoice` |

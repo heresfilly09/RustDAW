@@ -10,10 +10,10 @@ Disassembles every function once, from the x64 exception directory, and keeps:
 The index is cached per module MD5 in `.cache/`, so queries are instant after the first
 build. Build once, then ask questions:
 
-    .venv/bin/python tools/xref.py reference/FLEngine_x64.dll build
-    .venv/bin/python tools/xref.py reference/FLEngine_x64.dll find-string "DirectSound"
-    .venv/bin/python tools/xref.py reference/FLEngine_x64.dll callers 0xf729d0
-    .venv/bin/python tools/xref.py reference/FLEngine_x64.dll info 0xe64150
+    .venv/bin/python tools/xref.py reference/reference-engine.dll build
+    .venv/bin/python tools/xref.py reference/reference-engine.dll find-string "DirectSound"
+    .venv/bin/python tools/xref.py reference/reference-engine.dll callers 0xf729d0
+    .venv/bin/python tools/xref.py reference/reference-engine.dll info 0xe64150
 
 `find-string` is the entry point for every subsystem: the string is the clue, the function
 that references it is the code, and `callers` walks up to the subsystem root.

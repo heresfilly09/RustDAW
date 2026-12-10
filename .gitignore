@@ -4,8 +4,6 @@
 __pycache__/
 **/*.rs.bk
 *.pdb
-*.exe
-*.dll
 *.so
 *.dylib
 .vscode/
@@ -18,10 +16,11 @@ Cargo.lock
 # Local MCP configuration with machine-specific paths
 /.agents/
 
-# Reference binaries — keep local, only DLLs and README tracked
-/reference/*
+# Reference binaries — ALL local, nothing tracked
+/reference/*.dll
+/reference/*.exe
+/reference/Plugins/
+/reference/VST2/
+
+# Keep only the reference README
 !/reference/README.md
-!/reference/*.dll
-reference/Plugins/
-reference/VST2/
-reference/FL64.exe

@@ -1,13 +1,13 @@
-"""Trace FL64's CreateFruityInstance lifetime without a debugger.
+"""Trace reference-host's CreateEngineInstance lifetime without a debugger.
 
-Spawns FL64.exe under Frida, hooks FLEngine_x64!CreateFruityInstance, then hooks
+Spawns reference-host.exe under Frida, hooks reference-engine!CreateEngineInstance, then hooks
 the returned A object's slot 0. Writes JSON lines to tools/lifetime-frida.log.
 
 Run:
     py -3 tools/trace-host-lifetime-frida.py
-    py -3 tools/trace-host-lifetime-frida.py --host "C:\\path\\FL64.exe"
+    py -3 tools/trace-host-lifetime-frida.py --host "C:\\path\\reference-host.exe"
 
-Close FL Studio to finish the trace.
+Close the reference DAW to finish the trace.
 """
 
 from __future__ import annotations
@@ -73,16 +73,16 @@ Interceptor.attach(k32.getExportByName("GetProcAddress"), {
         try { this.name = args[1].readAnsiString(); } catch (e) { this.name = null; }
     },
     onLeave(retval) {
-        if (this.name === "CreateFruityInstance") {
+        if (this.name === "CreateEngineInstance") {
             ev("GETPROC", { addr: retval.toString() });
             hookCreateAt(retval, "GetProcAddress");
         }
     }
 });
 
-const engine = Process.findModuleByName("FLEngine_x64.dll");
+const engine = Process.findModuleByName("reference-engine.dll");
 if (engine !== null) {
-    const create = engine.findExportByName("CreateFruityInstance");
+    const create = engine.findExportByName("CreateEngineInstance");
     ev("ENGINE", { base: engine.base.toString(), export: create === null ? "missing" : create.toString() });
     hookCreateAt(create, "export");
 }
@@ -93,8 +93,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--host",
-        default=r"C:\Program Files\Image-Line\FL Studio 2026\FL64.exe",
-        help="FL64.exe path",
+        default=r"C:\Program Files\the original vendor\the reference DAW 2026\reference-host.exe",
+        help="reference-host.exe path",
     )
     parser.add_argument(
         "--log",

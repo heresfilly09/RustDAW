@@ -2,8 +2,8 @@
 """Measure how calls resolve in the reference module, so the notes can quote numbers
 that anyone can reproduce.
 
-    python tools/probe_calls.py reference/FLEngine_x64.dll
-    python tools/probe_calls.py reference/FLEngine_x64.dll --functions 1500 --cap 2048
+    python tools/probe_calls.py reference/reference-engine.dll
+    python tools/probe_calls.py reference/reference-engine.dll --functions 1500 --cap 2048
 
 Prints, for the first N functions of the exception directory:
 

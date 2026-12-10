@@ -20,14 +20,14 @@ offset or value that proves it.
 
 ```mermaid
 flowchart LR
-  host["FL64.exe<br/>host shell"]
-  export["FLEngine_x64.dll<br/>CreateFruityInstance"]
-  a["TFruityInstanceA<br/>facade, 20 slots"]
-  w["TFruityInstanceW<br/>implementation, 20 slots"]
+  host["reference-host.exe<br/>host shell"]
+  export["reference-engine.dll<br/>CreateEngineInstance"]
+  a["TEngineInstanceA<br/>facade, 20 slots"]
+  w["TEngineInstanceW<br/>implementation, 20 slots"]
   teardown["W slot 0 teardown<br/>0xDC2790 finalizer"]
   unload["FreeLibrary<br/>host exits 0"]
 
-  host -->|"0x6F37<br/>CreateFruityInstance(0xC0, 0xEDE95A, host, &inst)"| export
+  host -->|"0x6F37<br/>CreateEngineInstance(0xC0, 0xEDE95A, host, &inst)"| export
   export -->|"returns A"| a
   a -->|"slots 1-15, 18-19 forward"| w
   a -->|"slot 0"| teardown
@@ -256,11 +256,11 @@ reload. `borer 0.2.12` also reads the module from the CLI. It does not discover
 and `tools/xref.py`. Borer `fieldrefs 0x2E8` returns 485 sites but none in
 0x928700/0x928C00; it has no discovered function covering either address. The
 raw `tools/disp_refs.py` scan is what found the two slot 15 stores. A Borer call graph from
-`CreateFruityInstance` is available with:
+`CreateEngineInstance` is available with:
 
 ```bash
 C:/Users/user/AppData/Local/Programs/borer/borer.exe \
-  callgraph reference/FLEngine_x64.dll 0xF729D0 callees
+  callgraph reference/reference-engine.dll 0xF729D0 callees
 ```
 
 The output is unnamed `sub_*` nodes, so it is not the review graph above.

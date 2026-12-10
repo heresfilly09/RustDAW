@@ -2,8 +2,8 @@
 """Recover the Delphi object model from the module: class name, instance size,
 ancestor, virtual slots and the published-method table.
 
-    .venv/bin/python tools/rtti_map.py reference/FLEngine_x64.dll
-    .venv/bin/python tools/rtti_map.py reference/FLEngine_x64.dll --class TMixVoice
+    .venv/bin/python tools/rtti_map.py reference/reference-engine.dll
+    .venv/bin/python tools/rtti_map.py reference/reference-engine.dll --class TMixVoice
 
 A Delphi class reference R points at the first user virtual slot. The header and
 the TObject virtual methods sit before R (System.pas, Win64 column):

@@ -1,7 +1,7 @@
 //! Exact `Mixer.Voices` class and slot layout.
 //!
 //! Source: `docs/re-notes/05-mixer-voices.md` sections 1 and 2, from
-//! `FLEngine_x64.dll` RTTI and VMT dumps. The RVAs below are image-relative,
+//! `reference-engine.dll` RTTI and VMT dumps. The RVAs below are image-relative,
 //! like the reference dumps. They are identifiers, not callable addresses.
 //!
 //! The five classes share a 17-entry virtual table. A class value is only a

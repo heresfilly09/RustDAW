@@ -5,7 +5,7 @@ addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors and the
 fields those bodies touch, the slot 15 writer of `+0x2E8`, and the first
 proven audio-sample access through the AudioClip render bridge.
 
-Addresses are RVAs in `FLEngine_x64.dll` (preferred base 0x400000). The living
+Addresses are RVAs in `reference-engine.dll` (preferred base 0x400000). The living
 review map is in `code-review-graph.md`.
 
 ## 1. Classes
@@ -682,9 +682,9 @@ the AudioClip source identity remain open.
 ## 10. Reproduction
 
 ```bash
-ENGINE=/c/Users/user/RustDAW/reference/FLEngine_x64.dll
+ENGINE=/c/Users/user/RustDAW/reference/reference-engine.dll
 BORER=C:/Users/user/AppData/Local/Programs/borer/borer.exe
-"$BORER" fieldrefs reference/FLEngine_x64.dll 0x2E8
+"$BORER" fieldrefs reference/reference-engine.dll 0x2E8
 py -3 tools/disp_refs.py "$ENGINE" 0x2e8 --rva 0x920000 0x930000
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x92BA00 --count 8
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x924690 --count 20

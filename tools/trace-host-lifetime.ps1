@@ -1,12 +1,12 @@
 [CmdletBinding()]
 param(
-    [string]$HostPath = 'C:\Users\user\RustDAW\reference\FL64.exe',
+    [string]$HostPath = 'C:\Users\user\RustDAW\reference\reference-host.exe',
     [string]$LogPath = '',
     [switch]$Run
 )
 
 $ErrorActionPreference = 'Stop'
-Write-Warning 'The cdb trace does not work for FL64 26.1.0.5530: FL64 exits under cdb. Use tools/trace-host-lifetime-frida.py instead.'
+Write-Warning 'The cdb trace does not work for reference-host 26.1.0.5530: reference-host exits under cdb. Use tools/trace-host-lifetime-frida.py instead.'
 
 $scriptRoot = $PSScriptRoot
 if (-not $scriptRoot) {
@@ -48,7 +48,7 @@ $commandLine = "cdb.exe -G -logo `"$LogPath`" -cfr `"$traceScript`" `"$HostPath`
 if (-not $Run) {
     Write-Host 'Dry run. No app was started.'
     Write-Host "Command: $commandLine"
-    Write-Host 'Add -Run to start the trace. Close FL Studio to end it.'
+    Write-Host 'Add -Run to start the trace. Close the reference DAW to end it.'
     exit 0
 }
 
