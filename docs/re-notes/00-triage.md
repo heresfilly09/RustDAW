@@ -119,7 +119,7 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
    entry point (rva 0x1912516, in `.wd3`) has the same shape. 873 of 58,455 functions live
    there. They are analysable only dynamically (dump the page after it is decrypted, or
    trace execution), or they stay black boxes.
-3. **Delphi RTTI is the object model.** The VMT layer is decoded (`02-rtti-vmt.md`): 3,277
+3. **Delphi RTTI is the object model.** The VMT layer is decoded (`02-rtti-vmt.md`): 3,504
    class VMTs with name, size, ancestor, unit and virtual-slot pointers. Published field
    names (`volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel`) still need their layout.
 4. **The host API is one function.** Everything is `CreateFruityInstance`, so the contract to
@@ -232,8 +232,8 @@ the structures the binary actually shows; nothing wider is inferred.
 | `RUNTIME_FUNCTION` array | 58,455 entries × 12 bytes at rva 0x19f1740 | confirmed |
 | DFM form stream | `TPF0` signature, referenced by the function at rva 0x11b260; property strings read by offset | confirmed |
 | Published object fields | length-prefixed literals `volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel` | names only, layout unknown |
-| Delphi VMT | Win64 header at −200…−8, class ref at slot 0; 3,277 classes pass the self-pointer check | confirmed (`02-rtti-vmt.md`) |
-| `TTypeInfo` | kind 7, name, ClassType, ParentInfo, PropCount, UnitName; 3,277/3,277 validate | confirmed |
+| Delphi VMT | Win64 header at −200…−8, class ref at slot 0; 3,504 classes pass the name and type-info checks | confirmed (`02-rtti-vmt.md`) |
+| `TTypeInfo` | kind 7, name, ClassType, ParentInfo, PropCount, UnitName; 3,504/3,504 validate | confirmed |
 
 Next: use the unit names and slot pointers to read per-subsystem code, starting with
 `Mixer.Voices` and `FP_PlugClass`. The published-method table encoding is still open; the

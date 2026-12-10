@@ -55,6 +55,7 @@ class DelphiImage:
         self.pe = Pe(self.data)
         self.base = self.pe.image_base
         self.sections = self.pe.sections
+        self.raw_hits = 0
 
     def offset(self, rva: int) -> int | None:
         return self.pe.offset_from_rva(rva)
@@ -79,7 +80,7 @@ class DelphiImage:
             return value - self.base
         return value  # tolerate plain RVAs
 
-    def short_string(self, rva: int | None, limit: int = 100) -> str:
+    def short_string(self, rva: int | None, limit: int = 255) -> str:
         if rva is None:
             return ""
         offset = self.offset(rva)
@@ -89,7 +90,7 @@ class DelphiImage:
         if length == 0 or length > limit:
             return ""
         text = self.data[offset + 1 : offset + 1 + length]
-        if len(text) != length or not all(0x21 <= byte <= 0x7E for byte in text):
+        if len(text) != length or not all(0x20 <= byte <= 0x7E for byte in text):
             return ""
         return text.decode("latin-1")
 
@@ -112,6 +113,37 @@ class DelphiImage:
 
     def class_name(self, class_ref: int) -> str:
         return self.short_string(self.rva(self.q(class_ref + VMT_CLASS_NAME)))
+
+    def read_type_info(self, class_ref: int, name: str) -> dict | None:
+        """TTypeInfo: kind, name, ClassType, ParentInfo, PropCount, UnitName."""
+        rva = self.rva(self.q(class_ref + VMT_TYPE_INFO))
+        offset = self.offset(rva) if rva is not None else None
+        if offset is None:
+            return None
+        data = self.data
+        kind = data[offset]
+        length = data[offset + 1]
+        type_name = data[offset + 2 : offset + 2 + length].decode("latin-1")
+        cursor = offset + 2 + length
+        if cursor + 18 > len(data):
+            return None
+        class_type, parent_info = struct.unpack_from("<QQ", data, cursor)
+        cursor += 16
+        prop_count = struct.unpack_from("<H", data, cursor)[0]
+        cursor += 2
+        if cursor + 1 > len(data):
+            return None
+        unit_length = data[cursor]
+        if cursor + 1 + unit_length > len(data):
+            return None
+        unit = data[cursor + 1 : cursor + 1 + unit_length].decode("latin-1")
+        if kind != 7 or type_name != name or class_type != class_ref + self.base:
+            return None
+        return {
+            "unit": unit,
+            "prop_count": prop_count,
+            "parent_info": self.rva(parent_info),
+        }
 
     def parent_base(self, class_ref: int) -> int | None:
         return self.rva(self.q(class_ref + VMT_PARENT))
@@ -137,16 +169,20 @@ class DelphiImage:
                 if value == vaddr + (offset - start) + self.base + VMT_HEADER:
                     hits.append(vaddr + (offset - start) + VMT_HEADER)
 
+        self.raw_hits = len(hits)
         bases = {hit - VMT_HEADER for hit in hits}
         found: dict[int, dict] = {}
         for class_ref in hits:
             if class_ref in found:
                 continue
             name = self.class_name(class_ref)
-            if not name or len(name) > 80:
+            if not name:
                 continue
             size = self.u32(class_ref + VMT_INSTANCE_SIZE)
             if size is None or size > MAX_INSTANCE_SIZE:
+                continue
+            type_info = self.read_type_info(class_ref, name)
+            if type_info is None:
                 continue
             parent = self.parent_base(class_ref)
             if parent is not None and parent not in bases:
@@ -159,36 +195,10 @@ class DelphiImage:
                 "type_info": self.rva(self.q(class_ref + VMT_TYPE_INFO)),
                 "field_table": self.rva(self.q(class_ref + VMT_FIELD_TABLE)),
                 "method_table": self.rva(self.q(class_ref + VMT_METHOD_TABLE)),
+                "unit": type_info["unit"],
+                "prop_count": type_info["prop_count"],
             }
         return sorted(found.values(), key=lambda item: item["class_ref"])
-
-
-def type_info(image: DelphiImage, item: dict) -> dict:
-    """Read the TTypeInfo record: kind, name, ClassType, PropCount, unit name."""
-    rva = item.get("type_info")
-    offset = image.offset(rva) if rva is not None else None
-    if offset is None:
-        return {}
-    data = image.data
-    kind = data[offset]
-    length = data[offset + 1]
-    name = data[offset + 2 : offset + 2 + length].decode("latin-1")
-    cursor = offset + 2 + length
-    if cursor + 18 > len(data):
-        return {}
-    class_type, parent_info = struct.unpack_from("<QQ", data, cursor)
-    cursor += 16
-    prop_count = struct.unpack_from("<H", data, cursor)[0]
-    cursor += 2
-    if cursor + 1 > len(data):
-        return {}
-    unit_length = data[cursor]
-    if cursor + 1 + unit_length > len(data):
-        return {}
-    unit = data[cursor + 1 : cursor + 1 + unit_length].decode("latin-1")
-    if kind != 7 or name != item["name"] or class_type != item["class_ref"] + image.base:
-        return {}
-    return {"prop_count": prop_count, "unit": unit, "parent_info": image.rva(parent_info)}
 
 
 def main(argv: list[str]) -> int:
@@ -203,16 +213,14 @@ def main(argv: list[str]) -> int:
     image = DelphiImage(args.module)
     classes = image.scan_vmts()
     by_ref = {item["class_ref"]: item for item in classes}
-    for item in classes:
-        item.update(type_info(image, item))
 
-    print(f"VMTs passing the self-pointer check: {len(classes)}")
+    print(f"self-pointer hits: {image.raw_hits}")
+    print(f"classes passing name + TTypeInfo checks: {len(classes)}")
+    print(f"rejected hits: {image.raw_hits - len(classes)}")
     if not classes:
         return 1
-    named_parents = sum(1 for item in classes if item["parent_ref"] in by_ref)
-    print(f"with a parent in this image: {named_parents}")
+    print(f"with a parent in this image: {sum(1 for item in classes if item['parent_ref'] in by_ref)}")
     print(f"with virtual slots: {sum(1 for item in classes if image.code_slots(item['class_ref'], 1))}")
-    print(f"with a validated TTypeInfo: {sum(1 for item in classes if item.get('unit'))}")
     print(f"distinct units: {len({item['unit'] for item in classes if item.get('unit')})}")
     print("")
 
@@ -231,6 +239,8 @@ def main(argv: list[str]) -> int:
             print(f"  unit            {item.get('unit') or '-'}")
             print(f"  published props {item.get('prop_count', '-')}")
             print(f"  type info       0x{item['type_info']:x}" if item["type_info"] else "  type info       -")
+            total = len(image.code_slots(item["class_ref"], 1024))
+            print(f"  virtual slots   {total}")
             print(f"  slots           {', '.join('0x%x' % s for s in slots) or '<none>'}")
         return 0
 
