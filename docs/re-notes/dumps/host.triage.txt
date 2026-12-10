@@ -1,0 +1,651 @@
+file            FL64.exe
+size            593400 bytes
+machine         x64
+pe magic        0x20b (PE32+)
+image base      0x140000000
+subsystem       2
+entry point     rva=0x30ed4  va=0x140030ed4
+timestamp       1783001335 (0x6a4670f7)
+size of image   679936
+
+== compiler / runtime family ==
+  <no marker matched>
+
+== sections ==
+  .text     vaddr=0x00001000 vsize=361472    raw=361472    entropy=6.49
+  .rdata    vaddr=0x0005a000 vsize=95170     raw=95232     entropy=5.18
+  .data     vaddr=0x00072000 vsize=78596     raw=7168      entropy=3.61
+  .pdata    vaddr=0x00086000 vsize=13392     raw=13824     entropy=5.59
+  _RDATA    vaddr=0x0008a000 vsize=244       raw=512       entropy=2.46
+  .rsrc     vaddr=0x0008b000 vsize=103184    raw=103424    entropy=7.13
+  .reloc    vaddr=0x000a5000 vsize=3248      raw=3584      entropy=5.27
+
+== imports by module ==
+  KERNEL32.dll  (98 symbols)
+      GetProcAddress
+      FreeLibrary
+      LocalAlloc
+      lstrcmpA
+      SetCurrentDirectoryW
+      LocalFree
+      GetModuleHandleW
+      WriteConsoleW
+      LoadLibraryW
+      HeapSize
+      WideCharToMultiByte
+      MultiByteToWideChar
+      CloseHandle
+      GetLastError
+      GetFileAttributesW
+      GetConsoleOutputCP
+      FlushFileBuffers
+      GetProcessHeap
+      SetEnvironmentVariableW
+      FreeEnvironmentStringsW
+      FindClose
+      GetModuleFileNameW
+      FindNextFileW
+      EnterCriticalSection
+      LeaveCriticalSection
+      InitializeCriticalSectionEx
+      DeleteCriticalSection
+      EncodePointer
+      DecodePointer
+      LCMapStringEx
+      GetLocaleInfoEx
+      GetStringTypeW
+      CompareStringEx
+      GetCPInfo
+      RtlCaptureContext
+      RtlLookupFunctionEntry
+      RtlVirtualUnwind
+      UnhandledExceptionFilter
+      SetUnhandledExceptionFilter
+      GetCurrentProcess
+      ... 58 more
+  USER32.dll  (1 symbols)
+      MessageBoxA
+  ADVAPI32.dll  (3 symbols)
+      RegCloseKey
+      RegQueryValueExW
+      RegOpenKeyExW
+  SHELL32.dll  (1 symbols)
+      ShellExecuteA
+  WINTRUST.dll  (1 symbols)
+      WinVerifyTrust
+  CRYPT32.dll  (8 symbols)
+      CryptMsgClose
+      CertFreeCertificateContext
+      CryptQueryObject
+      CertCloseStore
+      CryptMsgGetParam
+      CertFindCertificateInStore
+      CertGetNameStringA
+      CryptDecodeObject
+
+== exports ==
+  <none>
+
+== version resource ==
+  FileVersion(fixed)       26.1.0.5530
+  ProductVersion(fixed)    26.1.0.5530
+  CompanyName              Image-Line
+  FileDescription          FL Studio
+  FileVersion              26.1.0.5530
+  InternalName             FL
+  LegalCopyright           Copyright © 1998-2026 by Image-Line. All rights reserved.
+  OriginalFilename         FL.exe
+  ProductName              FL Studio
+  ProductVersion           26.1.0.5530
+
+== function table (.pdata) ==
+  functions           1116
+  code covered        348503 bytes
+  rva range           0x1000 .. 0x593f2
+    <= 16    bytes      26
+    <= 64    bytes      313
+    <= 256   bytes      745
+    <= 1024  bytes      1060
+    <= 4096  bytes      1104
+    >  4096 bytes      12
+    in .text     1116
+  largest functions (rva, size):
+    0x0003b52c  7781     .text
+    0x0003e1b0  5777     .text
+    0x0001ac80  5536     .text
+    0x0001c220  5536     .text
+    0x0002ac60  5518     .text
+    0x00053fbc  4672     .text
+    0x00016e20  4378     .text
+    0x00017f3c  4378     .text
+    0x00014bf0  4374     .text
+    0x00015d08  4374     .text
+    0x0000a5b8  4248     .text
+    0x0000952c  4235     .text
+    0x000417ac  3813     .text
+    0x0003f850  3782     .text
+    0x000062a0  3573     .text
+
+== rtti class candidates ==
+  $_Mpunct@D@std
+  $_Mpunct@G@std
+  $_Mpunct@_W@std
+  $codecvt@DDU_Mbstatet@std
+  $codecvt@GDU_Mbstatet@std
+  $codecvt@_WDU_Mbstatet@std
+  $codecvt_utf8_utf16@_W$0BAPPPP@$0Astd
+  $collate@D@std
+  $collate@G@std
+  $collate@_W@std
+  $ctype@D@std
+  $ctype@G@std
+  $ctype@_W@std
+  $messages@D@std
+  $messages@G@std
+  $messages@_W@std
+  $moneypunct@D$00@std
+  $moneypunct@D$0Astd
+  $moneypunct@G$00@std
+  $moneypunct@G$0Astd
+  $moneypunct@_W$00@std
+  $moneypunct@_W$0Astd
+  $numpunct@D@std
+  $numpunct@G@std
+  $numpunct@_W@std
+  THostComInstance
+  THostInstance
+  _Facet_base@std
+  _Locimp@locale@std
+  bad_alloc@std
+  bad_array_new_length@std
+  bad_cast@std
+  bad_exception@std
+  codecvt_base@std
+  exception@std
+  facet@locale@std
+  length_error@std
+  logic_error@std
+  out_of_range@std
+  range_error@std
+  runtime_error@std
+  type_info
+
+== strings (top 400 by repeat count, min length 6) ==
+  distinct strings    1394
+  length-prefixed     25
+  UVWATAUAVAWH
+  \$ UVWH
+  @USVWATAUAVAWH
+  A_A^A]A\_^]
+  APD9(~
+  WATAUAVAWH
+  xA_A^A]A\_^[]
+  APD9 ~
+  WAVAWH
+  A_A^A]A\]
+  tpH91uk
+  A8L9(t
+  @SUVWH
+  A_A^A]A\_
+  A_A^A]A\_^[]
+  A8H90t
+  A_A^A\_^[]
+  x ATAVAWH
+  @USVWATAVAWH
+  UVWAVAWH
+   A_A^_
+  fffffff
+  A_A^_^]
+   A_A^A\
+   A_A^A]A\_
+  A8L9 t
+  UATAUAVAWH
+  UUUUUU
+  0A_A^_
+  USVWATAVAWH
+  ffffff
+  0123456789-
+  fF94Bu
+  |$ UATAUAVAWH
+  @SUVWATAVAWH
+  A_A^A\_^][
+  0A_A^A]A\_
+  APD90~
+  VWATAVAWH
+  A_A^A\_^
+  \$1D8G
+  0A_A^A]
+  WATAVH
+  fD9<Gu
+  .CRT$XIA
+  l$ VWAVH
+  t$ WAVAWH
+  \$ UVWATAUAVAWH
+  H9D$8t0
+  H9D$8t%
+  pA_A^A\_^[]
+  H9t$@t
+  0A_A^A\
+  `A_A^A]A\_^]
+  AUAVAWH
+  @UATAUAVAWH
+  fB9,Nu
+  0123456789-+Ee
+  0123456789ABCDEFabcdef-+Xx
+  0123456789ABCDEFabcdef-+XxPp
+  CompareStringEx
+  GetLocaleInfoEx
+  FL Studio
+  .CRT$XCA
+  Image Line
+  DigiCert, Inc.1A0?
+  DigiCert Inc1
+  .pdata
+  L$ SUVWH
+  0A_A^A]A\_^]
+  t$HA_A^A]A\_
+  x UATAUAVAWH
+  fD9,Au
+  A8L90t
+  @A_A^A]A\_^]
+  fA91t A
+  @USVWAWH
+  T$09t$@
+  D8l$<tNI
+  f;E	tW
+  d$4D8l$1u
+  L$89L$<
+  f;E	tT
+  l$@D8W
+  D8T$1u
+  D$8D8T$1u
+  <vt}<x
+  t$`E8]
+  D8\$8uOH
+  l$0L9n
+  L$@L+N
+  l$ VWATAVAWH
+  0A_A^_^]
+  SUVWATAUAVAWH
+  8A_A^A]A\_^][
+   A_A^A\_^
+  @A_A^A\
+  u4I9}(
+  ;I9}(tiH
+  SVWATAUAVAWH
+  t$ WATAUAVAWH
+  u$D8r(t
+  uED8r(t
+  SUVWATAVAWH
+  fD9<Hu
+  fE9<Au
+  D8|$Ht
+  p0R^G'
+  L$ VWAVH
+  PA_A^A]A\_^]
+  0A^A\_
+  e0A_A^A]A\]
+  D8t$ht
+  fB9<Hu
+  fB9<@u
+  fB9<Bu
+  USVWAVH
+  A^_^[]
+  :Sun:Sunday:Mon:Monday:Tue:Tuesday:Wed:Wednesday:Thu:Thursday:Fri:Friday:Sat:Saturday
+  :Jan:January:Feb:February:Mar:March:Apr:April:May:May:Jun:June:Jul:July:Aug:August:Sep:September:Oct:October:Nov:November:Dec:December
+  :AM:am:PM:pm
+  0123456789abcdefghijklmnopqrstuvwxyz
+  FlsAlloc
+  FlsFree
+  FlsGetValue
+  FlsSetValue
+  InitializeCriticalSectionEx
+  (null)
+  ?UUUUUU
+  GetDateFormatEx
+  GetTimeFormatEx
+  LCMapStringEx
+  Sunday
+  Monday
+  Tuesday
+  Wednesday
+  Thursday
+  Friday
+  Saturday
+  January
+  February
+  August
+  September
+  October
+  November
+  December
+  MM/dd/yy
+  dddd, MMMM dd, yyyy
+  HH:mm:ss
+  .CRT$XCZ
+  .CRT$XIZ
+  .CRT$XPA
+  .CRT$XPX
+  .CRT$XPZ
+  .CRT$XTA
+  .CRT$XTZ
+  .rtc$IAA
+  .rtc$IZZ
+  .rtc$TAA
+  .rtc$TZZ
+                            
+  abcdefghijklmnopqrstuvwxyz
+  ABCDEFGHIJKLMNOPQRSTUVWXYZ
+  						
+  _ZRv_ZR
+  ]ZRD_ZR
+  _YRPUUU
+  Image Line0
+  8DigiCert Trusted G4 TimeStamping RSA4096 SHA256 2025 CA10
+  www.digicert.com1!0
+  DigiCert Trusted Root G40
+           (((((                  H
+  26.1.0.5530
+  !This program cannot be run in DOS mode.
+  `.rdata
+  @.data
+  @_RDATA
+  @.rsrc
+  @.reloc
+  |$ ATAVAWH
+  @SVATAVH
+  (A^A\^[
+  @VWAUAVH
+  (A^A]_^
+  \$ UVAVH
+  WATAUAVAWL
+  |$ ATAUAVAWH
+  |$@A_A^A]A\
+  \$ UVAWH
+  @SVAVAWH
+  (A_A^^[
+  @UWAVAWH
+  (A_A^_]
+  @SVAUAVH
+  (A^A]^[
+  @SWAVH
+  T$`A9r
+  :E	uZH
+  T$<9T$D
+  D8l$@tOI
+  :E	u\A
+  |$4D8l$2u
+  T$89T$<
+  0A__^[]
+  PA__^[]
+  H WATAUAVAWH
+  @A_A^A\_^
+  f9/t	H
+  d<-u`H
+  pA_A^A]A\_^]
+  [<-uWH
+  d$XA8_	
+  H+\$pH
+  l$HL9k
+  L$@L+K
+  @USVWATAUAWH
+  A_A]A\_^[]
+  \$ UVWAVAWH
+  p WAVAWH
+  H+L$(x<H
+  H+L$ xFH
+  @UAVAWH
+  f#D$@H
+  @USVWAUAVAWH
+  e@A_A^A]_^[]
+  u0HcH<H
+   H3E H3E
+  D8L$0uP
+  H;xXu5
+  C0Hc	H
+  d$dD;d$ltY
+  9t$Pu	
+  @SVWATAUAVAWH
+  L!|$(L!
+  D$0HcH
+  pA_A^A]A\_^[
+  SVWATAUAWH
+  L!d$(L!d$@D
+  D$HL9gXt
+  A_A]A\_^[
+  B(I9A(u
+  0A_A^A]A\_^[
+  A_A^A]A\_^[
+   A_A^A]A\_^]
+  D81uUL9r
+  vAD8s(t
+  H!D$0D
+  :u(f9Q
+  utfD9A
+  ugfD9A
+  @A_A^_
+  x AUAVAWH
+  D$@H;F
+  kL@8o(u
+  <htl<jt\<lt4<tt$<wt
+  <Ct-<D
+  <St[@:
+  u<g~l<it[<ntP<ot,<pt
+  <utK@:
+  D$0@8{
+  0A_A^A\_^][
+  L$<;L$P
+  L$4+L$8
+  l$0D+ D9
+  L$4+L$H
+  t$ UWAUAVAWH
+  A_A^A]_]
+  s WATAUAVAWH
+  D$h9t$P
+  f9)u4H9j
+  u%@8j(t
+  9^ t"H
+  x AVAW
+  |$0A_A^
+  @UVWATAUAVAWH
+  e0A_A^A]A\_^]
+  @8|$Ht
+  UWATAVAWH
+  A_A^A\_]
+  fA9	t	I
+  u3HcH<H
+  < t=<	t9
+  fA9,@u
+  fA9,vu
+  fE98t'
+  9Cu,fD9y
+  fB9<{u
+  fD9,pu
+  t$`fD9+t$I
+  f9t$bu
+  H9L$Ht?H
+  fE9,Fu
+  |$ AVH
+  rsf;\$d
+  r_f;\$l
+  rKf;\$t
+  r7f;\$|
+  f;\$4r
+  f;\$<r
+  f;\$Dr
+  f;\$Lr
+  rvf;\$d
+  rbf;\$l
+  rNf;\$t
+  r:f;\$|
+  f9|$ tyf
+  |$":uq
+  fD9	t(L
+  fD9t$b
+  H!T$0D
+  u,!T$(H!T$ 
+  T$`fA;
+  gfffffffH
+  { AUAVAWH
+  t$xt*3
+  fD94H}aD
+  u1!D$0H
+  E80t"A
+  fD94Q}
+  p WATAUAVAWH
+  T$xD;D$x
+  fD9$Ou
+  0A_A^A\_^[]
+  fD9$wu
+  }HfD9#A
+  U t	Ak
+  \$ VWATAUAVH
+  D!l$xA
+  @A^A]A\_^
+  fD91uTL9r
+  v@D8s(t
+  H97u+A
+  @USVWATAUAVH
+  A^A]A\_^[]
+  L$&8\$&t,8Y
+  fB94ht	H
+  xXI96tSI
+  fC94wu
+  fA9,Au
+  f9)u:H
+  fB94Ou
+  fG9$Ou
+  fD94Au
+  fD94iu
+  tSf91tNH
+  tU;\$0tH
+  tyfD9 tsH
+  tQfD9 tK
+  fD9$Hu
+  @A_A^A\_^[]
+  @USVWAVH
+  pA^_^[]
+  fB9<A}1L
+  VWATAVAW
+  @A_A^A]
+  H!D$ I
+  hA_A^A]A\_^[]
+  ATAUAVH
+  L$ fff
+  L$ |+L;
+  A^A]A\
+  D8|$`t
+  @A_A^A\_^][
+  ATAVAWH
+  LcA<E3
+  u HcA<H
+  bad allocation
+  address family not supported
+  address in use
+  address not available
+  already connected
+  argument list too long
+  argument out of domain
+  bad address
+  bad file descriptor
+  bad message
+  broken pipe
+  connection aborted
+  connection already in progress
+  connection refused
+  connection reset
+  cross device link
+  destination address required
+  device or resource busy
+  directory not empty
+  executable format error
+  file exists
+  file too large
+  filename too long
+  function not supported
+  host unreachable
+  identifier removed
+  illegal byte sequence
+  inappropriate io control operation
+  interrupted
+  invalid argument
+  invalid seek
+  io error
+  is a directory
+  message size
+
+== keyword evidence ==
+  keyword                subsystem                 hits  examples
+  asio                   1 audio device            0    
+  wasapi                 1 audio device            0    
+  directsound            1 audio device            0    
+  dsound                 1 audio device            0    
+  waveout                1 audio device            0    
+  buffer length          1 audio device            0    
+  sample rate            1 audio device            0    
+  resampl                1 audio device            0    
+  latency                1/10 timing, PDC          0    
+  pdc                    10 PDC                    0    
+  ppq                    4 clock                   0    
+  tick                   4 clock                   0    
+  swing                  7 swing                   0    
+  groove                 7 swing                   0    
+  quantiz                2 sequencer               0    
+  tempo                  4 clock                   0    
+  bpm                    4 clock                   0    
+  pattern                5 pattern                 0    
+  playlist               5 pattern                 0    
+  piano roll             2 sequencer               0    
+  automation             5 pattern                 0    
+  clip                   5 pattern                 0    
+  mixer                  8 mixer                   0    
+  insert                 8 mixer                   0    
+  send                   8 mixer                   0    
+  sidechain              8 mixer                   0    
+  routing                8 mixer                   0    
+  fader                  9 gain                    0    
+  pan                    9 gain                    0    
+  lufs                   11 metering               0    
+  rms                    11 metering               0    
+  peak                   11 metering               0    
+  vst                    12 plugin host            0    
+  clap                   12 plugin host            0    
+  wrapper                12 plugin host            0    
+  preset                 13 instruments            0    
+  sysex                  20 midi                   0    
+  midi                   20 midi                   0    
+  reverb                 14 effects                0    
+  delay                  14 effects                0    
+  compressor             14 effects                0    
+  limiter                14 effects                0    
+  chorus                 14 effects                0    
+  phaser                 14 effects                0    
+  distortion             14 effects                0    
+  flp                    18 project format         0    
+  project file           18 project format         0    
+  flac                   19 export                 0    
+  mp3                    19 export                 0    
+  ogg                    19 export                 0    
+  wav                    19 export                 3    
+      p WAVAWH
+      t$ WAVAWH
+      WAVAWH
+  dither                 19 export                 0    
+  spectrum               15 tools                  0    
+  vocoder                15 tools                  0    
+  oscilloscope           15 tools                  0    
+  shortcut               17 UI                     0    
+  theme                  16 UI                     0    
+  skin                   16 UI                     0    
+  undo                   16 UI                     0    
+  asio4all               1 audio device            0    
+
+== short length-prefixed keys (1) ==
+  0123456    x1
+
+== units / classes from RTTI strings (0 units) ==
+  <none>
+
+== form names from published paths (0) ==
+  <none>
+

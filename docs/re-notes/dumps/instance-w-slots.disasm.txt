@@ -1,0 +1,270 @@
+; TFruityInstanceW class table (ref 0xe52bf8, unit FL_Instance)
+; slot  0  0x1253530  rva 0xe53530
+; slot  1  0x1253580  rva 0xe53580
+; slot  2  0x12536d0  rva 0xe536d0
+; slot  3  0x1253770  rva 0xe53770
+; slot  4  0x1253820  rva 0xe53820
+; slot  5  0x1253a00  rva 0xe53a00
+; slot  6  0x1258d90  rva 0xe58d90
+; slot  7  0x1258ef0  rva 0xe58ef0
+; slot  8  0x1258e20  rva 0xe58e20
+; slot  9  0x1258fb0  rva 0xe58fb0
+; slot 10  0x1259040  rva 0xe59040
+; slot 11  0x1259070  rva 0xe59070
+; slot 12  0x1259390  rva 0xe59390
+; slot 13  0x1259410  rva 0xe59410
+; slot 14  0x1259480  rva 0xe59480
+; slot 15  0x12597d0  rva 0xe597d0
+; slot 16  0x12597f0  rva 0xe597f0
+; slot 17  0x1259810  rva 0xe59810
+; slot 18  0x12538c0  rva 0xe538c0
+; slot 19  0x1259830  rva 0xe59830
+
+; W slot 0  rva 0xe53530
+  00e53530 push rsi
+  00e53531 push rbx
+  00e53532 sub rsp, 0x28
+  00e53536 mov rbx, rcx
+  00e53539 mov qword ptr [rip + 0x372bac], 0
+  00e53544 cmp qword ptr [rip + 0x372b9c], 0
+  00e5354c je 0xe53561
+  00e5354e mov rcx, qword ptr [rip + 0x372b93]
+  00e53555 mov rax, qword ptr [rip + 0x372b8c]
+  00e5355c mov rsi, qword ptr [rax]
+  00e5355f call qword ptr [rsi]
+  00e53561 call 0x1834232
+
+; W slot 1  rva 0xe53580
+  00e53580 push rsi
+  00e53581 push rbx
+  00e53582 sub rsp, 0x28
+  00e53586 mov ebx, r9d
+  00e53589 xor esi, esi
+  00e5358b cmp edx, 3
+  00e5358e jg 0xe535b2
+  00e53590 cmp edx, 3
+  00e53593 je 0xe5364c
+  00e53599 sub edx, 1
+  00e5359c cmp edx, -1
+  00e5359f je 0xe535d8
+
+; W slot 2  rva 0xe536d0
+  00e536d0 push rbp
+  00e536d1 sub rsp, 0x40
+  00e536d5 mov rbp, rsp
+  00e536d8 mov qword ptr [rbp + 0x28], 0
+  00e536e0 nop 
+  00e536e1 call 0x183428e
+  00e536e6 test rax, rax
+  00e536e9 jne 0xe53739
+  00e536eb lea rcx, [rbp + 0x38]
+  00e536ef call 0x1834295
+  00e536f4 lea rcx, [rbp + 0x38]
+  00e536f8 mov dl, 1
+
+; W slot 3  rva 0xe53770
+  00e53770 push rbx
+  00e53771 sub rsp, 0x20
+  00e53775 cmp edx, 2
+  00e53778 jne 0xe5379f
+  00e5377a mov rax, qword ptr [rip + 0x3851e7]
+  00e53781 mov rcx, qword ptr [rax]
+  00e53784 mov rax, qword ptr [rip + 0x3851dd]
+  00e5378b mov rax, qword ptr [rax]
+  00e5378e cmp byte ptr [rax + 0xa9], 0
+  00e53795 sete dl
+  00e53798 call 0x18342c3
+  00e5379d jmp 0xe537b4
+
+; W slot 4  rva 0xe53820
+  00e53820 push rbp
+  00e53821 push rbx
+  00e53822 sub rsp, 0x48
+  00e53826 mov rbp, rsp
+  00e53829 mov qword ptr [rbp + 0x28], rdx
+  00e5382d mov dword ptr [rbp + 0x30], r8d
+  00e53831 mov qword ptr [rbp + 0x38], 0
+  00e53839 nop 
+  00e5383a movzx rbx, byte ptr [rip + 0x76]
+  00e53842 mov eax, dword ptr [rbp + 0x30]
+  00e53845 test eax, 1
+  00e5384a je 0xe5384f
+
+; W slot 5  rva 0xe53a00
+  00e53a00 push rbp
+  00e53a01 push rbx
+  00e53a02 sub rsp, 0x768
+  00e53a09 mov rbp, rsp
+  00e53a0c mov qword ptr [rbp + 0x30], 0
+  00e53a14 mov qword ptr [rbp + 0x38], 0
+  00e53a1c mov qword ptr [rbp + 0x40], 0
+  00e53a24 mov qword ptr [rbp + 0x48], 0
+  00e53a2c mov qword ptr [rbp + 0x50], 0
+  00e53a34 mov qword ptr [rbp + 0x58], 0
+  00e53a3c mov qword ptr [rbp + 0x68], 0
+  00e53a44 mov qword ptr [rbp + 0x60], 0
+
+; W slot 6  rva 0xe58d90
+  00e58d90 push rbp
+  00e58d91 sub rsp, 0x40
+  00e58d95 mov rbp, rsp
+  00e58d98 mov qword ptr [rbp + 0x28], rdx
+  00e58d9c mov dword ptr [rbp + 0x30], r8d
+  00e58da0 mov qword ptr [rbp + 0x38], 0
+  00e58da8 nop 
+  00e58da9 call 0x1834fff
+  00e58dae test al, al
+  00e58db0 je 0xe58dd5
+  00e58db2 lea rcx, [rbp + 0x38]
+  00e58db6 mov rdx, qword ptr [rbp + 0x28]
+
+; W slot 7  rva 0xe58ef0
+  00e58ef0 push r14
+  00e58ef2 push r13
+  00e58ef4 push rdi
+  00e58ef5 push rsi
+  00e58ef6 push rbx
+  00e58ef7 sub rsp, 0x20
+  00e58efb mov rbx, rcx
+  00e58efe mov esi, edx
+  00e58f00 mov edi, r8d
+  00e58f03 mov r13d, r9d
+  00e58f06 xor r14, r14
+  00e58f09 call 0x183504d
+
+; W slot 8  rva 0xe58e20
+  00e58e20 push rbp
+  00e58e21 push rbx
+  00e58e22 sub rsp, 0x48
+  00e58e26 mov rbp, rsp
+  00e58e29 mov dword ptr [rbp + 0x28], edx
+  00e58e2c mov dword ptr [rbp + 0x2c], r8d
+  00e58e30 mov qword ptr [rbp + 0x38], 0
+  00e58e38 mov qword ptr [rbp + 0x30], 0
+  00e58e40 nop 
+  00e58e41 mov eax, dword ptr [rbp + 0x28]
+  00e58e44 sub eax, 1
+  00e58e47 cmp eax, -1
+
+; W slot 9  rva 0xe58fb0
+  00e58fb0 push rbx
+  00e58fb1 sub rsp, 0x30
+  00e58fb5 mov dword ptr [rsp + 0x48], edx
+  00e58fb9 mov rax, qword ptr [rip + 0x3804b0]
+  00e58fc0 cmp qword ptr [rax], 0
+  00e58fc4 je 0xe59029
+  00e58fc6 call 0x1835066
+  00e58fcb mov rcx, qword ptr [rip + 0x3838be]
+  00e58fd2 cmp eax, dword ptr [rcx]
+  00e58fd4 jne 0xe59005
+  00e58fd6 mov rax, qword ptr [rip + 0x380493]
+  00e58fdd mov rax, qword ptr [rax]
+
+; W slot 10  rva 0xe59040
+  00e59040 push rbx
+  00e59041 sub rsp, 0x20
+  00e59045 mov ebx, edx
+  00e59047 call 0x183507b
+  00e5904c test al, al
+  00e5904e je 0xe5906a
+  00e59050 mov dword ptr [rip + 0x45b312], 0xffffffff
+  00e5905a mov dword ptr [rip + 0x45b308], ebx
+  00e59060 mov ecx, 9
+  00e59065 call 0x1835082
+  00e5906a add rsp, 0x20
+  00e5906e pop rbx
+
+; W slot 11  rva 0xe59070
+  00e59070 push rbp
+  00e59071 sub rsp, 0x70
+  00e59075 mov rbp, rsp
+  00e59078 movq qword ptr [rbp + 0x40], xmm1
+  00e5907e mov dword ptr [rbp + 0x38], r8d
+  00e59082 mov dword ptr [rbp + 0x3c], r9d
+  00e59086 mov qword ptr [rbp + 0x68], 0
+  00e5908e mov qword ptr [rbp + 0x60], 0
+  00e59096 mov qword ptr [rbp + 0x48], 0
+  00e5909e nop 
+  00e5909f call 0x1835089
+  00e590a4 test al, al
+
+; W slot 12  rva 0xe59390
+  00e59390 sub rsp, 0x38
+  00e59394 movdqa xmmword ptr [rsp + 0x20], xmm6
+  00e5939a movaps xmm6, xmm1
+  00e5939d mov rax, qword ptr [rip + 0x37fadc]
+  00e593a4 cvtss2sd xmm0, xmm6
+  00e593a9 movsd qword ptr [rax], xmm0
+  00e593ad mov rax, qword ptr [rip + 0x37f214]
+  00e593b4 cmp byte ptr [rax], 0
+  00e593b7 je 0xe59404
+  00e593b9 call 0x18350f2
+  00e593be test al, al
+  00e593c0 je 0xe59404
+
+; W slot 13  rva 0xe59410
+  00e59410 push rbx
+  00e59411 sub rsp, 0x20
+  00e59415 mov ebx, edx
+  00e59417 mov rax, qword ptr [rip + 0x37f1d2]
+  00e5941e cmp byte ptr [rax], 0
+  00e59421 je 0xe5946c
+  00e59423 mov rax, qword ptr [rip + 0x38168e]
+  00e5942a cmp ebx, dword ptr [rax]
+  00e5942c jle 0xe59437
+  00e5942e mov rax, qword ptr [rip + 0x381683]
+  00e59435 mov ebx, dword ptr [rax]
+  00e59437 mov rax, qword ptr [rip + 0x37f0aa]
+
+; W slot 14  rva 0xe59480
+  00e59480 push rbp
+  00e59481 push r14
+  00e59483 push r13
+  00e59485 push rdi
+  00e59486 push rsi
+  00e59487 push rbx
+  00e59488 sub rsp, 0x58
+  00e5948c mov rbp, rsp
+  00e5948f mov qword ptr [rbp + 0x20], rdx
+  00e59493 mov dword ptr [rbp + 0x2c], r9d
+  00e59497 mov rax, qword ptr [rip + 0x37e812]
+  00e5949e mov eax, dword ptr [rax]
+
+; W slot 15  rva 0xe597d0
+  00e597d0 sub rsp, 0x28
+  00e597d4 call 0xe52530
+  00e597d9 mov rcx, qword ptr [rip + 0x381ee0]
+  00e597e0 call 0x23980
+  00e597e5 add rsp, 0x28
+  00e597e9 ret 
+
+; W slot 16  rva 0xe597f0
+  00e597f0 sub rsp, 0x28
+  00e597f4 mov rcx, qword ptr [rip + 0x381ec5]
+  00e597fb call 0x1835189
+  00e59800 add rsp, 0x28
+  00e59804 jmp 0x1835190
+
+; W slot 17  rva 0xe59810
+  00e59810 sub rsp, 0x28
+  00e59814 mov rcx, qword ptr [rip + 0x381ea5]
+  00e5981b call 0x1835194
+  00e59820 add rsp, 0x28
+  00e59824 jmp 0x183519b
+
+; W slot 18  rva 0xe538c0
+  00e538c0 push rbp
+  00e538c1 sub rsp, 0x60
+  00e538c5 mov rbp, rsp
+  00e538c8 mov qword ptr [rbp + 0x20], rdx
+  00e538cc mov qword ptr [rbp + 0x30], 0
+  00e538d4 mov qword ptr [rbp + 0x48], 0
+  00e538dc mov qword ptr [rbp + 0x58], 0
+  00e538e4 nop 
+  00e538e5 lea rcx, [rbp + 0x48]
+  00e538e9 mov rdx, qword ptr [rbp + 0x20]
+  00e538ed call 0x18342ed
+  00e538f2 lea rcx, [rbp + 0x58]
+
+; W slot 19  rva 0xe59830
+  00e59830 ret 

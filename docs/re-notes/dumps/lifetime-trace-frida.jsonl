@@ -1,0 +1,12 @@
+{"event": "SPAWN", "pid": 42668, "host": "C:\\Program Files\\Image-Line\\FL Studio 2026\\FL64.exe"}
+{"event": "SCRIPT_LOADED", "ts": 1796871458968}
+{"event": "HOST", "ts": 1796871458970, "name": "FL64.exe", "base": "0x7ff72f5e0000", "size": 679936}
+{"event": "RESUMED", "pid": 42668}
+{"event": "GETPROC", "ts": 1796871459494, "addr": "0x63ce29d0"}
+{"event": "CREATE_HOOK", "ts": 1796871459494, "addr": "0x63ce29d0", "source": "GetProcAddress"}
+{"event": "CREATE_ENTRY", "ts": 1796871459494}
+{"event": "CREATE_RETURN", "ts": 1796871470597, "dtms": 11103, "ret": 0}
+{"event": "INSTANCE", "ts": 1796871470597, "inst": "0x5616590", "slot0": "0x63bc2ea0"}
+{"event": "SLOT0_CALL", "ts": 1796871470597}
+{"event": "SLOT0_RETURN", "ts": 1796871471686, "dtms": 1089}
+{"event": "DETACHED", "reason": "process-terminated", "crash": "None"}
