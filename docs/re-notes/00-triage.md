@@ -146,9 +146,9 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
 4. **The host API is one function.** Everything is `CreateFruityInstance`, so the contract to
    reproduce is that object's interface. The caller side is now read (`03-host-shell.md`):
    `FL64.exe` calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
-   `instance->vtable[0]()` with no arguments. The host record is 0x38 bytes, with a version
-   pair at +8/+0xC, `"FL Studio"` at +0x18, and a 32 KB engine-path buffer at +0x30. The
-   rest of the vtable is still open.
+   `instance->vtable[0]()` with no arguments. The host record is 0x38 bytes, with a 1/0 tag
+   at +8/+0xC, `"FL Studio"` at +0x18, and a 32 KB ANSI engine-path buffer at +0x30 (written
+   by the host; not read in the export path). The rest of the vtable is still open.
 
 ## 6. Subsystem map — evidence status
 
@@ -253,7 +253,7 @@ the structures the binary actually shows; nothing wider is inferred.
 | Structure | Evidence | Confidence |
 |-----------|----------|------------|
 | `CreateFruityInstance` ABI | host call site 0x6f11-0x6f37: `(0xC0, 0xEDE95A, host, &instance)`; engine prologue saves all four registers | confirmed |
-| Host descriptor | 0x38 bytes; +0 pointer to 3 thunks, +8/+0xC version dwords, +0x18 `"FL Studio"`, +0x30 32 KB path buffer | confirmed by host writes and engine reads |
+| Host descriptor | 0x38 bytes; +0 pointer to 3 thunks, +8/+0xC 1/0 tag, +0x18 `"FL Studio"`, +0x30 32 KB ANSI path buffer | partial: host writes and engine +8/+0xC reads confirmed; +0x30 use unproven |
 | Host thunk table | rva 0x69cf0 -> 0x7520 (forwards to `[rcx+0x10]`), 0x7530 (`ret 0`), 0x7540 (size compare) | shape only |
 | Engine singleton | engine global rva 0x11d9f30; written to the caller's out pointer at 0xf7359b; host calls its slot 0 | confirmed write, class unknown |
 | Call gate entry | `e9 <rel32>` for intra-image, `ff 25 <rel32>` for import; 4,503 sites to 999 destinations | confirmed |
