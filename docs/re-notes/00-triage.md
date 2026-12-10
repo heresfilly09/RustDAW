@@ -66,7 +66,7 @@ The host calls `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/mixvoice-bodies.disasm.txt` | base slots 0-3 and two subclass slot-0 bodies |
 | `dumps/mixvoice-base-and-init.disasm.txt` | base slots 4-16, Hybrid/GenPlug slot 0 and helpers |
 | `dumps/mixvoice-2e8-writer.disasm.txt` | slot 15 `+0x2E8` writers, 0x10320/0xF960/0xFB40 allocator, 0x27D070 initializer, wrappers; class identity in `mixvoice-resampler-class.txt` |
-| `dumps/mixvoice-resampler-class.txt` | TResampler class record, class-ref slot 0x2788B8, constructor 0x27D070, six call sites, slot 0x27D580 |
+| `dumps/mixvoice-resampler-class.txt` | TResampler class record, class-ref slot 0x2788B8, constructor 0x27D070, six call sites, slot 0x27D580, stretch cache 0x27DAE0 and caller 0x9278D0 |
 | `dumps/mixvoice-chan-sample.disasm.txt` | TChanWAVSample class record, 0x924820 `+0x0C` setter, 0xBE4570 channel init, 0x5CE5C0 constructor, 0x5CE0A0 record init, 0x928810 five-record copy loop, 0x5CE230 |
 | `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
 | `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |

@@ -257,13 +257,15 @@ if dl != 0: 0x10320(obj, dl)
 byte [obj+0xE0] = 1
 qword [obj+0xB0] = &obj+0xA2
 0x291C70(&obj+0x80)
-qword [obj+0x18] = 1.0
 qword [obj+0x20] = -1.0
 qword [obj+0x28] = -1.0
 qword [obj+0x30] = 0.5
+qword [obj+0x18] = 1.0
 dword [obj+0x100] = 0
 return obj
 ```
+
+Section 4.5.3 gives the role of the four doubles.
 
 Direct callers of the two slot 15 bodies:
 
@@ -383,6 +385,56 @@ trace object was created by 0x290030, the base initializer inside 0x5CE5C0,
 but the trace did not read a class ref. The class identity above is static;
 a live class-ref read is still open.
 
+### 4.5.3 The four constructor doubles are the stretch-parameter cache
+
+0x27DAE0 is the only reader found in `TResampler`; the constructor 0x27D070
+and the source setter 0x27DDA0 also write the four fields. It has one direct
+caller, 0x9278D0, the AudioClip pitch/rate step that runs before 0x27EB90.
+The function takes three doubles in `xmm1`, `xmm2` and `xmm3`:
+
+```
+if [+0xF8] == 0: jump to the epilogue
+xmm6 = xmm1; xmm7 = xmm2; xmm8 = xmm3
++0x18 = 1.0, or xmm6 * [global] when xmm6 != 0.0
+if xmm7 == +0x28 and +0x18 == +0x20 and xmm8 == +0x30: return
+clamp xmm7 to [1e-5, 32.0]
+clamp +0x18 between 1e-5/xmm7 and 32.0/xmm7
+clamp +0x18 to [0.01, 32.0]
+factor = power(2.0, 1.0 - 2.0 * xmm8)
+[+0xF8].vtable+8(xmm7, +0x18, +0x18 * factor)
++0x20 = +0x18; +0x28 = xmm7; +0x30 = xmm8
+```
+
+So the four fields cache the last stretch call:
+
+| Offset | Role | Evidence |
+|--------|------|----------|
+| +0x18 | current stretch rate | computed at 0x27DB3B/0x27DC0C, compared with +0x20 at 0x27DB5E, passed as the second SDK argument at 0x27DC66 |
+| +0x20 | last applied rate | copy of +0x18 at 0x27DC75; the entry test fails while it holds -1.0 |
+| +0x28 | last speed/time ratio | `xmm2` is compared at 0x27DB50 and stored at 0x27DC7D |
+| +0x30 | last third rate argument | `xmm3` from `[channel+0x324]` is compared at 0x27DB67 and stored at 0x27DC82 |
+
+At the constructor default `+0x30 = 0.5`, the factor is `power(2.0, 0) = 1.0`,
+so the third SDK argument equals `+0x18`.
+
+0x9278D0 fills the three arguments. `xmm2` is `[global] / ([channel+0x6F4]
+* [voice+0x39C])`, or `[sample+0x7C] / ...` on its other branch. `xmm3` is
+`[channel+0x324]`. `xmm1` is `[voice+0x294] + [voice+0x158] +
+int([channel+0x2E8])`. Those source fields are not named, so the argument
+labels stay neutral.
+
+The constructor writes `+0x18 = 1.0`, `+0x20 = -1.0`, `+0x28 = -1.0` and
+`+0x30 = 0.5`. The source setter 0x27DDA0 writes `+0x20 = -1.0`,
+`+0x28 = -1.0` and `+0x18 = 1.0` at 0x27DEF4-0x27DF1A and leaves `+0x30`
+unchanged. The `-1.0` values do not match a real ratio, so the first update
+after construction or a source change always calls the SDK.
+
+These fields are not the window rate. 0x27D900 keeps that rate at `+0x10`
+and derives `+0x128`/`+0x130` from it. The four doubles are used only while
+`+0xF8` is non-null; 0x27DAE0 jumps to its epilogue at 0x27DB10 when it is
+zero. The SDK
+vtable +8 body is outside this image, so the parameter names stay neutral.
+
 ### 4.6 0x27D360 is resampler configuration, not render
 
 Hybrid slot 0 calls 0x27D360(`[self+0x2E8]`, mode). The object is the
@@ -495,9 +547,10 @@ only after the copy: 0x27EB90 calls its vtable `+0x20` before dispatch
 
 | Offset | Width | Observed use |
 |--------|-------|--------------|
-| +0x18 | double | constructor writes 1.0; role open |
-| +0x20 / +0x28 | double | constructor writes -1.0; roles open |
-| +0x30 | double | constructor writes 0.5; role open |
+| +0x18 | double | current stretch rate; cache, see 4.5.3 |
+| +0x20 | double | last applied stretch rate; cache, see 4.5.3 |
+| +0x28 | double | last speed ratio; cache, see 4.5.3 |
+| +0x30 | double | last third rate argument; cache, see 4.5.3 |
 | +0x40 | qword | source base read by all three copy bodies |
 | +0x48 | dword | frame-size shift; loaded 2-channel format 1 -> 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (loaded path runtime-proven in 4.8.2; empty shift 2 in 4.8.1, body static) |
 | +0x50 / +0x58 | qword | valid-range bounds |
@@ -1006,6 +1059,10 @@ are not in `reference-engine.dll`, so static disassembly cannot read them.
 The construction site, the `+0x78` gate and both call sites are proven. The
 method bodies are a hard limit of this binary, not a missing read.
 
+The `+0xF8` object is also the gate and the target of the stretch-parameter
+update in section 4.5.3. 0x27DAE0 skips when `+0xF8` is zero and otherwise
+calls vtable +8 with the speed, rate and third rate argument.
+
 ## 5. Shared init/bind helper 0x927100
 
 This helper is called by GenPlug slot 0 and Hybrid slot 0. `tools/xref.py` finds
@@ -1214,6 +1271,10 @@ Proven:
   slot at 0x27D580. 0x27D070 is its constructor; all six callers load the
   class ref from 0x2788B8, and both voice slot-15 bodies store the result at
   `+0x2E8`.
+- The four `TResampler` doubles at `+0x18`-`+0x30` are the stretch-parameter
+  cache (4.5.3). 0x27DAE0 is their only reader found in the class, has one
+  direct caller 0x9278D0, and 0x27DDA0 resets three of them on a source
+  change.
 - 0x27D360 -> 0x27D270 buffer setup and the 0x27D440/0x27D4C0/0x27D4F0
   hand-off; the bodies read here have no sample access.
 - AudioClip slot 13 (0x926B90) passes `[self+0x2E8]` to 0x27EB90 with an output
@@ -1268,13 +1329,15 @@ Open:
   (0x5CDE60, `+0x250 = -101`) is also open.
 - The API name of the slot 15 factory/initializer. It runs on the new instance,
   but its public name is not recovered.
-- The `+0xF8` object's vtable +0x20 and +0x18 bodies. The object comes from a
-  licensed time-stretch SDK, so the bodies are outside this image.
+- The `+0xF8` object's vtable +0x20, +0x18 and +8 bodies. The object comes from
+  a licensed time-stretch SDK, so the bodies are outside this image.
+- The source fields that feed the 0x9278D0 stretch arguments: `[voice+0x294]`,
+  `[voice+0x158]`, `[channel+0x2E8]`, `[channel+0x6F4]`, `[channel+0x324]` and
+  `[voice+0x39C]`. Their use is proven; their names are not.
 - Whether the three copy widths are source formats, destination formats, or
   channel packing. The accesses and widths are proven; the format names are
   not.
-- The meaning of the four constructor doubles at `+0x18`, `+0x20`, `+0x28`
-  and `+0x30`, and the byte at `+0xE0`.
+- The meaning of the byte at `+0xE0`.
 - The API name of the `TResampler` virtual slot 0x27D580. It reads the loop
   window and the channel count, but the method name is not recovered from
   the image.
@@ -1354,6 +1417,9 @@ py -3 tools/disasm_at.py "$ENGINE" --rva 0x279230 --count 40
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x279290 --count 130
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27F790 --count 150
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D900 --count 50
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27DAE0 --count 130
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x9278D0 --count 200
+py -3 tools/xref.py "$ENGINE" callers 0x27DAE0
 py -3 tools/xref.py "$ENGINE" callers 0x927100
 py -3 tools/xref.py "$ENGINE" callers 0x27F790
 py -3 tools/xref.py "$ENGINE" callers 0x928700

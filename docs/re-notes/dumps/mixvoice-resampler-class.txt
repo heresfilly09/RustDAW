@@ -106,3 +106,72 @@ class TElastiqueResampleSourceInputProvider
   0x0027d596  mov qword ptr [rsp + 0x28], r9
   0x0027d5be  movzx r14, byte ptr [rcx + 0xa0]   ; channel count
   0x0027d62e  cmp byte ptr [rax + 0x74], 0      ; loop flag
+
+===== stretch parameter cache 0x27DAE0 =====
+; single caller 0x9278D0 (AudioClip pitch/rate step before 0x27EB90)
+; args: rcx = self, xmm1 = first argument, xmm2 = speed ratio, xmm3 = third argument
+  0x0027dae0  push rbx
+  0x0027dae5  movdqa [rsp+0x40], xmm8
+  0x0027daec  movdqa [rsp+0x30], xmm7
+  0x0027daf2  movdqa [rsp+0x20], xmm6
+  0x0027daf8  mov rbx, rcx
+  0x0027dafb  movapd xmm6, xmm1
+  0x0027daff  movapd xmm7, xmm2
+  0x0027db03  movapd xmm8, xmm3
+  0x0027db08  cmp qword ptr [rbx+0xf8], 0
+  0x0027db10  je 0x67dc88               ; no stretch object: jump to epilogue
+  0x0027db1b  ucomisd xmm6, 0.0
+  0x0027db3b  movsd [rbx+0x18], xmm0      ; xmm6 != 0.0 path
+  0x0027db42  movabs rax, 0x3ff0000000000000
+  0x0027db4c  mov [rbx+0x18], rax          ; xmm6 == 0.0: rate = 1.0
+  0x0027db50  ucomisd xmm7, [rbx+0x28]   ; last speed ratio
+  0x0027db59  movsd xmm0, [rbx+0x18]
+  0x0027db5e  ucomisd xmm0, [rbx+0x20]    ; last rate
+  0x0027db67  ucomisd xmm8, [rbx+0x30]    ; last third argument
+  0x0027db6f  je 0x67dc88               ; all equal: skip the SDK
+  0x0027db75  ; clamp xmm7 to [1e-5, 32.0]
+  0x0027dba4  movsd xmm1, [rip+0x104]    ; 1e-5
+  0x0027dbac  divsd xmm1, xmm7           ; lower bound 1e-5/speed
+  0x0027dbb0  ucomisd xmm1, xmm0
+  0x0027dbc4  movsd xmm1, [rip+0xec]     ; 32.0
+  0x0027dbcc  divsd xmm1, xmm7           ; upper bound 32/speed
+  0x0027dbe2  ; clamp +0x18 to [0.01, 32.0]
+  0x0027dc0c  movsd [rbx+0x18], xmm0
+  0x0027dc11  movsd xmm0, [rip+0xaf]     ; 1.0
+  0x0027dc19  subsd xmm0, xmm8           ; 1.0 - third argument
+  0x0027dc1e  mulsd xmm0, [rip+0xaa]     ; 2.0
+  0x0027dc26  subsd xmm0, [rip+0x9a]     ; 1.0; 1.0 - 2.0 * third argument
+  0x0027dc36  cvtsd2ss xmm2, xmm0
+  0x0027dc41  call 0x264840              ; power(2.0, 1.0 - 2.0 * third argument)
+  0x0027dc4b  movsd xmm1, [rbx+0x18]
+  0x0027dc50  mulsd xmm1, xmm0           ; third rate argument
+  0x0027dc58  mov rax, [rbx+0xf8]
+  0x0027dc66  movsd xmm2, [rbx+0x18]      ; rate
+  0x0027dc6b  movapd xmm3, xmm0
+  0x0027dc6f  mov rax, [rax]
+  0x0027dc72  call qword ptr [rax+8]      ; stretch SDK setter
+  0x0027dc75  mov rax, [rbx+0x18]
+  0x0027dc79  mov [rbx+0x20], rax          ; cache rate
+  0x0027dc7d  movsd [rbx+0x28], xmm7       ; cache speed ratio
+  0x0027dc82  movsd [rbx+0x30], xmm8       ; cache third argument
+
+; caller 0x9278D0 fills the three arguments
+  0x009278eb  movsd xmm7, [rcx+0x6f4]
+  0x009278f3  mulsd xmm7, [rbx+0x39c]
+  0x0092795c  movss xmm0, [rbx+0x294]
+  0x00927964  addss xmm0, [rbx+0x158]
+  0x0092796c  cvtsi2ss xmm1, [rax+0x2e8]
+  0x00927974  addss xmm0, xmm1
+  0x00927978  cvtss2sd xmm1, xmm0         ; first argument
+  0x0092797d  movsd xmm2, [rip+0x213]
+  0x00927985  divsd xmm2, xmm7             ; speed ratio
+  0x00927989  movsd xmm3, [rax+0x324]      ; third argument
+  0x00927991  call 0x27dae0
+
+; source setter 0x27DDA0 resets the cache
+  0x0027def4  movabs rax, 0xbff0000000000000
+  0x0027defe  mov [rbx+0x20], rax          ; -1.0
+  0x0027df02  movabs rax, 0xbff0000000000000
+  0x0027df0c  mov [rbx+0x28], rax          ; -1.0
+  0x0027df10  movabs rax, 0x3ff0000000000000
+  0x0027df1a  mov [rbx+0x18], rax          ; 1.0

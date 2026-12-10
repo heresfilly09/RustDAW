@@ -212,6 +212,7 @@ flowchart LR
 | Slot 15 factory allocation | confirmed | classref -> 0x10320 -> VMT -0x30 (0xF960) -> 0x9410/0xFB40; 0x928728 replaces self |
 | `+0x2E8` store | instance write confirmed; object is `TResampler` | 0x92873F / 0x928C3F store the 0x27D070 result; the class ref 0x278980 comes from slot 0x2788B8 |
 | `0x27D070` TResampler constructor | confirmed | class ref slot 0x2788B8 -> 0x278980; 352 bytes, unit `DSP_Resample`; writes `+0x18`/`+0x20`/`+0x28`/`+0x30`, `+0xB0`, `+0xE0`, `+0x100`; six callers, all load 0x2788B8 |
+| `TResampler` +0x18..+0x30 | confirmed (static) | The four doubles cache the last stretch call. 0x27DAE0 is their only reader found in the class; it compares `xmm2` to `+0x28`, `+0x18` to `+0x20` and `xmm3` to `+0x30`, calls `[+0xF8]` vtable +8, then stores `+0x20 = +0x18`, `+0x28 = xmm2`, `+0x30 = xmm3`. Its single direct caller is 0x9278D0. The constructor seeds 1.0/-1.0/-1.0/0.5; 0x27DDA0 resets `+0x18`/`+0x20`/`+0x28` on a source change. `05-mixer-voices.md` 4.5.3 |
 | `0x27D360` buffer setup | confirmed | 0x27D270 allocates `+0x108`; 0x27D360 sets `+0xE8`/`+0xF0`; read bodies have no sample access |
 | `+0xF8` auxiliary object | candidate | created by 0x277F60 when `+0x78` is non-null; vtable +0x20 before dispatch, +0x18 after the copy |
 | `+0xF8` ordering | confirmed | 0x27EE55/0x27EEBE call +0x20 before 0x27F880 dispatch; 0x926E27 calls +0x18 after 0x27EB90 returns |
@@ -239,10 +240,9 @@ flowchart LR
 
 ## 5. Next review queue
 
-1. Give the `TResampler` constructor doubles at `+0x18`/`+0x20`/`+0x28`/`+0x30` a role, or leave them unnamed.
-2. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
-3. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
-4. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+1. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
+2. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
+3. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
 ## 6. How to update this graph
 
@@ -300,3 +300,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Ran a command-line render of a project with a 2-channel format-1 AudioClip source: 0x2903C0 set 2/1, 0x27DDA0 wrote `+0x48 = 3`, 0x27EB90 returned to 0x926C2B and 0x27E3F0 ran 200 times (the hook cap). Promoted the loaded shift and first loaded body to confirmed; added the trace dump and the 79th test. |
 | 2026-12-10 | Promoted the empty/default `+0x48` shift to confirmed (runtime): the 4.8.1 trace read 2 for a 2-channel format-0 source. The 0x27E1F0 body stays candidate because no trace hooked it. |
 | 2026-12-10 | Traced the two bucket-3 helper slots: both are IPP exports from `dsp_ippv2_x64.dll`, `ippsSin_64f_A50` (ordinal 369) and `ippsThreshold_LT_64f_I` (ordinal 425). A 12 s render logged 2,332 calls to each, all returning to 0x27A330's call sites. Closed the helper-body queue item. |
+| 2026-12-10 | Named the four `TResampler` constructor doubles: 0x27DAE0 caches the last stretch call in `+0x18`/`+0x20`/`+0x28`/`+0x30`, its single direct caller is 0x9278D0, and 0x27DDA0 resets the cache on a source change. Added note section 4.5.3 and the cache dump. |
