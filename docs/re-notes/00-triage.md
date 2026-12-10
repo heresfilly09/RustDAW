@@ -1,0 +1,210 @@
+# RE Triage — FL Studio engine
+
+Status: **Phase 1 triage, layers 1–5 complete.** The module is analysed; the subsystem map
+below is confirmed by evidence, not inference. Decompilation has started on the hosting
+surface only (`01-module-shell.md`).
+
+## 1. Reference identification
+
+| Field | Value | Evidence |
+|-------|-------|----------|
+| Module | `FLEngine_x64.dll` | file |
+| MD5 | `60a4e5191250b2f4dbaf33c1bc11ca7b` | `md5sum` |
+| Size | 26,907,128 bytes | PE headers |
+| Product | **FL Studio** | `VERSIONINFO` ProductName |
+| Version | **26.1.0.5530** | `VERSIONINFO` FileVersion, ProductVersion |
+| Vendor | Image-Line | `VERSIONINFO` CompanyName, LegalCopyright 1997-2026 |
+| Description | "FL Studio engine" | `VERSIONINFO` FileDescription |
+| Build time | 2026-07-02 14:07:12 UTC | PE timestamp `0x6a467090` |
+| Compiler | Delphi / Object Pascal (Embarcadero) | `System.*` / `Vcl.*` unit strings, `dbkFCallWrapperAddr` export |
+| Bitness | x64, PE32+, image base 0x400000 | PE headers |
+| Exports | 3, one real: `CreateFruityInstance` @ rva 0xf729d0 | export directory |
+| Imports | 24 modules, 740 symbols | import directory |
+| Functions | 58,455 with unwind records | exception directory |
+
+Dump: `dumps/engine.triage.txt`.
+
+## 2. Evidence base
+
+| Artefact | What it gives |
+|----------|---------------|
+| `dumps/engine.triage.txt` | headers, identity, sections, imports, exports, version resource, function table, strings, keyword hits, unit/class map, form list |
+| `dumps/export-createfruityinstance.disasm.txt` | the only real export, 60 instructions |
+| `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
+| `tools/disasm_at.py` | capstone disassembly by RVA, gate resolution, string attribution |
+| `dumps/` | text output; the module itself is the only binary and it is gitignored |
+
+## 3. Method, in order
+
+Cheapest and least invasive first. Stop at the lowest layer that answers the question.
+
+1. **Static headers** — machine, sections, subsystem, timestamp, entropy.
+2. **Compiler family** — decides which RTTI technique can work at all.
+3. **Import table** — architecture map: audio APIs, threading, UI, codecs, networking.
+4. **Export table** — the host-facing surface.
+5. **Version resource** — product identity, version, build.
+6. **Function table (`.pdata` / exception directory)** — real function boundaries on x64.
+7. **Strings** — RTTI unit and class names, action names, form paths, parameter names.
+8. **Targeted decompilation** — one subsystem at a time, hypothesis first.
+9. **Behaviour probes** — where static reading stalls: run the reference, compare outputs.
+
+## 4. Findings, layer by layer
+
+**Headers.** 14 sections, plain (not packed): `.text` entropy 5.84, `.data` 6.34. Sizes in
+`dumps/engine.triage.txt`. Two sections are unusual and matter later:
+
+| Section | Size | Flags | Entropy | Note |
+|---------|------|-------|---------|------|
+| `.text` | 16,384,876 | XR | 5.84 | normal code, 57,582 functions |
+| `.pdata` | 2,468,648 | **XRW** | 7.30 | **not** the unwind table — see below |
+| `.wd1` | 654,319 | XR | 7.07 | code, obfuscated style, 840 functions |
+| `.wd3` | 1,715,028 | XR | 7.31 | code + the real exception directory |
+| `.wd0` | 572,304 | R | 8.00 | encrypted or compressed blob, no code |
+| `.rsrc` | 2,153,207 | R | 6.08 | 2 MB of resources: forms, icons, cursors |
+
+**Compiler.** Delphi. No MSVC type descriptors, so class names come from Delphi RTTI and
+published form data instead: `Unit.TClass` strings and `forms.<name>` control paths.
+
+**Exports.** `CreateFruityInstance` (0xf729d0), `__dbk_fcall_wrapper` (0x1d5a0) and
+`dbkFCallWrapperAddr` (0x11e32b0). The last two are the Delphi RTL call-wrapper, so the
+real host API is one function. The host (`FL64.exe`) gets everything through the object
+that function returns.
+
+**Function table.** 58,455 unwind records, 11,428,643 bytes of code covered. The exception
+directory is at rva 0x19f1740 inside `.wd3`, **not** in the section named `.pdata`.
+
+**Call indirection.** `.pdata` is a jump table. 4,275 of 4,294 direct calls sampled (1,500
+functions) land in `.pdata` and resolve through exactly one `jmp rel32` into `.text`; 19 are
+direct. So every internal call goes through a thunk, and a call graph is recoverable by
+following one hop. `tools/disasm_at.py` does that and prints `-> thunk x1 to <rva>`.
+
+**Strings.** 166 unit/class pairs and 78 form names recovered from published control paths.
+Action names follow a pattern: `ShortcutsModule.EE<Name>Action` (576 hits). Parameter and
+widget paths follow `forms.<form>.<control>`, e.g.
+`forms.dwprenderform.qualitybox.dimpdcdelaybox`.
+
+**Timebase.** `PPQSelect` with `12 PPQ`, `16 PPQ`, `24 PPQ` strings, plus `TempoEdit`,
+`TTempoMap`, `timeGetTime` and `QueryPerformanceCounter` imports. FL's factory timebase is
+96 PPQ; the selectable values above are the UI presets for imported/legacy data.
+
+**Audio device.** Imports: `dsound.dll` (DirectSound), `winmm.dll` (wave/MIDI, 24 symbols),
+`msacm32.dll` (ACM codecs), `wininet.dll`, `wintrust.dll`. Strings: `AsioCLSID`,
+`AsioExtra`, `DirectSound`, `Buffer length %dsmp (%dms)`, `Buffer length (DS)`. No WASAPI
+imports: either loaded dynamically through `CoCreateInstance`, or not used. Needs
+decompilation to settle.
+
+**Plugin host.** Strings show both formats: `TCLAPPlugin`, `TEventList`, `TVstPanel`,
+`FL Studio VSTi`, `TPluginFileInfo`, `TPluginPresetInfo`, `TPluginMissingData`. CLAP support
+is real, not just naming.
+
+**Project format.** `FlpLoad.TFlpChannel`, `TPluginPresetInfo`, `FLPFormat`. The loader unit
+name (`FlpLoad`) is recovered; the chunk layout still needs work.
+
+## 5. What this means for the plan
+
+1. **Decompilation is viable but not free.** Code is ordinary x64 behind one level of thunk
+   indirection, so static reading works. Cost per function is the thunk hop and the Delphi
+   calling convention, not obfuscation of `.text`.
+2. **Two code regions are not ordinary.** `.wd1` and `.wd3` samples disassemble as stack
+   mangling and junk immediates (`push imm; not [rsp]; mov [rsp], rcx; jmp +0`), and the PE
+   entry point (rva 0x1912516, in `.wd3`) has the same shape. 873 of 58,455 functions live
+   there. They are analysable only dynamically (dump the page after it is decrypted, or
+   trace execution), or they stay black boxes.
+3. **Delphi RTTI is the object model.** Unit and class names, plus published field names
+   (`volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel` seen in the short-key list),
+   describe the object layout without reading a single instruction.
+4. **The host API is one function.** Everything is `CreateFruityInstance`, so the contract to
+   reproduce is that object's interface, which has to be recovered from the caller side
+   (`FL64.exe`) or from the vtable it returns.
+
+## 6. Subsystem map — evidence status
+
+Confirmed means triage produced direct evidence. Partial means a name or an import exists
+but the behaviour is unread. Unknown means nothing yet.
+
+| # | Subsystem | Evidence from triage | Status |
+|---|-----------|---------------------|--------|
+| 1 | Audio device I/O | dsound/winmm/msacm32 imports, ASIO CLSID strings, buffer-length strings | Partial |
+| 2 | Audio graph / routing | `Voices` unit: `TMixVoice`, `TMixVoiceHybrid`, `TMixVoiceGenPlug`, `TMixVoiceAudioClip`, `TMixVoiceAutomationClip` | Partial |
+| 3 | Buffer management | `ChannelSamplePool`, `WaveformCacheProcessor`, `Buffer length` strings | Partial |
+| 4 | Transport clock | 12/16/24 PPQ strings, `TTempoMap`, `QueryPerformanceCounter`, `timeGetTime` | Confirmed (names) |
+| 5 | Pattern / sequencer data | `pattern` (402 hits), `TFlpChannel`, playlist forms | Partial |
+| 6 | Note model | none yet — needs decompilation of the piano roll model | Unknown |
+| 7 | Swing / groove | `GrooveBox`, `ChanTruncateSwingNotes`, `prquantizeform` | Partial |
+| 8 | Mixer topology | `mixer` (493 hits), routing and sidechain action names, `forms.mixer.*` | Partial |
+| 9 | Gain staging | fader/pan widget names only, no constants | Unknown |
+| 10 | PDC | `Mixer.PDC`, `AutoPDCMenu`, `dwprenderform.qualitybox.dimpdcdelaybox` | Confirmed (names) |
+| 11 | Metering | `%.2f LUFS`, peak meter strings | Partial |
+| 12 | Plugin host bridge | `TCLAPPlugin`, `TVstPanel`, `FL Studio VSTi`, missing-plugin dialog | Confirmed (formats) |
+| 13 | Built-in instruments | preset strings only, no DSP classes | Unknown |
+| 14 | Built-in effects | `Fruity Compressor`, `Fruity Phaser`, `Convolution reverb`, `Fruity Vocoder` | Partial |
+| 15 | Audio editor / tools | `Spectrum`, `Oscilloscope`, `Vocoder` strings, `grapheditor` form | Partial |
+| 16 | UI framework | VCL + OpenGL (`wgl*` imports), 78 form names, theme editor | Confirmed |
+| 17 | Keyboard shortcuts | `ShortcutsModule.EE*Action` (576 hits), shortcut editor form | Confirmed |
+| 18 | Project file format | `FlpLoad.TFlpChannel`, `FLPFormat` | Partial |
+| 19 | Export / render | `RenderWAV`, `TParseWAV`, FLAC/MP3/Ogg format strings, dither controls | Partial |
+| 20 | MIDI I/O | winmm MIDI imports (24), `TMIDIForm`, `sysexData`, MIDI import form | Confirmed |
+
+## 7. Tooling state
+
+| Tool | State |
+|------|-------|
+| `python3` + `tools/pe_triage.py` | ready, standard library only, run on the reference module |
+| `tools/disasm_at.py` | ready, needs `capstone` from `.venv` |
+| `tools/xref.py` | ready, needs `capstone`; index of 58,455 functions, 234,786 call edges, 47,197 data refs, cached per module MD5 |
+| `.venv` with `capstone` 5.0.7, `pefile` 2024.8.26 | ready |
+| `objdump` (GNU binutils) | ready |
+| Rust toolchain 1.100.1 | ready |
+| radare2 / Ghidra / IDA / borer / REA | **not present** — no decompiler, only disassembly |
+| Runtime probing | needs Windows; this container cannot load the module |
+
+Consequence: no pseudocode. Every finding has to come from disassembly, strings, and
+structure. That is slower per function and it sets the cost of the whole plan.
+
+## 8. Decisions and open questions
+
+Decided by the author, 2026-12-09:
+
+- **Approach: full decompilation.** Algorithms come from the binary, not from a clean room.
+  Licensing risk accepted; repository stays private while the module is in it.
+- The module is committed under `reference/`; repository is private.
+- **Obfuscated functions stay unknown for now.** The 873 functions in `.wd1`/`.wd3` and the
+  entry stub are listed as a known gap and are revisited only if a subsystem depends on them.
+  Work continues on the 57,582 readable `.text` functions.
+
+Open:
+
+1. **Host contract.** The object returned by `CreateFruityInstance` is the real engine API.
+   Reading it needs `FL64.exe` (the caller) — not yet available.
+2. **Effect and instrument DSP.** FL's built-in plugins are separate modules (`Fruity*.dll`)
+   in the install directory. The engine strings only name them. Reproducing them needs those
+   modules, not this one.
+3. **Code attribution.** Three anchors were tried and only one works; see section 9.
+
+## 9. Locating code — what works and what does not
+
+`tools/xref.py` indexes every function from the exception directory, resolves the `.pdata`
+gates and records rip-relative data references. Results of testing the three ways to attach a
+name to a function:
+
+| Anchor | Result | Evidence |
+|--------|--------|----------|
+| String literals in code | **Works only for library text** | zlib messages (`"header crc mismatch"`), `"Runtime error ... at ..."`, `"TPF0"` map to functions correctly |
+| FL's own message strings | **No hit** | `"Couldn't create the DirectSound main object."` at rva 0x106a318 has no reference from any indexed function, ASCII or UTF-16 |
+| Import call sites | **No hit** | `dsound.dll!DirectSoundCreate` is at IAT rva 0x18f97d0 per the descriptor table, but no function references it; the 834 `ff 25` jumps into `.idata` land on slots whose 8-byte contents are scrambled, not import names |
+
+Why this is not a tool bug, and what it implies:
+
+1. Most strings in `.data` are **compiled VCL form data**, not code literals. The DFM
+   signature `TPF0` is referenced by the form loader, and the property strings we mined
+   (`\tAsioCLSID`, `forms.mixer.*`) sit inside those streams, read by offset at load time.
+   So the subsystem map from strings is valid, but it does not point at code.
+2. `.idata` holds a **scrambled stub table**. The descriptor table (in `.wd3`) still lists
+   all 24 modules and 740 symbols, so the import *list* is intact; only the call-site to
+   symbol binding is hidden.
+3. Consequence: the reliable static anchor for FL's own code is the **Delphi RTTI and VMT
+   layer** — class name to published-method table gives real function addresses. That is the
+   next tool, and it is the same structure that gave the unit map.
+
+Alternatives, if RTTI proves insufficient: a runtime dump on Windows (IAT and page contents
+become readable after load), or `FL64.exe` as a second static target.

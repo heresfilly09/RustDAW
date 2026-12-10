@@ -1,0 +1,1485 @@
+file            FLEngine_x64.dll
+size            26907128 bytes
+machine         x64
+pe magic        0x20b (PE32+)
+image base      0x400000
+subsystem       2
+entry point     rva=0x1912516  va=0x1d12516
+timestamp       1783001232 (0x6a467090)
+size of image   30633984
+
+== compiler / runtime family ==
+  Delphi / Object Pascal
+
+== sections ==
+  .text     vaddr=0x00001000 vsize=16384876  raw=16385024  entropy=5.84
+  .data     vaddr=0x00fa2000 vsize=2337152   raw=2337280   entropy=6.34
+  .bss      vaddr=0x011dd000 vsize=3706532   raw=0         entropy=0.00
+  .idata    vaddr=0x01566000 vsize=26460     raw=26624     entropy=7.25
+  .didata   vaddr=0x0156d000 vsize=5216      raw=5632      entropy=3.44
+  .edata    vaddr=0x0156f000 vsize=148       raw=512       entropy=1.92
+  .rdata    vaddr=0x01570000 vsize=69        raw=512       entropy=1.19
+  .wd0      vaddr=0x01571000 vsize=572304    raw=572416    entropy=8.00
+  .pdata    vaddr=0x015fd000 vsize=2468648   raw=2467840   entropy=7.30
+  .wd1      vaddr=0x01858000 vsize=654319    raw=654336    entropy=7.07
+  .wd2      vaddr=0x018f8000 vsize=6160      raw=6656      entropy=3.68
+  .wd3      vaddr=0x018fa000 vsize=1715028   raw=1715200   entropy=7.31
+  .rsrc     vaddr=0x01a9d000 vsize=2153207   raw=2153472   entropy=6.08
+  .reloc    vaddr=0x01cab000 vsize=573112    raw=573440    entropy=6.37
+
+== imports by module ==
+  shlwapi.dll  (1 symbols)
+      PathUnExpandEnvStringsW
+  opengl32.dll  (2 symbols)
+      wglUseFontBitmapsW
+      wglGetProcAddress
+  version.dll  (3 symbols)
+      GetFileVersionInfoSizeW
+      VerQueryValueW
+      GetFileVersionInfoW
+  user32.dll  (227 symbols)
+      CopyImage
+      SetMenuItemInfoW
+      GetMenuItemInfoW
+      DefFrameProcW
+      SetCaretPos
+      CharToOemBuffW
+      ScrollWindowEx
+      GetUpdateRgn
+      FrameRect
+      RegisterWindowMessageW
+      GetMenuStringW
+      FillRect
+      SendMessageA
+      IsClipboardFormatAvailable
+      EnumWindows
+      ShowOwnedPopups
+      GetClassInfoW
+      GetScrollRange
+      SetActiveWindow
+      GetActiveWindow
+      DrawEdge
+      GetKeyboardLayoutList
+      LoadBitmapW
+      EnumChildWindows
+      UnhookWindowsHookEx
+      SetCapture
+      GetCapture
+      CreatePopupMenu
+      ShowCaret
+      GetMenuItemID
+      DestroyCaret
+      CharLowerBuffW
+      PostMessageW
+      IsZoomed
+      SetParent
+      DrawMenuBar
+      InvalidateRgn
+      GetClientRect
+      IsChild
+      ShowCursor
+      ... 187 more
+  oleaut32.dll  (19 symbols)
+      SafeArrayPutElement
+      GetErrorInfo
+      VariantInit
+      VariantClear
+      SysFreeString
+      SafeArrayAccessData
+      SysReAllocStringLen
+      SafeArrayCreate
+      SafeArrayGetElement
+      GetActiveObject
+      SysAllocStringLen
+      SafeArrayUnaccessData
+      SafeArrayPtrOfIndex
+      SafeArrayGetElemsize
+      VariantCopy
+      SafeArrayGetUBound
+      SafeArrayGetLBound
+      VariantCopyInd
+      VariantChangeType
+  advapi32.dll  (14 symbols)
+      RegSetValueExW
+      RegEnumKeyExW
+      RegDeleteKeyW
+      OpenProcessToken
+      RegOpenKeyExW
+      RegQueryInfoKeyW
+      RegOpenKeyExA
+      RegDeleteValueW
+      RegFlushKey
+      RegQueryValueExW
+      RegEnumValueW
+      GetTokenInformation
+      RegCloseKey
+      RegCreateKeyExW
+  kernel32.dll  (186 symbols)
+      SetFileAttributesW
+      GetFileType
+      SetFileTime
+      PowerSetRequest
+      QueryDosDeviceW
+      RtlUnwindEx
+      DeleteAtom
+      GetACP
+      PowerClearRequest
+      GetExitCodeProcess
+      IsBadWritePtr
+      CloseHandle
+      LocalFree
+      GetCurrentProcessId
+      SizeofResource
+      VirtualProtect
+      TlsAlloc
+      SetEnvironmentVariableW
+      OpenFileMappingW
+      QueryPerformanceFrequency
+      IsDebuggerPresent
+      FindNextFileW
+      GetFullPathNameW
+      VirtualFree
+      GetProcessHeap
+      ExitProcess
+      HeapAlloc
+      CreateTimerQueueTimer
+      GetCPInfoExW
+      GlobalSize
+      FindAtomW
+      RtlUnwind
+      GetCPInfo
+      EnumSystemLocalesW
+      GetStdHandle
+      GetTimeZoneInformation
+      FileTimeToLocalFileTime
+      SystemTimeToTzSpecificLocalTime
+      GetModuleHandleW
+      PowerCreateRequest
+      ... 146 more
+  wintrust.dll  (1 symbols)
+      WinVerifyTrust
+  SHFolder.dll  (1 symbols)
+      SHGetFolderPathW
+  crypt32.dll  (7 symbols)
+      CertGetNameStringW
+      CryptQueryObject
+      CertFindCertificateInStore
+      CertFreeCertificateContext
+      CertCloseStore
+      CryptMsgGetParam
+      CryptMsgClose
+  gdi32.dll  (127 symbols)
+      Pie
+      SetBkMode
+      GetRandomRgn
+      CreateCompatibleBitmap
+      CreatePolygonRgn
+      BeginPath
+      GetEnhMetaFileHeader
+      CloseEnhMetaFile
+      RectVisible
+      AngleArc
+      ResizePalette
+      SetAbortProc
+      SetTextColor
+      GetTextColor
+      StretchBlt
+      ExtSelectClipRgn
+      RoundRect
+      SelectClipRgn
+      RectInRegion
+      RestoreDC
+      SetRectRgn
+      GetTextMetricsW
+      GetWindowOrgEx
+      SetPixelV
+      CreatePalette
+      CreateDCW
+      CreateICW
+      CreatePen
+      PolyBezierTo
+      GetStockObject
+      CreateSolidBrush
+      Polygon
+      MoveToEx
+      PlayEnhMetaFile
+      Ellipse
+      StartPage
+      GetBitmapBits
+      StartDocW
+      GetSystemPaletteEntries
+      GetEnhMetaFileBits
+      ... 87 more
+  mpr.dll  (4 symbols)
+      WNetEnumResourceW
+      WNetGetUniversalNameW
+      WNetCloseEnum
+      WNetOpenEnumW
+  winmm.dll  (24 symbols)
+      timeEndPeriod
+      midiInClose
+      midiInPrepareHeader
+      timeGetTime
+      midiOutOpen
+      midiInStop
+      midiInOpen
+      midiOutShortMsg
+      timeBeginPeriod
+      midiOutClose
+      midiOutGetNumDevs
+      midiOutGetErrorTextW
+      midiInAddBuffer
+      midiOutGetDevCapsW
+      midiInGetDevCapsW
+      midiOutPrepareHeader
+      midiInUnprepareHeader
+      timeGetDevCaps
+      midiInGetNumDevs
+      midiOutLongMsg
+      midiInReset
+      midiInGetErrorTextW
+      midiOutUnprepareHeader
+      midiInStart
+  oleacc.dll  (1 symbols)
+      LresultFromObject
+  wininet.dll  (15 symbols)
+      InternetCloseHandle
+      HttpAddRequestHeadersW
+      InternetGetLastResponseInfoW
+      InternetConnectW
+      InternetSetOptionW
+      InternetWriteFile
+      HttpEndRequestW
+      InternetGetConnectedState
+      HttpSendRequestExW
+      InternetReadFile
+      HttpOpenRequestW
+      InternetOpenUrlW
+      InternetOpenW
+      HttpQueryInfoW
+      HttpQueryInfoA
+  winspool.drv  (5 symbols)
+      DocumentPropertiesW
+      ClosePrinter
+      OpenPrinterW
+      GetDefaultPrinterW
+      EnumPrintersW
+  comdlg32.dll  (2 symbols)
+      GetSaveFileNameW
+      GetOpenFileNameW
+  comctl32.dll  (30 symbols)
+      FlatSB_SetScrollInfo
+      ImageList_DragMove
+      ImageList_Destroy
+      _TrackMouseEvent
+      ImageList_DragShowNolock
+      ImageList_Add
+      ImageList_GetDragImage
+      FlatSB_SetScrollProp
+      ImageList_Create
+      ImageList_EndDrag
+      ImageList_DrawEx
+      ImageList_SetImageCount
+      FlatSB_GetScrollPos
+      FlatSB_SetScrollPos
+      InitializeFlatSB
+      FlatSB_GetScrollInfo
+      ImageList_Write
+      ImageList_SetBkColor
+      ImageList_GetBkColor
+      ImageList_BeginDrag
+      ImageList_GetIcon
+      ImageList_Replace
+      ImageList_GetImageCount
+      ImageList_DragEnter
+      ImageList_GetIconSize
+      ImageList_SetIconSize
+      ImageList_Read
+      ImageList_DragLeave
+      ImageList_Draw
+      ImageList_Remove
+  shell32.dll  (22 symbols)
+      DragQueryFileW
+      SHGetSpecialFolderLocation
+      Shell_NotifyIconW
+      DragAcceptFiles
+      SHGetPathFromIDListW
+      ShellExecuteExW
+      PathCleanupSpec
+      DragFinish
+      SHChangeNotifyDeregister
+      SHGetMalloc
+      ILCreateFromPathW
+      SHGetFileInfoW
+      DragQueryPoint
+      SHGetFolderPathW
+      SHGetDesktopFolder
+      SHChangeNotifyRegister
+      ILFree
+      SHFileOperationW
+      SHAppBarMessage
+      SHAddToRecentDocs
+      ShellExecuteA
+      ShellExecuteW
+  IMAGEHLP.DLL  (3 symbols)
+      ImageRvaToVa
+      ImageDirectoryEntryToData
+      ImageNtHeader
+  ole32.dll  (29 symbols)
+      CreateDataAdviseHolder
+      StgCreateDocfileOnILockBytes
+      CoCreateInstance
+      OleGetClipboard
+      CLSIDFromString
+      OleSetClipboard
+      IsEqualGUID
+      OleFlushClipboard
+      CreateStreamOnHGlobal
+      OleIsCurrentClipboard
+      CreateILockBytesOnHGlobal
+      CoGetClassObject
+      CoInitialize
+      OleDraw
+      CoTaskMemAlloc
+      DoDragDrop
+      StringFromCLSID
+      CoMarshalInterThreadInterfaceInStream
+      RevokeDragDrop
+      IsAccelerator
+      CoGetInterfaceAndReleaseStream
+      CoUninitialize
+      ReleaseStgMedium
+      RegisterDragDrop
+      OleInitialize
+      ProgIDFromCLSID
+      OleUninitialize
+      CoTaskMemFree
+      OleSetMenuDescriptor
+  msacm32.dll  (14 symbols)
+      acmStreamSize
+      acmStreamClose
+      acmFormatChooseW
+      acmDriverClose
+      acmStreamUnprepareHeader
+      acmDriverOpen
+      acmStreamMessage
+      acmDriverDetailsA
+      acmStreamOpen
+      acmFormatSuggest
+      acmStreamConvert
+      acmDriverEnum
+      acmStreamPrepareHeader
+      acmMetrics
+  api-ms-win-crt-string-l1-1-0.dll  (1 symbols)
+      memset
+  dsound.dll  (2 symbols)
+      DirectSoundEnumerateA
+      DirectSoundCreate
+
+== exports ==
+  <module name: FLEngine_x64.dll>
+  CreateFruityInstance  rva=0xf729d0
+  __dbk_fcall_wrapper  rva=0x1d5a0
+  dbkFCallWrapperAddr  rva=0x11e32b0
+  <entries=3 named=3>
+
+== version resource ==
+  FileVersion(fixed)       26.1.0.5530
+  ProductVersion(fixed)    26.1.0.5530
+  CompanyName              Image-Line
+  FileDescription          FL Studio engine
+  FileVersion              26.1.0.5530
+  InternalName             FL Studio
+  LegalCopyright           Copyright (c) 1997-2026 by Image-Line. All rights reserved.
+  ProductName              FL Studio
+  ProductVersion           26.1.0.5530
+
+== function table (.pdata) ==
+  functions           58455
+  code covered        11428643 bytes
+  rva range           0x7380 .. 0x19debad
+    <= 16    bytes      8434
+    <= 64    bytes      32091
+    <= 256   bytes      50167
+    <= 1024  bytes      57036
+    <= 4096  bytes      58279
+    >  4096 bytes      176
+    in .text     57582
+    in .wd1      840
+    in .wd3      33
+  largest functions (rva, size):
+    0x01899da3  336441   .wd1
+    0x0198c76a  336434   .wd3
+    0x00f14820  71331    .text
+    0x003cf590  71285    .text
+    0x003e4e70  44020    .text
+    0x00b45200  43277    .text
+    0x00b21c90  38807    .text
+    0x00dad7f0  37201    .text
+    0x00a5c9f0  35839    .text
+    0x00d9f7e0  33256    .text
+    0x00cc2360  32177    .text
+    0x00d90ca0  30215    .text
+    0x00dd7690  30012    .text
+    0x00b2c920  25502    .text
+    0x0081ebd0  25298    .text
+
+== rtti class candidates ==
+  bad_alloc@std
+  bad_exception@std
+  exception@std
+  type_info
+
+== strings (top 400 by repeat count, min length 6) ==
+  distinct strings    65028
+  length-prefixed     596
+  Caption
+  Height
+  Create
+  ThemeID
+  TQuickMenuItem
+  Options
+  QuickFont.Name
+  QuickFont.Color
+  ParentFont
+  OnClick
+  UAUWVSH
+  System.Generics.Collections
+  Cursor
+  	AComparer
+  crHandPoint
+  ParentColor
+  AUWVSH
+  tbTransparent
+  Collection
+  Action
+  Sender
+  AVAUWVSH
+  ([^_A]
+  Destroy
+  UAVAUWVSH
+  BinarySearch
+  FoundIndex
+  BC_Rounded_Rel_Light
+  loTransparent
+  FXWhen
+  BorderStyleEx
+  loNoClicks
+  P_Normal
+  MoveNext
+  GetEnumerator
+  Spacing
+  FXType
+  	FX_OnOver
+  loNoMoveUp
+  ToArray
+  Current
+  TQuickLabel
+  [^_A]]
+  P_NormalBold
+  Margins.Bottom
+  tbHasDownGlyph
+  Margins.Right
+  Margins.Top
+  Margins.Left
+  DefaultValue
+  Values
+  OnChange
+  clNone
+  FX_Blend
+  ExplicitLeft
+  AlignWithMargins	
+  tbBorder
+  InsertRange
+  GroupIndex
+  	bsxSingle	bsxOpaque
+  Touch.InteractiveGestures
+  BC_Bean
+  TSysBtn
+  Options2
+  BorderStyle
+  TopLeftCorner
+  BottomRightCorner
+  tbDirectClick
+  TopRightCorner
+  BottomLeftCorner
+  eH[^_]
+  igTwoFingerTap
+  TabOrder
+  loAutoWidth	loVCenter
+  e8[^_]
+  igZoom
+  FDictionary
+  ADictionary
+  Category
+  igRotate
+  SlowMotionDiv
+  FIndex
+  ScrollerColor
+  	Direction
+  	MoveSpeed
+   [^_A]A^
+  AddRange
+  0[^_A]A^
+  	TQuickBtn
+  System
+  ExtraColor
+  Anchors
+  TObject
+  PopupAlign
+  FS_Transparent
+  wwSmoothing
+  TAction
+  HotSideY
+  ScrollOptions
+  ParentColor	
+  P_ILGlyphs
+  ScrollerBtnStyle
+  tbShowPressed
+  FillPressedColor
+  VectorOptions
+  ShortCut
+  TVectorCheckBox
+  eX[^_]
+  PauseStepStyle
+  psSober
+  wwAutoSize
+  sbScrollChildren
+  Visible
+  FS_Sober
+  tbAutoSize
+  bsColorSingle
+  P_TitleBar
+  taRightJustify
+  vwAutoRailColor
+  	AutoCheck	
+  Popup_Normal
+  sbParentAlphaAlt
+  RailRingColor
+  HotSideX
+  e@[^_A]]
+  EPH;EH
+  	PopupMenu
+  Remove
+  Enabled
+  	TextAlign
+  RulerBigSteps
+  Buffer
+  FCount
+  TVectorPanel
+  taCenter
+  Padding.Top
+  FItems
+  SysCommand
+  e0[^_A]]
+  eP[^_A]]
+  GetItem
+  StartAngle
+  TrimExcess
+  SetItem
+  GearSize
+  CapSize
+  GearShadowSize
+  CapShadowSize
+  DentSize
+  EndAngle
+  	GearColor
+  CapColor
+  	ACapacity
+  ExplicitWidth
+  akLeft
+  CapacityX
+  sbAutoPadding
+  	FComparer
+  IsEmpty
+  tbDownArrow
+  BC_Arrow_Out_H
+  vwPointerOnCap
+  maManual
+  eh[^_]
+  ttaLeft
+  akBottom
+  [^_A]A^]
+  TCollectionNotification
+  RulerSmallSteps
+  CapPressedColor
+  e`[^_A]]
+  tbOwnPopupProp
+  Touch.ParentTabletOptions
+  Touch.TabletOptions
+  TVectorWheel
+  BC_Cushion_Light_H
+  ExplicitTop
+  tbFlatCornersOnPopup
+  ExplicitHeight
+  	RadioItem	
+  Insert
+  AItems
+  akRight
+  OnMouseDown
+  FS_SoberCombo
+  CaptionHeight
+  Delete
+  Comparer
+  TQuickCombo
+  eH[^_A]A^]
+  QuickFont.Height
+  QuickFont.Aspect
+  QuickFont.Sharpness
+  QuickFont.YSpacing
+  QuickFont.MaxXSpacing
+  VWR_FlatGauge	FillColor
+  e8[^_A]A^]
+  System.Generics.Defaults
+  Checked	
+  AutoLineReduction
+  FS_SoberOutlineTransparent
+  FX_Color
+  loVCenterUpper
+  Items.Strings
+  IndexOf
+  AIndex
+  Extract
+  alCustom
+  	FTypeInfo
+  AValue
+  FNotify
+  RemoveItem
+  Index1
+  Index2
+  scNone
+  PointerStyle
+  FCompare
+  	FOnNotify
+  FListObj
+  Exchange
+  ACount
+  	VWPS_None	RailStyle
+  eX[^_A]A^]
+  Contains
+  CurIndex
+  NewIndex
+  Reverse
+  HotMargins	
+  IndexOfItem
+  ExtractItem
+  Expand
+  OnNotify
+  System.Classes
+  bsNone
+  DeleteRange
+  	ExtractAt
+  LastIndexOf
+  ep[^_A]]
+  HelpContext
+  P_Tiny2
+  	Alignment
+  Integer
+  ex[^_]
+  Source
+  FormCreate
+  TextHeight
+  TQuickPopupMenu
+  wwCentered
+  Offset
+  FormDestroy
+  Boolean
+  H[^_A]
+  toPressAndHold
+  FormShow
+  wwPause
+  ClientHeight
+  	Font.Name
+  ClientWidth
+  OnPaint
+  AccelKey
+  	loVCenter
+  ILIndex
+  Font.Style
+  CloseBtn
+  P_DigitWheel
+  Position
+  AOwnsObjects
+  FruityLoopsMainForm.WheelMenu
+  Instance
+  	OnExecute
+  vwFillRail
+  ResetBtn
+  HandlePressedColor
+  RailSize
+  RailPressedSize
+  RailOutline
+  HandleSize
+  HandleSizeAspect
+  HandleMiddle
+  HandleCornerAspect
+  ShadowSize
+  NewCaption
+  VirtualTrees
+  HandleCornerSize
+  RulerStyle
+  ShowHint	
+  HandleColor
+  View	AutoCheck	
+  HandlePinch
+  HandleBorder
+  TNewCaption
+  IsEmptyX
+  Orientation
+  wwSliderIncMode
+  AutoHotkeys
+  	RailColor
+  DesignSize
+  ParentShowHint
+  TVectorSlider
+  e([^_]
+  FileName
+  vwSnapRuler
+  vwSnapHandle
+  Font.Color
+  eh[^_A]A^]
+  HashCode
+  GrowThresholdX
+  Stream
+  toFlickFallbackKeys
+  FGrowThreshold
+  FOnKeyNotify
+  FOnValueNotify
+  FKeyCollection
+  FValueCollection
+  TryGetValue
+  AddOrSetValue
+  TryAdd
+  ContainsValue
+  OnMouseMove
+  bsxMiter
+  MaxBtn
+  mbLeft
+  ExtractPair
+  ContainsKey
+  alRight
+  Font.Height
+  PopupButton
+  ResetBtnClick
+  Section
+  OnPopup
+  Column
+  	VSR_Gauge
+  NoScroll	
+  AOwner
+  Popup_Bottom
+  FXAttack
+  OnValueNotify
+  8[^_A]
+  Data.DBXCommon
+  e [^_A]]
+  Transparent
+  sbCollapsible
+  System.SysUtils
+  System.Rtti
+  FL Studio
+   MIDI 
+  Font.Charset
+  DEFAULT_CHARSET
+  @[^_A]A^
+  HandleStyle
+  FormKeyDown
+  alClient
+  ScrollerStyle
+  VSP_ColorLine
+  RulerPan
+  VSH_ChromeKnob
+  	BC_Bean_H
+  HScrollerSize
+  vwReflection
+  CaptionizeBtn
+  VScrollerSize
+  TBaseVirtualTree
+  trHorizontal	FillColor
+  Ownerships
+  Vcl.Controls
+  OnMouseActivate
+  wwRulerPauses
+  OnCreate
+  fsBold
+  OnKeyNotify
+  Assign
+  Accept
+  OnResize
+  TextLeft
+  ILGlyphsEx.ilfont
+  UUUUUU
+  TVectorDigiWheel
+  clWindowText
+  	TMenuItem
+  Collisions
+  ex[^_A]A^]
+  Touch.InteractiveGestureOptions
+  Hints.Strings
+  P_Large
+  tbOnOver
+  CommonQuickControls
+  VSPS_Ruler
+  FS_Pad
+  MinBtn
+  psSoberFocus
+  ZExpressions
+  P_Small
+  MenuAnimation
+  QuickLabel1
+  useGlobalIndex
+  FormPDefClick
+  HighVisibility
+  HV_Off
+  Default
+  	FormClose
+
+== keyword evidence ==
+  keyword                subsystem                 hits  examples
+  asio                   1 audio device            62   
+      	AsioCLSID
+      	AsioExtra
+      	AsioExtra@J
+      	AsioExtraHI
+  wasapi                 1 audio device            0    
+  directsound            1 audio device            17   
+       DirectSound 
+      ^^External^DirectSound
+      ^DirectSound
+      Couldn't create the DirectSound main object.
+  dsound                 1 audio device            0    
+  waveout                1 audio device            0    
+  buffer length          1 audio device            4    
+      Buffer length
+      Buffer length %dsmp (%dms)
+      Buffer length (DS)
+      Buffer length: 
+  sample rate            1 audio device            14   
+      Error|The sample rate of this sample is too high. Choose a different t
+      Please try another sample rate.
+      Sample rate
+      Sample rate (Hz)
+  resampl                1 audio device            19   
+      	&Resample	OnExecute
+      &Resampling
+      -Resampling
+      /forms.pluginform.smpsheet.wavepanel.resamplebox
+  latency                1/10 timing, PDC          42   
+       supports low latency input
+      "-Bypass track latency compensation
+      #&Reset manual latency on all tracks
+      &Latency compensation
+  pdc                    10 PDC                    6    
+      	Mixer.PDC
+      Mixer.PDC
+      MixerImplementation	Mixer.PDC
+      PDCMenu
+  ppq                    4 clock                   17   
+      	PPQSelect
+      12 PPQ
+      16 PPQ
+      24 PPQ
+  tick                   4 clock                   18   
+      	TickCount
+      	TickMarksx
+      Align tick lengths
+      Bar : Beat : Tick
+  swing                  7 swing                   28   
+      %Set truncate swing notes for selected
+      /forms.pluginform.funcsheet.timepanel.swinglabel	Alignment
+      2forms.pluginform.funcsheet.timepanel.swingmixwheel
+      Add swing
+  groove                 7 swing                   39   
+      	GrooveBox
+      	GrooveBoxh
+      !forms.prarpform.groovebox.openbtn
+      #forms.pluginform.smpsheet.groovebox
+  quantiz                2 sequencer               34   
+      	-Quantize
+      &Quantize song jumps
+      -Quantize
+      0|Quick quantization using the current resolution
+  tempo                  4 clock                   140  
+      	TempoEdit
+      "forms.taptempoform.tempotapsyncbox
+      %s - detect tempo
+      &Detect tempo
+  bpm                    4 clock                   57   
+      	BPMDefBtnH	
+      	TQuickBtn	BPMDefBtn
+       %d BPM
+       %d BPM^%s%%
+  pattern                5 pattern                 300  
+      	&Patterns
+       (pattern)
+       ShortcutsModule.PatternBtnAction
+       |Merge takes to a single pattern	RadioItem	
+  playlist               5 pattern                 178  
+      	&Playlist
+       Clone selected playlist track(s)
+       Export all playlist track groups
+       TList<Tests.Playlist.TTestDescr>
+  piano roll             2 sequencer               65   
+        List piano roll chords
+       Show complete piano roll preview
+      !Monophonic painting in piano roll
+      !Piano roll - limiter / transposer
+  automation             5 pattern                 155  
+      &&Automation for last tweaked parameter
+      &Automation
+      &Automation clips reset remote controls
+      &Automation for last tweaked parameter
+  clip                   5 pattern                 334  
+      	ClipPanel
+      "Create new clips with manual fades
+      "S&witch all audio clip channels to
+      %s.ClipboardFormat is read-onlyfA required system function (URLMON.Cop
+  mixer                  8 mixer                   406  
+      	Mixer.PDC
+       (mixer)
+       forms.mixer.newcaption.viewssbtn
+       forms.mixer.sharedpanel.mixinbtn
+  insert                 8 mixer                   80   
+      !InsertMixerTrackFromStateMenuItem@
+      !|Insert flam before original drum
+      %d. Insert %d
+      &Insert
+  send                   8 mixer                   140  
+      !Send previous to selected channel
+      #|Disable to send sustain to plugins
+      &Send to selected channel or focused plugin
+      &Send to selected mixer track
+  sidechain              8 mixer                   18   
+       Sidechain selected to this track
+       Sidechain this track to selected
+      %Sidechain selected to this track only
+      %Sidechain this track to selected only
+  routing                8 mixer                   19   
+      &Channel routing
+      &Track routing
+      )|Show mixer track routing in channel rack
+      -Routing
+  fader                  9 gain                    3    
+      Horizontal fader
+      Post effects, pre fader
+      Vertical fader
+  pan                    9 gain                    28   
+      %.0f%% (pan)
+      controls.wheel;forms.channelrack.controls.wheel.pan:wheel
+      forms.mixer.track.controls.wheel.pan.fillcolor2
+      forms.mixer.track.controls.wheel.pan:wheel
+  lufs                   11 metering               2    
+      %.2f LUFS
+      -oo LUFS
+  rms                    11 metering               3    
+      RMS based A-weighted loudness measurement
+      RMS measurement
+      |^b^aComp RMS window
+  peak                   11 metering               46   
+       (processing peaks)
+      $|Alternate scale for all peak meters
+      -Peak meter
+      [Enable peak meters
+  vst                    12 plugin host            127  
+       %s VSTi 
+       FL Studio VSTi
+       FL Studio VSTi 
+       TArray<VST3Plug.TVST3ParamValue>
+  clap                   12 plugin host            43   
+      CLAP (fx)
+      CLAP (gen)
+      CLAP plugin failed init function: 
+      CLAP plugin failed loading: 
+  wrapper                12 plugin host            16   
+      -wrapper
+      __dbk_fcall_wrapper
+      Aftertouch (Wrapper)
+      fruity wrapper
+  preset                 13 instruments            248  
+      	PresetBtn
+      	PresetBtnx
+      	TQuickBtn	PresetBtn
+       |Import the riff from the preset
+  sysex                  20 midi                   5    
+      	sysexData
+       SysEx
+      Import SYSEX...
+      Send midi out sysex
+  midi                   20 midi                   618  
+      	midiCCOut
+      	MIDIInput
+          Assigned(MIDIForm) = 
+        Create MIDI clock receiver
+  reverb                 14 effects                37   
+      Convolution reverb
+      Convolution reverb...
+      DELAY / REVERB
+      DSP_Reverb
+  delay                  14 effects                130  
+      	DelayMenu
+      	DSP_Delay
+       -Display delay for played chords
+       DelayAlwaysBypassLatencyCompMenu
+  compressor             14 effects                5    
+      0.2 dB compressor safety
+      Fruity Compressor
+      Fruity Multiband Compressor
+      MB Compressor
+  limiter                14 effects                9    
+      !Piano roll - limiter / transposer
+      0.2 dB limiter safety
+      Basic with limiter
+      Basic with limiter.flp
+  chorus                 14 effects                25   
+      &Chorus
+      CHORUS
+      Chorus blur
+      Chorus color
+  phaser                 14 effects                17   
+      Band phaser
+      Cherry phaser
+      Fruity Phaser
+      Phaser
+  distortion             14 effects                11   
+      &Distortion
+      Distortion
+      FEEDBACK DISTORTION
+      |^b^aMaster distortion A
+  flp                    18 project format         73   
+      	FLPFormat
+      	FLPFormat 
+       IEnumerable<FlpLoad.TFlpChannel>
+       TEnumerable<FlpLoad.TFlpChannel>
+  project file           18 project format         12   
+      'Store data relative to the project file
+      (Associate project files with application
+      *|Associate project files with this program
+      -|Choose what to do with created project files
+  flac                   19 export                 34   
+      	FlacLabel
+      %forms.wavrenderform.formatbox.flacbox
+      &FLAC file...
+      &FLAC file...	OnExecute
+  mp3                    19 export                 33   
+      $forms.wavrenderform.formatbox.mp3box
+      &forms.wavrenderform.formatbox.mp3label	Alignment
+      -forms.wavrenderform.formatbox.mp3bitratelabel
+      -forms.wavrenderform.formatbox.mp3bitratelabel	Alignment
+  ogg                    19 export                 15   
+      &OGG file...
+      &OGG file...	OnExecute
+      Encode OGG
+      Error|The OGG encoder could not be initialized. Please restart the pro
+  wav                    19 export                 394  
+      	-Waveform
+      	WAVEditor
+      	WAVEditor(
+      	Waveforms
+  dither                 19 export                 8    
+      	DitherBox
+      	Dithering
+      (forms.dwprenderform.qualitybox.ditherbox
+      (forms.wavrenderform.qualitybox.ditherbox
+  spectrum               15 tools                  23   
+      #|^d^^S ^Display waveform / spectrum
+      -Spectrum
+      -Spectrum options
+      -Spectrum precision
+  vocoder                15 tools                  3    
+      Channel Vocoder
+      Fruity Vocoder
+      Vocoder
+  oscilloscope           15 tools                  6    
+      -Oscilloscope
+      Oscilloscope
+      Oscilloscope	RadioItem	
+      Oscilloscope ruler
+  shortcut               17 UI                     471  
+      	ShortCuts
+       ShortcutsModule.EEDelSpaceAction
+       ShortcutsModule.EEGroupSelAction
+       ShortcutsModule.EEInsSpaceAction
+  theme                  16 UI                     113  
+      	gui.Theme
+      	ThemePage
+      	ThemeTree
+       forms.themeeditorform.newcaption
+  skin                   16 UI                     1    
+      Artwork\Skins\
+  undo                   16 UI                     191  
+      	UndoPanel
+       TList<Tests.UndoRedo.TTestDescr>
+       TList<Tests.UndoRedo.TTestDescr>2
+      !TArray<Tests.UndoRedo.TTestDescr>
+  asio4all               1 audio device            0    
+
+== short length-prefixed keys (120) ==
+  Arial      x8
+  t0H        x4
+  t4H        x4
+  tEH        x4
+  t8H        x3
+  tIH        x3
+  tLH        x3
+  tqH        x3
+  COMM       x3
+  Unknown    x3
+  tRH        x3
+  mute       x3
+  u0H        x2
+  tDH        x2
+  t1H        x2
+  ttH        x2
+  tpH        x2
+  tBH        x2
+  tsH        x2
+  tGH        x2
+  TRCK       x2
+  WXXX       x2
+  COM        x2
+  Stereo     x2
+  name       x2
+  index      x2
+  color      x2
+  selected   x2
+  focused    x2
+  volume     x2
+  pan        x2
+  maxVolume  x2
+  solo       x2
+  not        x2
+  t5H        x2
+  tfH        x2
+  uaH        x2
+  ucH        x1
+  u3H        x1
+  uLH        x1
+  uwH        x1
+  tNH        x1
+  uPH        x1
+  tFH        x1
+  tb3        x1
+  p8b        x1
+  tyH        x1
+  arial      x1
+  Tahoma     x1
+  segoeui    x1
+  uEH        x1
+  AVAUWV     x1
+  tYD        x1
+  tdH        x1
+  uZH        x1
+  uHH        x1
+  ANDROID    x1
+  CPUX64     x1
+  MACOS      x1
+  LINUX      x1
+  DEBUG      x1
+  00000000   x1
+  trH        x1
+  thH        x1
+  tnH        x1
+  9QHt       x1
+  default    x1
+  header     x1
+  TIT2       x1
+  TPE1       x1
+  TALB       x1
+  TYER       x1
+  TCON       x1
+  TENC       x1
+  TBPM       x1
+  TT2        x1
+  TP1        x1
+  TAL        x1
+  TRK        x1
+  TYE        x1
+  TCO        x1
+  TEN        x1
+  TBP        x1
+  TXX        x1
+  III        x1
+  Custom     x1
+  Catalogue  x1
+  l3Enc      x1
+  None       x1
+  reserved   x1
+  LAME       x1
+  Open       x1
+  Close      x1
+  REXCreate  x1
+  REXDelete  x1
+  uSH        x1
+  VstP       x1
+  main       x1
+  sendcount  x1
+  sendlevel  x1
+  div        x1
+  mod        x1
+  fmod       x1
+  and        x1
+  xor        x1
+  shr        x1
+  shl        x1
+  exp        x1
+  sqr        x1
+  sqrt       x1
+  abs        x1
+  round      x1
+  trunc      x1
+  floor      x1
+  ceil       x1
+  log10      x1
+  logN       x1
+  power      x1
+  pow        x1
+  intpower   x1
+
+== units / classes from RTTI strings (166 units) ==
+  Classes                  (15 ) TBasicAction, TBasicActionLink, TCollectionItem, TComponent, TFieldsCache, TFindGlobalComponent, TIntConst, TMemoryStream, TPersistent, TPersistentClass
+  Rtti                     (13 ) TMethodImplementation, TPrivateHeap, TRttiField, TRttiIndexedProperty, TRttiInterfaceType, TRttiManagedField, TRttiMethod, TRttiObject, TRttiPackage, TRttiParameter
+  DBXCommon                (7  ) TDBXCommand, TDBXCreateCommand, TDBXDriver, TDBXDriverClass, TDBXDriverLoader, TDBXScheduler, TEventPointer
+  TMethodImplementation    (7  ) TFirstStageIntercept, TInterceptFrame, TInterceptFrameP, TInvokeInfo, TInvokeInfo_, TParamLoc, TRuntimeTypeInfos
+  TMemIniFile              (6  ) TDictionaryList, TDictionaryListd, TSection, TSectionA, TSectionsd, TSectionsp
+  Collections              (5  ) THashSet, TList, TObjectDictionary, TObjectList, TPair
+  Sensors                  (5  ) TCustomSensor, TLocationCoord2D, TLocationRegion, TSensorFilter, TSensorManagerEvent
+  TLoginCredentialService  (5  ) TLoginCredentialEvent, TLoginCredentialEventObject, TLoginCredentialEventObjectJ, TLoginEvent, TLoginFunc
+  TURLEncoding             (5  ) TDecodeOption, TDecodeOptions, TEncodeOption, TEncodeOptions, TUnsafeChars
+  Voices                   (5  ) TMixVoice, TMixVoiceAudioClip, TMixVoiceAutomationClip, TMixVoiceGenPlug, TMixVoiceHybrid
+  Zc_Ops                   (5  ) TZcOp, TZcOpArgumentVar, TZcOpField, TZcOpFunctionUserDefined, TZcOpLocalVar
+  Intf                     (4  ) TDataBrowserDataLoader, TDataBrowserViewTemplate, TExtFilterType, TNodeData
+  SysUtils                 (4  ) TLangRec, TMarshaller, TProcedure, TUnitHashEntry
+  TMultiWaitEvent          (4  ) TMultiWaiter, TWaitInfo, TWaiterFlag, TWaiterFlags
+  Bridge                   (3  ) TBridgeMessage, TBridgeShare, TWaitingThreadInfo
+  CloudStorage             (3  ) TFileInfo, TStorageFileChunkInfo, TWebProjectInfo
+  QuickEditToolBar         (3  ) TFlatModeRec, TQuickEditToolBar, TQuickEditToolbarItem
+  SongStarter              (3  ) TBatchInfo, TSSDownloadRec, TSongStarterChannelInfo
+  TDBXScheduler            (3  ) TDBXSchedulerRec, TDBXSchedulerThread, TDBXSchedulerThreadH
+  TMarshaller              (3  ) TDisposeProct, TDisposeRec, TDisposer
+  TMask                    (3  ) TMaskSet, TMaskState, TMaskStates
+  TRenderIntf              (3  ) TMasteringControlIntf, TMasteringControlIntfX, TRenderFormats
+  TypInfo                  (3  ) TElementAlias, TEnumAliasEntry, TProc
+  Types                    (3  ) TJsonPosition, TMultiWaitEvent, TRect
+  Undo2                    (3  ) TUndoEventIntf, TUndoItem, TUndo_Flag
+  WaveformCacheProcessor   (3  ) TJobKey, TMipMapUpdateListener, TWaveformCacheComputeJobImpl
+  Zip                      (3  ) TStreamConstructor, TZipCompression, TZipHeader
+  ActionList               (2  ) TActionNotification, TActionRec
+  ChannelSamplePool        (2  ) TChannelSamplePoolItem, TChannelSamplePoolItemList
+  CloudUploaderIntf        (2  ) TCloudUploadInfo, TCloudUploadList
+  CustomEnvironmentalSensor (2  ) TProperties, TProperty
+  CustomShortcuts          (2  ) TCustomShortcut, TCustomShortcutListener
+  DragDrop                 (2  ) TDataFormatClasses, TDataFormatMap
+  FadeEditorHelper         (2  ) TFloatAnimation, TTestDescr
+  FlpLoad                  (2  ) TFlpChannel, TPluginPresetInfo
+  Info                     (2  ) TPluginFileInfo, TPluginPresetInfo
+  JSON                     (2  ) TJSONPair, TJSONValue
+  MissingPluginsDlg        (2  ) TPluginMissingData, TPluginWithError
+  MsgSignal                (2  ) TMsgReceiver, TMsgSignal
+  QuickThemeHandler        (2  ) TThemeBitmapData, TXMLNodeEx
+  Recording                (2  ) TAudioRecorderAction, TAudioRecorderTake
+  RenderWindow             (2  ) TRenderWorker, TWorkerStep
+  SmartPointers            (2  ) TSharedPtr, TWeakPtr
+  TCLAPPlugin              (2  ) TEventList, TEventListHk
+  TCustomBase64Encoding    (2  ) TDecodeTableP, TEncodeTable
+  TCustomBiometricSensor   (2  ) TProperties, TProperty
+  TCustomEdgeBrowser       (2  ) TBrowserControlState, TPreviewFormat
+  TCustomElectricalSensor  (2  ) TProperties, TProperty
+  TCustomGestureEngine     (2  ) TGestureEngineFlag, TGestureEngineFlags
+  TCustomLightSensor       (2  ) TProperties, TProperty
+  TCustomLocationSensor    (2  ) TProperties, TProperty
+  TCustomMechanicalSensor  (2  ) TProperties, TProperty
+  TCustomMotionSensor      (2  ) TProperties, TProperty
+  TCustomOrientationSensor (2  ) TProperties, TProperty
+  TCustomScannerSensor     (2  ) TProperties, TProperty
+  TDownloadLicenseJob      (2  ) TListenerProc, TReason
+  TJSONAncestor            (2  ) TJSONOutputOption, TJSONOutputOptions
+  TJSONArray               (2  ) TEnumerator, TEnumeratorF
+  TJSONObject              (2  ) TEnumeratorG, TEnumeratorh
+  TJSONValue               (2  ) TJSONParseOption, TJSONParseOptions
+  TJsonReader              (2  ) TReadType, TState
+  TJsonTextReader          (2  ) TCharsReference, TStringBuffer
+  TListHelper              (2  ) TInternalCompareFuncl, TInternalNotifyProc
+  TMonitor                 (2  ) TSpinLock, TWaitingThread
+  TObservers               (2  ) TCanObserveEvent, TObserverAddedEvent
+  TStreamReader            (2  ) TBufferedData, TBufferedDataK
+  TStringList              (2  ) TOverridden, TOverriddenItem
+  TTagDatabase             (2  ) TElementList, TLayer
+  TTasks                   (2  ) TWorkerThread, TWorkerThreadp
+  TThread                  (2  ) TSynchronizeRecord, TSystemTimes
+  TWelcomeWizard           (2  ) TStartAction, TWelcomeWizardParams
+  TWindowsSensorManager    (2  ) TSensorManagerEvents, TSensorManagerEventsH
+  WelcomeWizard            (2  ) TColumnsLayout, TRecentFilesModule
+  Actions                  (1  ) TContainedAction
+  ActnList                 (1  ) TAction
+  AudioPlug                (1  ) TBaseAudioPlugin
+  AutomationDelay          (1  ) TEventIDValueRec
+  BackgroundWorker         (1  ) TNonReferencedPromise
+  BrowserCache             (1  ) TDirtyFolder
+  BrowserOnlineData        (1  ) TDownloadItem
+  ChannelPoolSampleJob     (1  ) TSourceChannelData
+  Channels                 (1  ) TChanList
+  Cloud                    (1  ) TCloudDownloadItem
+  CloudMastering           (1  ) TRealtimeProcessorImpl
+  CloudUploader            (1  ) TCOWCloudUploadList
+  CommandLineParser        (1  ) TCommandLineSwitch
+  CommonQuickControls      (1  ) TCustomSelector
+  Compiler                 (1  ) TZCodeLabel
+  DSP_Declicking           (1  ) TDeclicker
+  DateUtils                (1  ) TLocalTimeZone
+  Defines                  (1  ) TPLFades
+  DownloadLicense          (1  ) TDownloadLicenseJob
+  DownloadManager          (1  ) TDownload
+  DownloadPaths            (1  ) TRootEnvInfo
+  Edge                     (1  ) TCustomEdgeBrowser
+  EventDraw                (1  ) TAUEventDrawHelper
+  EventLogger              (1  ) TLoggedEvent
+  FL_UserInterface         (1  ) TFLUserInterfaceImpl
+  FP_PlugClass             (1  ) TFruityPlug
+  FUID                     (1  ) TFromStringMethod
+  Formats                  (1  ) TPluginFormat
+  HelpIntfs                (1  ) THelpViewerNode
+  ILBridgeIntf             (1  ) TBridgeLoaderQueueItem
+  ImageList                (1  ) TImageLink
+  Item                     (1  ) TSharedPtr
+  Logging                  (1  ) TAdvancedLogEntry
+  MIDIInput                (1  ) TRemoteControl
+  MsgBoxes                 (1  ) TSummaryMsgBoxImpl
+  NodeState                (1  ) TUserData
+  PathManager              (1  ) TPathInfo
+  Patterns                 (1  ) TPatternObserver
+  Playlist                 (1  ) TTestDescr
+  PlugPerfMon              (1  ) TPlugMeasureEntry
+  PluginAdapter            (1  ) TPluginAdaptInfo
+  PluginFilters            (1  ) TPluginFilterProc
+  PluginListWindow         (1  ) TPluginMemo
+  PluginRacks              (1  ) TExPlugin
+  PyDialogPanel            (1  ) TInput
+  QuickDispMetrics         (1  ) TDispMetrics
+  QuickPopup               (1  ) TMenuAnimItem
+  Rtf                      (1  ) TRtfFont
+  SampleLoader             (1  ) TSampleLoaderItem
+  SearchPaths              (1  ) TPluginSearchPath
+  Signals                  (1  ) TReceiverListData
+  SmpLoader_Ffmpeg         (1  ) TAudioBlock
+  StreamerAPI              (1  ) TBackOfficeFileInfo
+  SymTab                   (1  ) TSymbolTable
+  SystemInfo               (1  ) TILDiskInfo
+  TApplication             (1  ) TBiDiKeyboard
+  TChanList                (1  ) TChanListEventListener
+  TChooseTemplateModule    (1  ) TMMMenuProp
+  TCloudStorage            (1  ) TFileUploadInfo
+  TColumnsLayout           (1  ) TColumn
+  TCustomButton            (1  ) TButtonStyle
+  TCustomSensor            (1  ) TProperty
+  TDirectory               (1  ) TFilterPredicate
+  TEventLogger             (1  ) TStartEvent
+  TFLUserInterfaceImpl     (1  ) TNotificationInfo
+  TFieldsCache             (1  ) TFields
+  TFormatSettings          (1  ) TEraInfo
+  TInstItem                (1  ) TBucketArray
+  TJSONPathParser          (1  ) TToken
+  TJsonCodeWScope          (1  ) TScopeItem
+  TJsonWriter              (1  ) TState
+  TLocalTimeZone           (1  ) TYearlyChanges
+  TPatternObserver         (1  ) TPatternEventListener
+  TPrivateHeap             (1  ) THeapItem
+  TRealtimeProcessorImpl   (1  ) TSetParam
+  TRecentFilesModule       (1  ) TMRUItemData
+  TSelectEditionModule     (1  ) TEditionDescr
+  TStringBuilder           (1  ) TEnumerator
+  TSummaryMsgBoxImpl       (1  ) TMsgBoxParams
+  TSurfaceInput            (1  ) TSurfaceForwarder
+  TSymbolTable             (1  ) TSymTabEntry
+  TWAVSample               (1  ) TColorCacheEntry
+  TZThreadComponent        (1  ) TUserThread
+  TagDatabase              (1  ) TTagDatabase
+  TestUnitIntf             (1  ) TTestTaskIntf
+  ThemeSupport             (1  ) TThemePaintInfo
+  Tools                    (1  ) TDefaultPluginSearchPathInfo
+  UndoRedo                 (1  ) TTestDescr
+  VST3Plug                 (1  ) TVST3ParamValue
+  Vst3ModuleInfo           (1  ) TVST3ModulePluginInfo
+  WAV                      (1  ) TWAVSample
+  XmlReader                (1  ) TXMLNode
+  ZClasses                 (1  ) TZComponentInfo
+
+== form names from published paths (78) ==
+  browser
+  channelrack
+  cloudaccountsform
+  defplugincolor
+  dwprenderform
+  eeform
+  envmapform
+  eventedit
+  eventeditform
+  exportscoreform
+  flhintbarform
+  grapheditor
+  grapheditorform
+  hintbar
+  main
+  midiimportform
+  midiinputform
+  midiinputform_generic
+  mixer
+  msgform
+  nameeditform
+  newprojectform
+  newprojform
+  notification
+  options
+  paletteeditorform
+  pianoroll
+  pianorollscriptform
+  playlist
+  plclippropform
+  plform
+  plmergearrangementform
+  pluginform
+  pluginlistform
+  pluginmonitorform
+  prarpform
+  prbasetoolform
+  prchordtool
+  prchordtoolform
+  prfillform
+  prflamform
+  prflipform
+  prform
+  prkeylimitform
+  prlegatoform
+  prlevelscaleform
+  prlfoform
+  prnotepropform
+  projectrenameform
+  prquantizeform
+  prrandomform
+  prscorecreatorform
+  prsliceform
+  prstrumform
+  prtimesigform
+  prtripletform
+  pythonform
+  quickedittoolbarcontainer
+  renderform
+  shortcuteditorform
+  shortcutform
+  speechform
+  stemseparationform
+  stepseq
+  taptempoform
+  testform
+  themeeditor
+  themeeditorform
+  titlebar
+  toolbar
+  toolbarform
+  touchkeybform
+  unlockform
+  uploadsamplesdlg
+  wavrenderform
+  welcomegdpr
+  welcomeunlock
+  welcomewizard
+
