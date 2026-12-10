@@ -7,7 +7,8 @@ interface. Addresses are RVAs in `FLEngine_x64.dll` (preferred base 0x400000).
 
 The returned object is `TFruityInstanceA` (unit `FL_Instance`, parent
 `TFruityComInstance` in `FL_DLLOpen`): 32 bytes, 20 virtual slots. The engine also
-builds a `TFruityInstanceW` twin, but the export returns the ANSI variant.
+builds a `TFruityInstanceW` twin, but the export returns the A variant. The names
+suggest ANSI/wide, but no code proves the encoding.
 
 The host calls slot 0 only. Slot 0 is the run entry: it clears the engine's
 instance slot, calls slot 0 of the application object at rva 0x11C60F0, then
@@ -23,8 +24,9 @@ object; the host never calls them.
 | `TFruityInstanceW` | 0xE52BF8 | `FL_Instance` | `TFruityComInstanceW` (0x583178, `FL_DLLOpen`) | 32 | 20 |
 
 The class refs come from the class map in `dumps/rtti-classes.txt` (lines
-1715-1716 and 3368). The parent classes are 32 bytes with 20 slots; all 20
-parent entries point at 0xC820, a shared stub. The children override all 20.
+1715-1716 and 3369). The parent classes are 32 bytes with 20 slots; all 20
+parent entries point at 0xC820, a shared default implementation (not a stub).
+The children override all 20.
 
 `class_ref` is the first virtual-slot entry. The 20 qwords at 0xE52A38 are the
 method pointers; slot 0 is 0x1252EA0 (rva 0xE52EA0). The VMT header is at
@@ -92,7 +94,8 @@ Three things follow:
 2. The real work is the call through 0x11C60F0. That is a separate object, the
    engine's application object. The wrapper is not the application.
 3. The wrapper **destroys itself** before returning. The host's pointer is dead
-   after slot 0 returns; the host only calls `FreeLibrary` next.
+   after slot 0 returns; the host frees the descriptor and calls `FreeLibrary`
+   next.
 
 `TFruityInstanceW` slot 0 (0xE53530) is not the same path. It clears
 `0x11C60F0`, checks `0x11C60E8`, conditionally calls that instance's slot 0,
@@ -112,7 +115,7 @@ listed VMT offset. The wrapper holds no engine state of its own.
 | 1 | 0xE52EF0 | app +0x08 | forward |
 | 2 | 0xE52F10 | app +0x10 | forward |
 | 3 | 0xE52F30 | app +0x18 | forward; result normalized to 0/1 |
-| 4 | 0xE52F60 | other global (0x11DC110 + 0x10) +0x40 | argument conversion |
+| 4 | 0xE52F60 | `[[[0x11DC110]]+0x10]` object, +0x40 | argument conversion |
 | 5 | 0xE530C0 | app +0x28 | forward |
 | 6 | 0xE530E0 | app +0x30 | argument conversion |
 | 7 | 0xE53270 | app +0x38 | forward |
@@ -131,17 +134,19 @@ listed VMT offset. The wrapper holds no engine state of its own.
 
 Notes on the map:
 
-- Slot 4 does **not** use the application pointer. It loads the global at
-  0x11DC110, takes `[obj+0x10]`, and calls `[+0x40]` on that object. The target
-  is a different global object, not the 0x11C60F0 application.
+- Slot 4 does **not** use the application pointer. It loads `[0x11DC110]`
+  (0x141A520), reads `[0x141A520]` to get object B, takes `[B+0x10]`, and calls
+  `[+0x40]` on that object. The target is a different global object, not the
+  0x11C60F0 application.
 - Slot 8 does use the application pointer and calls its +0x40. Slot 8 is the
-  application method with that offset; slot 4 is not its ANSI/wide twin.
+  application method with that offset; slot 4 is a different method target.
 - Slots 6, 18 and 19 call string/argument helpers before the application call.
   The exact argument types are not read.
 - Slots 16 and 17 call a helper with a global and do not use the 0x11C60F0
   pointer in their first 24 instructions.
-- The application object is a **20-slot interface** (offsets 0x00-0x98) with a
-  class that is not yet known. Slot 0 is its run/loop entry; the rest are the
+- The application object is called at 17 distinct offsets from 0x00 to 0x98;
+  its VMT therefore has at least 20 slots (0-19), though only 17 are observed.
+  Its class is not yet known. Slot 0 is its run/loop entry; the rest are the
   engine API the wrapper exposes.
 
 The direct forward pattern is visible at slot 1:
@@ -158,10 +163,11 @@ The direct forward pattern is visible at slot 1:
 
 `FL64.exe` uses only this much of the object:
 
-1. `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` returns a status the
-   host accepts (0 or 2) and writes the `TFruityInstanceA` pointer.
+1. `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` returns 0 or 1 (the
+   host also accepts 2, not seen in the export) and writes the
+   `TFruityInstanceA` pointer.
 2. `instance->vtable[0]()` with `rcx = instance`.
-3. On return, `FreeLibrary(engine)`.
+3. On return, free the host descriptor and `FreeLibrary(engine)`.
 
 The host never calls slots 1-19 and never touches the object again. The engine
 owns the UI and the lifetime; slot 0 is the whole session. This matches the host
@@ -171,28 +177,30 @@ reading in `03-host-shell.md` §6.
 
 - Model two objects, not one. The instance adaptor is small, has a 20-slot VMT,
   and owns the run lifetime. The application object is the long-lived engine
-  with the real 20-method API. The adaptor can be thrown away; the application
-  object is the DAW.
+  with the real application API (at least 20 entries). The adaptor can be
+  thrown away; the application object is the DAW.
 - The run is consuming: after slot 0 returns, the instance is freed. In Rust,
   `Engine::run(self)` (or a `run` that consumes the handle) matches the observed
   contract better than a reusable `start`/`stop` pair.
 - The host contract needs no slot beyond 0. The 20-slot interface is the
   engine's internal surface, not something `FL64.exe` exercises. RustDAW can
   start with a single `run` entry and grow the API behind it.
-- The A/W split is an encoding adaptor. A new engine does not need two VMTs;
-  one UTF-8/UTF-16 boundary is enough.
+- The A/W split is unresolved. The W slot 0 is a cleanup path, so do not model
+  W as a wide twin yet; the A variant is the one the host uses.
 
 ## 8. Open questions
 
-1. The class of the application object at 0x11C60F0. It is a 20-slot object
-   with a VMT, but it is zero in the file and the only direct RIP-relative
-   write in `.text` is the W slot 0 clearing it. The writer is indirect or in
-   the obfuscated regions.
-2. The semantics of slots 1-19. The target offsets are known; argument and
+1. The class of the application object at 0x11C60F0. It has a VMT with at least
+   20 slots, but it is zero in the file and the only direct RIP-relative write
+   in `.text` is the W slot 0 clearing it. The writer is indirect or in the
+   obfuscated regions.
+2. Whether A/W is an ANSI/wide split or two different lifetimes. W slot 0 is a
+   cleanup path, not a second run entry; what 0xDC2790 is remains open.
+3. The semantics of slots 1-19. The target offsets are known; argument and
    return meanings are not.
-3. What the global object at 0x11DC110 is, why slot 4 calls `[obj+0x10]+0x40`, and
-   what the conversion helpers at 0x1834110, 0x183415A, 0x1834125 and 0x18341DA do.
-4. Whether the W object's slot 0 is a shutdown path, and what 0xDC2790 is.
+4. What the global object at 0x11DC110 is, why slot 4 calls
+   `[[[0x11DC110]]+0x10]` at +0x40, and what the conversion helpers at
+   0x1834110, 0x183415A, 0x1834125 and 0x18341DA do.
 5. Whether the application object can be null in a normal run. The code skips
    the run and destroys the wrapper if it is; the export's init should set it.
 
