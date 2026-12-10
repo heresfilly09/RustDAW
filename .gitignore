@@ -1,4 +1,7 @@
 /target
+/.venv
+/.cache
+__pycache__/
 **/*.rs.bk
 *.pdb
 *.exe
@@ -11,6 +14,14 @@
 *.swo
 *~
 Cargo.lock
-reference/Plugins/ 
-reference/VST2/ 
-reference/FL64.exe 
+
+# Local MCP configuration with machine-specific paths
+/.agents/
+
+# Reference binaries — keep local, only DLLs and README tracked
+/reference/*
+!/reference/README.md
+!/reference/*.dll
+reference/Plugins/
+reference/VST2/
+reference/FL64.exe

@@ -1,0 +1,174 @@
+; function rva 0x7560
+  0x00007560  48 89 5c 24 08       mov qword ptr [rsp + 8], rbx
+  0x00007565  48 89 74 24 10       mov qword ptr [rsp + 0x10], rsi
+  0x0000756a  48 89 7c 24 20       mov qword ptr [rsp + 0x20], rdi
+  0x0000756f  55                   push rbp
+  0x00007570  48 8d 6c 24 a9       lea rbp, [rsp - 0x57]
+  0x00007575  48 81 ec b0 00 00 00 sub rsp, 0xb0
+  0x0000757c  48 8b 05 9d aa 06 00 mov rax, qword ptr [rip + 0x6aa9d]   ; .data
+  0x00007583  48 33 c4             xor rax, rsp
+  0x00007586  48 89 45 47          mov qword ptr [rbp + 0x47], rax
+  0x0000758a  48 8d 0d 3f 24 06 00 lea rcx, [rip + 0x6243f]   ; .rdata
+  0x00007591  49 8b d8             mov rbx, r8
+  0x00007594  40 32 f6             xor sil, sil
+  0x00007597  ff 15 0b 2b 05 00    call qword ptr [rip + 0x52b0b]   ; .rdata
+  0x0000759d  48 8b f8             mov rdi, rax
+  0x000075a0  48 85 c0             test rax, rax
+  0x000075a3  0f 84 34 02 00 00    je 0x1400077dd
+  0x000075a9  48 8d 15 38 24 06 00 lea rdx, [rip + 0x62438]   ; .rdata  "MFStartup"
+  0x000075b0  48 8b c8             mov rcx, rax
+  0x000075b3  ff 15 af 2a 05 00    call qword ptr [rip + 0x52aaf]   ; .rdata
+  0x000075b9  48 85 c0             test rax, rax
+  0x000075bc  74 15                je 0x1400075d3
+  0x000075be  ba 01 00 00 00       mov edx, 1
+  0x000075c3  b9 70 00 02 00       mov ecx, 0x20070
+  0x000075c8  ff d0                call rax
+  0x000075ca  3d 01 40 00 80       cmp eax, 0x80004001
+  0x000075cf  40 0f 95 c6          setne sil
+  0x000075d3  48 8b cf             mov rcx, rdi
+  0x000075d6  ff 15 94 2a 05 00    call qword ptr [rip + 0x52a94]   ; .rdata
+  0x000075dc  40 84 f6             test sil, sil
+  0x000075df  0f 84 f8 01 00 00    je 0x1400077dd
+  0x000075e5  b9 38 00 00 00       mov ecx, 0x38
+  0x000075ea  e8 cd 93 02 00       call 0x1400309bc   ; .text
+  0x000075ef  48 8b f8             mov rdi, rax
+  0x000075f2  48 c7 45 1f 07 00 00 00 mov qword ptr [rbp + 0x1f], 7
+  0x000075fa  33 f6                xor esi, esi
+  0x000075fc  48 8d 05 ed 26 06 00 lea rax, [rip + 0x626ed]   ; .rdata
+  0x00007603  45 33 c0             xor r8d, r8d
+  0x00007606  48 89 75 07          mov qword ptr [rbp + 7], rsi
+  0x0000760a  48 8d 15 c7 20 06 00 lea rdx, [rip + 0x620c7]   ; .rdata
+  0x00007611  48 89 75 17          mov qword ptr [rbp + 0x17], rsi
+  0x00007615  48 89 07             mov qword ptr [rdi], rax
+  0x00007618  48 8d 4d 07          lea rcx, [rbp + 7]
+  0x0000761c  48 c7 47 08 01 00 00 00 mov qword ptr [rdi + 8], 1
+  0x00007624  48 8d 05 e5 20 06 00 lea rax, [rip + 0x620e5]   ; .rdata  "FL Studio"
+  0x0000762b  48 89 47 18          mov qword ptr [rdi + 0x18], rax
+  0x0000762f  48 8d 05 ea 21 06 00 lea rax, [rip + 0x621ea]   ; .rdata
+  0x00007636  48 89 47 20          mov qword ptr [rdi + 0x20], rax
+  0x0000763a  48 89 47 28          mov qword ptr [rdi + 0x28], rax
+  0x0000763e  48 8d 05 ab dc 06 00 lea rax, [rip + 0x6dcab]   ; .data
+  0x00007645  48 89 47 30          mov qword ptr [rdi + 0x30], rax
+  0x00007649  48 89 77 10          mov qword ptr [rdi + 0x10], rsi
+  0x0000764d  48 89 75 df          mov qword ptr [rbp - 0x21], rsi
+  0x00007651  48 89 75 d7          mov qword ptr [rbp - 0x29], rsi
+  0x00007655  e8 a6 a2 ff ff       call 0x140001900   ; .text
+  0x0000765a  49 c7 c0 ff ff ff ff mov r8, 0xffffffffffffffff
+  0x00007661  48 89 75 e7          mov qword ptr [rbp - 0x19], rsi
+  0x00007665  48 89 75 f7          mov qword ptr [rbp - 9], rsi
+  0x00007669  48 c7 45 ff 0f 00 00 00 mov qword ptr [rbp - 1], 0xf
+  0x00007671  49 ff c0             inc r8
+  0x00007674  42 38 34 03          cmp byte ptr [rbx + r8], sil
+  0x00007678  75 f7                jne 0x140007671
+  0x0000767a  48 8b d3             mov rdx, rbx
+  0x0000767d  48 8d 4d e7          lea rcx, [rbp - 0x19]
+  0x00007681  e8 3a a5 ff ff       call 0x140001bc0   ; .text
+  0x00007686  48 8d 55 e7          lea rdx, [rbp - 0x19]
+  0x0000768a  48 8d 4d 27          lea rcx, [rbp + 0x27]
+  0x0000768e  e8 2d b5 ff ff       call 0x140002bc0   ; .text
+  0x00007693  4c 8d 4d 07          lea r9, [rbp + 7]
+  0x00007697  48 89 44 24 20       mov qword ptr [rsp + 0x20], rax
+  0x0000769c  4c 8d 45 d7          lea r8, [rbp - 0x29]
+  0x000076a0  48 8b cf             mov rcx, rdi
+  0x000076a3  48 8d 55 df          lea rdx, [rbp - 0x21]
+  0x000076a7  e8 f4 eb ff ff       call 0x1400062a0   ; .text  "@USVWATAUAVAWH"
+  0x000076ac  48 8b 55 3f          mov rdx, qword ptr [rbp + 0x3f]
+  0x000076b0  8b d8                mov ebx, eax
+  0x000076b2  48 83 fa 08          cmp rdx, 8
+  0x000076b6  72 36                jb 0x1400076ee
+  0x000076b8  48 8b 4d 27          mov rcx, qword ptr [rbp + 0x27]
+  0x000076bc  48 8d 14 55 02 00 00 00 lea rdx, [rdx*2 + 2]
+  0x000076c4  48 8b c1             mov rax, rcx
+  0x000076c7  48 81 fa 00 10 00 00 cmp rdx, 0x1000
+  0x000076ce  72 19                jb 0x1400076e9
+  0x000076d0  48 8b 49 f8          mov rcx, qword ptr [rcx - 8]
+  0x000076d4  48 83 c2 27          add rdx, 0x27
+  0x000076d8  48 2b c1             sub rax, rcx
+  0x000076db  48 83 c0 f8          add rax, -8
+  0x000076df  48 83 f8 1f          cmp rax, 0x1f
+  0x000076e3  0f 87 62 01 00 00    ja 0x14000784b
+  0x000076e9  e8 0a 93 02 00       call 0x1400309f8   ; .text -> gate x2 to 0x39cc0 (.text)
+  0x000076ee  48 8b 55 ff          mov rdx, qword ptr [rbp - 1]
+  0x000076f2  48 89 75 37          mov qword ptr [rbp + 0x37], rsi
+  0x000076f6  48 c7 45 3f 07 00 00 00 mov qword ptr [rbp + 0x3f], 7
+  0x000076fe  66 89 75 27          mov word ptr [rbp + 0x27], si
+  0x00007702  48 83 fa 10          cmp rdx, 0x10
+  0x00007706  72 31                jb 0x140007739
+  0x00007708  48 8b 4d e7          mov rcx, qword ptr [rbp - 0x19]
+  0x0000770c  48 ff c2             inc rdx
+  0x0000770f  48 8b c1             mov rax, rcx
+  0x00007712  48 81 fa 00 10 00 00 cmp rdx, 0x1000
+  0x00007719  72 19                jb 0x140007734
+  0x0000771b  48 8b 49 f8          mov rcx, qword ptr [rcx - 8]
+  0x0000771f  48 83 c2 27          add rdx, 0x27
+  0x00007723  48 2b c1             sub rax, rcx
+  0x00007726  48 83 c0 f8          add rax, -8
+  0x0000772a  48 83 f8 1f          cmp rax, 0x1f
+  0x0000772e  0f 87 17 01 00 00    ja 0x14000784b
+  0x00007734  e8 bf 92 02 00       call 0x1400309f8   ; .text -> gate x2 to 0x39cc0 (.text)
+  0x00007739  48 8b 55 1f          mov rdx, qword ptr [rbp + 0x1f]
+  0x0000773d  48 89 75 f7          mov qword ptr [rbp - 9], rsi
+  0x00007741  48 c7 45 ff 0f 00 00 00 mov qword ptr [rbp - 1], 0xf
+  0x00007749  40 88 75 e7          mov byte ptr [rbp - 0x19], sil
+  0x0000774d  48 83 fa 08          cmp rdx, 8
+  0x00007751  72 36                jb 0x140007789
+  0x00007753  48 8b 4d 07          mov rcx, qword ptr [rbp + 7]
+  0x00007757  48 8d 14 55 02 00 00 00 lea rdx, [rdx*2 + 2]
+  0x0000775f  48 8b c1             mov rax, rcx
+  0x00007762  48 81 fa 00 10 00 00 cmp rdx, 0x1000
+  0x00007769  72 19                jb 0x140007784
+  0x0000776b  48 8b 49 f8          mov rcx, qword ptr [rcx - 8]
+  0x0000776f  48 83 c2 27          add rdx, 0x27
+  0x00007773  48 2b c1             sub rax, rcx
+  0x00007776  48 83 c0 f8          add rax, -8
+  0x0000777a  48 83 f8 1f          cmp rax, 0x1f
+  0x0000777e  0f 87 c7 00 00 00    ja 0x14000784b
+  0x00007784  e8 6f 92 02 00       call 0x1400309f8   ; .text -> gate x2 to 0x39cc0 (.text)
+  0x00007789  f7 c3 fd ff ff ff    test ebx, 0xfffffffd
+  0x0000778f  74 21                je 0x1400077b2
+  0x00007791  83 fb fe             cmp ebx, -2
+  0x00007794  75 25                jne 0x1400077bb
+  0x00007796  44 8d 4b 12          lea r9d, [rbx + 0x12]
+  0x0000779a  33 c9                xor ecx, ecx
+  0x0000779c  4c 8d 05 cd 24 06 00 lea r8, [rip + 0x624cd]   ; .rdata  "Verification error"
+  0x000077a3  48 8d 15 e6 24 06 00 lea rdx, [rip + 0x624e6]   ; .rdata  "The validity of the program could not be verifie"
+  0x000077aa  ff 15 e0 2b 05 00    call qword ptr [rip + 0x52be0]   ; .rdata
+  0x000077b0  eb 09                jmp 0x1400077bb   ; .text
+  0x000077b2  48 8b 4d df          mov rcx, qword ptr [rbp - 0x21]
+  0x000077b6  48 8b 01             mov rax, qword ptr [rcx]
+  0x000077b9  ff 10                call qword ptr [rax]
+  0x000077bb  48 8b 4d d7          mov rcx, qword ptr [rbp - 0x29]
+  0x000077bf  48 85 c9             test rcx, rcx
+  0x000077c2  74 0a                je 0x1400077ce
+  0x000077c4  ff 15 a6 28 05 00    call qword ptr [rip + 0x528a6]   ; .rdata
+  0x000077ca  48 89 75 d7          mov qword ptr [rbp - 0x29], rsi
+  0x000077ce  ba 38 00 00 00       mov edx, 0x38
+  0x000077d3  48 8b cf             mov rcx, rdi
+  0x000077d6  e8 1d 92 02 00       call 0x1400309f8   ; .text -> gate x2 to 0x39cc0 (.text)
+  0x000077db  eb 47                jmp 0x140007824   ; .text
+  0x000077dd  41 b9 11 00 00 00    mov r9d, 0x11
+  0x000077e3  4c 8d 05 c6 23 06 00 lea r8, [rip + 0x623c6]   ; .rdata  "Media Feature Pack is missing"
+  0x000077ea  48 8d 15 df 23 06 00 lea rdx, [rip + 0x623df]   ; .rdata  "FL Studio requires the Windows Media Feature Pac"
+  0x000077f1  33 c9                xor ecx, ecx
+  0x000077f3  ff 15 97 2b 05 00    call qword ptr [rip + 0x52b97]   ; .rdata
+  0x000077f9  83 f8 01             cmp eax, 1
+  0x000077fc  75 26                jne 0x140007824
+  0x000077fe  48 8d 15 c3 1e 06 00 lea rdx, [rip + 0x61ec3]   ; .rdata
+  0x00007805  c7 44 24 28 05 00 00 00 mov dword ptr [rsp + 0x28], 5
+  0x0000780d  4c 8b ca             mov r9, rdx
+  0x00007810  48 89 54 24 20       mov qword ptr [rsp + 0x20], rdx
+  0x00007815  4c 8d 05 1c 24 06 00 lea r8, [rip + 0x6241c]   ; .rdata  "https://support.image-line.com/redirect/kb_windo"
+  0x0000781c  33 c9                xor ecx, ecx
+  0x0000781e  ff 15 5c 2b 05 00    call qword ptr [rip + 0x52b5c]   ; .rdata
+  0x00007824  33 c0                xor eax, eax
+  0x00007826  48 8b 4d 47          mov rcx, qword ptr [rbp + 0x47]
+  0x0000782a  48 33 cc             xor rcx, rsp
+  0x0000782d  e8 ce 8e 02 00       call 0x140030700   ; .text
+  0x00007832  4c 8d 9c 24 b0 00 00 00 lea r11, [rsp + 0xb0]
+  0x0000783a  49 8b 5b 10          mov rbx, qword ptr [r11 + 0x10]
+  0x0000783e  49 8b 73 18          mov rsi, qword ptr [r11 + 0x18]
+  0x00007842  49 8b 7b 28          mov rdi, qword ptr [r11 + 0x28]
+  0x00007846  49 8b e3             mov rsp, r11
+  0x00007849  5d                   pop rbp
+  0x0000784a  c3                   ret
+
