@@ -194,10 +194,16 @@ On an accepted status the host does exactly this:
 0x77b9  call [rax]              ; slot 0, no other argument registers set
 ```
 
-The host calls slot 0 once and then unloads the engine. Only `rcx` is set, so the method takes no arguments other than `this`. The object
-is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the A slot at 0x11C60E8, calls slot 0
-of the `TFruityInstanceW` object at 0x11C60F0 if present, then destroys A. It returns when
-that W chain returns. After it returns, the host calls `FreeLibrary`
+The host calls slot 0 once and then unloads the engine. Only `rcx` is set, so the method
+takes no arguments other than `this`. Slot 0 is a teardown chain, not the application
+entry. The object is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the A slot at
+0x11C60E8, calls slot 0 of the `TFruityInstanceW` object at 0x11C60F0 if present, then
+destroys A. W calls 0xDC2790, destroys W, and tail-calls 0xDC2790. 0xDC2790 is a
+finalizer: it resets globals and frees lists and a 502 x 10 pointer table.
+
+The host has no other run call. The app must run inside `CreateFruityInstance` and return
+on exit; slot 0 then frees. This is a static inference; I did not run it. After it
+returns, the host calls `FreeLibrary`
 on the engine HMODULE (0x77bb-0x77c4), frees the descriptor, and exits 0. See
 `04-engine-instance.md`.
 
@@ -285,7 +291,8 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
 - The contract to preserve for a FL-compatible engine is:
   `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)`, where `host` is a 0x38-byte
   record with a 1/0 tag at +8/+0xC, a product name at +0x18 and a 32 KB ANSI path buffer
-  at +0x30, and `instance` is an object whose slot 0 is the application entry.
+  at +0x30, and `instance` is the A object; slot 0 is the teardown chain, and the app
+  runs during `CreateFruityInstance`.
 - The returned object (`TFruityInstanceA`) is the host's handle to the engine, not a
   plugin or a document. The engine owns the UI and the lifetime (its 78 forms are the UI
   surface in `00-triage.md` §6); the host only waits and then unloads it.
@@ -303,11 +310,11 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
    The `"Builds\"` directory is checked before the probe; how it relates to the returned
    choice is open.
 3. The instance classes are resolved: `TFruityInstanceA`/`W`, 20 slots
-   (`04-engine-instance.md`). 0x11C60F0 holds W; what 0xDC2790 does and the semantics of
+   (`04-engine-instance.md`). 0x11C60F0 holds W; 0xDC2790 is a finalizer. The semantics of
    W slots 1-19 are still open.
 4. Why the host accepts status 2 as well as 0, and what produces 2.
-5. Slot 0 returns after W slot 0 and 0xDC2790 return and has already destroyed both
-   wrappers; what 0xDC2790 does is open.
+5. Slot 0 is the teardown chain and destroys both wrappers. Why 0xDC2790 is called twice
+   is open.
 
 ## 11. Reproduction
 

@@ -1,0 +1,50 @@
+===== TMixVoice =====
+class TMixVoice
+  class ref       0x920de8
+  instance size   688
+  parent          TObject
+  unit            Mixer.Voices
+  published props 0
+  type info       0x920e88
+  virtual slots   17
+  slots           0x9285e0, 0x924e90, 0x924ea0, 0x925430, 0x925190, 0x92ba00, 0x92ba20, 0x92bd10, 0x924690, 0x927040, 0x92bcd0, 0x92b800, 0x92b7b0, 0x924eb0, 0x924ec0, 0x9245e0, 0x92bd40
+===== TMixVoiceHybrid =====
+class TMixVoiceHybrid
+  class ref       0x921678
+  instance size   760
+  parent          TMixVoice
+  unit            Mixer.Voices
+  published props 0
+  type info       0x921740
+  virtual slots   17
+  slots           0x928810, 0x924e90, 0x924ea0, 0x926a90, 0x9251e0, 0x92ba00, 0x92ba20, 0x92bd10, 0x924690, 0x927040, 0x92bd00, 0x92b800, 0x926a60, 0x928a10, 0x928be0, 0x928700, 0x92bd40
+===== TMixVoiceGenPlug =====
+class TMixVoiceGenPlug
+  class ref       0x921140
+  instance size   688
+  parent          TMixVoice
+  unit            Mixer.Voices
+  published props 0
+  type info       0x9211e8
+  virtual slots   17
+  slots           0x9285f0, 0x924e90, 0x924ea0, 0x925430, 0x925190, 0x92ba00, 0x92ba20, 0x92bd10, 0x924690, 0x927040, 0x92bcd0, 0x92b800, 0x92b7b0, 0x924eb0, 0x924ec0, 0x9245e0, 0x92bd40
+===== TMixVoiceAudioClip =====
+class TMixVoiceAudioClip
+  class ref       0x921498
+  instance size   960
+  parent          TMixVoice
+  unit            Mixer.Voices
+  published props 0
+  type info       0x921570
+  virtual slots   17
+  slots           0x928d30, 0x924ee0, 0x924ea0, 0x925440, 0x9251a0, 0x92ba30, 0x92ba40, 0x92bd20, 0x926150, 0x925e30, 0x92bcd0, 0x92b980, 0x926950, 0x926b90, 0x927030, 0x928c00, 0x92bd60
+===== TMixVoiceAutomationClip =====
+class TMixVoiceAutomationClip
+  class ref       0x920f88
+  instance size   920
+  parent          TMixVoice
+  unit            Mixer.Voices
+  published props 0
+  type info       0x921038
+  virtual slots   17
+  slots           0x928630, 0x924ed0, 0x9250d0, 0x925430, 0x925190, 0x92ba00, 0x92ba20, 0x92bd10, 0x924690, 0x925dc0, 0x92bcd0, 0x92b990, 0x92b7b0, 0x924eb0, 0x924ec0, 0x9245e0, 0x92bd40

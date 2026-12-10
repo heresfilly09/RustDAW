@@ -3,8 +3,9 @@
 Status: **Phase 1 triage, layers 1–5 complete.** The module is analysed; the subsystem map
 below is confirmed by evidence, not inference. Decompilation has started on the hosting
 surface: `01-module-shell.md` (engine packaging), `03-host-shell.md` (the `FL64.exe`
-caller and the exact `CreateFruityInstance` contract) and `04-engine-instance.md` (the
-returned `TFruityInstanceA` and its 20-slot interface).
+caller and the exact `CreateFruityInstance` contract), `04-engine-instance.md` (the
+returned `TFruityInstanceA` and its 20-slot interface) and `05-mixer-voices.md` (the
+first `Mixer.Voices` class inventory).
 
 ## 1. Reference identification
 
@@ -54,6 +55,11 @@ The host calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/host-engine-probe.disasm.txt` | engine probe 0x5d80: candidate load, `ShowEngineChoice` |
 | `dumps/instance-init.disasm.txt` | unit init: W and A constructors, global slots |
 | `dumps/instance-slots.disasm.txt` | all 20 `TFruityInstanceA` virtual slots |
+| `dumps/instance-w-slots.disasm.txt` | `TFruityInstanceW` class table and slots |
+| `dumps/w-slot0-callees.disasm.txt` | 0xDC2790 and its cleanup callees |
+| `dumps/w-slots-analysis.txt` | W slot entry, string and call summary |
+| `dumps/mixvoice-classes.txt` | five `Mixer.Voices` class records and slot lists |
+| `dumps/mixvoice-bodies.disasm.txt` | base slots 0-3 and two subclass slot-0 bodies |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
 | `tools/disasm_at.py` | capstone disassembly by RVA, gate resolution, string attribution |
 | `dumps/` | text output only; the module itself is tracked in `reference/` and the repository stays private |
@@ -154,8 +160,8 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
    by the host; not read in the export path). The returned object is `TFruityInstanceA`
    (unit `FL_Instance`, parent `TFruityComInstance`), 20 slots. 0x11C60F0 holds the
    `TFruityInstanceW` implementation. A slot 0 hands off to W slot 0 and frees both
-   wrappers; the exact chain and slot map are in `04-engine-instance.md`. The export
-   returns A.
+   wrappers; the exact chain and slot map are in `04-engine-instance.md`. This is the
+   teardown; `CreateFruityInstance` is the app lifetime. The export returns A.
 
 ## 6. Subsystem map — evidence status
 
@@ -165,7 +171,7 @@ but the behaviour is unread. Unknown means nothing yet.
 | # | Subsystem | Evidence from triage | Status |
 |---|-----------|---------------------|--------|
 | 1 | Audio device I/O | dsound/winmm/msacm32 imports, ASIO CLSID strings, buffer-length strings | Partial |
-| 2 | Audio graph / routing | `Voices` unit: `TMixVoice`, `TMixVoiceHybrid`, `TMixVoiceGenPlug`, `TMixVoiceAudioClip`, `TMixVoiceAutomationClip` | Partial |
+| 2 | Audio graph / routing | `Voices` unit: `TMixVoice`, `TMixVoiceHybrid`, `TMixVoiceGenPlug`, `TMixVoiceAudioClip`, `TMixVoiceAutomationClip`; `05-mixer-voices.md`: 5 classes, 17-slot table, base defaults | Partial |
 | 3 | Buffer management | `ChannelSamplePool`, `WaveformCacheProcessor`, `Buffer length` strings | Partial |
 | 4 | Transport clock | 12/16/24 PPQ strings, `TTempoMap`, `QueryPerformanceCounter`, `timeGetTime` | Confirmed (names) |
 | 5 | Pattern / sequencer data | `pattern` (402 hits), `TFlpChannel`, playlist forms | Partial |
@@ -218,7 +224,7 @@ Open:
 1. **Host contract (mostly resolved).** The call and the entry point are read: `FL64.exe`
    passes `(0xC0, 0xEDE95A, host, &instance)` and calls slot 0 of the returned object
    (`03-host-shell.md`). The object is `TFruityInstanceA`, 20 slots (`04-engine-instance.md`).
-   0x11C60F0 holds `TFruityInstanceW`; what 0xDC2790 does and the semantics of W slots
+   0x11C60F0 holds `TFruityInstanceW`; 0xDC2790 is a finalizer. The semantics of W slots
    1-19 are open.
 2. **Effect and instrument DSP.** FL's built-in plugins are separate modules (`Fruity*.dll`)
    in the install directory. The engine strings only name them. Reproducing them needs those
@@ -265,8 +271,9 @@ the structures the binary actually shows; nothing wider is inferred.
 | Host descriptor | 0x38 bytes; +0 pointer to 3 thunks, +8/+0xC 1/0 tag, +0x18 `"FL Studio"`, +0x30 32 KB ANSI path buffer | partial: host writes and engine +8/+0xC reads confirmed; +0x30 use unproven |
 | Host thunk table | rva 0x69cf0 -> 0x7520 (forwards to `[rcx+0x10]`), 0x7530 (`ret 0`), 0x7540 (size compare) | shape only |
 | Engine singleton | engine global rva 0x11d9f30; written to the caller's out pointer at 0xf7359b; host calls its slot 0; class `TFruityInstanceA` | confirmed |
-| `TFruityInstanceA` / `W` | class refs 0xE52A38 / 0xE52BF8; 32 bytes, 20 slots; parent `TFruityComInstance` / `W`; A slot 0 calls W and destroys A, W slot 0 calls 0xDC2790, destroys W, tail-calls 0xDC2790 | confirmed |
+| `TFruityInstanceA` / `W` | class refs 0xE52A38 / 0xE52BF8; 32 bytes, 20 slots; parent `TFruityComInstance` / `W`; slot 0 is teardown: A calls W, W calls finalizer 0xDC2790, both destroy | confirmed |
 | `TFruityInstanceW` object | pointer at 0x11C60F0; class W; 20 slots; most A forwarding slots call it; zero at load, set by unit init | confirmed |
+| Mix voice classes | 5 classes in `Mixer.Voices`; sizes 688-960 bytes; 17 slots each; base slots 1-3 are `ret` | confirmed (`05-mixer-voices.md`) |
 | Call gate entry | `e9 <rel32>` for intra-image, `ff 25 <rel32>` for import; 4,503 sites to 999 destinations | confirmed |
 | `RUNTIME_FUNCTION` array | 58,455 entries × 12 bytes at rva 0x19f1740 | confirmed |
 | DFM form stream | `TPF0` signature, referenced by the function at rva 0x11b260; property strings read by offset | confirmed |
@@ -274,7 +281,6 @@ the structures the binary actually shows; nothing wider is inferred.
 | Delphi VMT | Win64 header at −200…−8, class ref at slot 0; 3,504 classes pass the name and type-info checks | confirmed (`02-rtti-vmt.md`) |
 | `TTypeInfo` | kind 7, name, ClassType, ParentInfo, PropCount, UnitName; 3,504/3,504 validate | confirmed |
 
-Next: read 0xDC2790 and W's slots 1-19, then use the unit names and slot pointers to
-read per-subsystem code, starting with `Mixer.Voices` and `FP_PlugClass`. The
-published-method table encoding is still open; the virtual slots are enough to find
-every method body.
+Next: read the voice constructors and fields in `05-mixer-voices.md`, then
+`FP_PlugClass`. 0xDC2790 is a finalizer. The published-method table encoding is still
+open; the virtual slots are enough to find every method body.

@@ -1,0 +1,90 @@
+
+; ===== TMixVoice slot 0  rva 0x9285e0 =====
+  009285e0 mov byte ptr [r8], 0
+  009285e4 ret
+
+; ===== TMixVoice slot 1  rva 0x924e90 =====
+  00924e90 ret
+
+; ===== TMixVoice slot 2  rva 0x924ea0 =====
+  00924ea0 ret
+
+; ===== TMixVoice slot 3  rva 0x925430 =====
+  00925430 ret
+
+; ===== TMixVoiceAudioClip slot 0  rva 0x928d30 =====
+  00928d30 push rbp
+  00928d31 push rdi
+  00928d32 push rsi
+  00928d33 push rbx
+  00928d34 sub rsp, 0xf8
+  00928d3b mov rbp, rsp
+  00928d3e mov qword ptr [rbp + 0x48], rbp
+  00928d42 mov qword ptr [rbp + 0x120], rcx
+  00928d49 mov qword ptr [rbp + 0x128], rdx
+  00928d50 mov qword ptr [rbp + 0x130], r8
+  00928d57 mov rcx, qword ptr [rbp + 0x120]
+  00928d5e mov rdx, qword ptr [rbp + 0x128]
+  00928d65 mov r8, qword ptr [rbp + 0x130]
+  00928d6c call 0x17934b2
+  00928d71 lea rax, [rip + 0x988320]
+  00928d78 mov rcx, qword ptr [rbp + 0x120]
+  00928d7f mov rcx, qword ptr [rcx + 0x260]
+  00928d86 movzx rcx, byte ptr [rcx + 0x2d7]
+  00928d8e mov rax, qword ptr [rax + rcx*8]
+  00928d92 mov rcx, qword ptr [rbp + 0x120]
+  00928d99 mov qword ptr [rcx + 0x2a8], rax
+  00928da0 mov rcx, rax
+  00928da3 mov rax, qword ptr [rbp + 0x120]
+  00928daa lea rdx, [rax + 0x2b0]
+  00928db1 xor r8, r8
+  00928db4 call 0x17934b9
+  00928db9 mov rax, qword ptr [rbp + 0x120]
+  00928dc0 mov dword ptr [rax + 0x2e0], 0
+  00928dca mov rax, qword ptr [rbp + 0x120]
+  00928dd1 mov dword ptr [rax + 0x2e4], 0
+  00928ddb mov rax, qword ptr [rbp + 0x120]
+  00928de2 mov rax, qword ptr [rax + 0x260]
+  00928de9 cmp byte ptr [rax + 0x2d7], 2
+  00928df0 jb 0x928e19
+  00928df2 mov rax, qword ptr [rbp + 0x120]
+  00928df9 mov rax, qword ptr [rax + 0x2e8]
+  00928e00 mov rcx, qword ptr [rbp + 0x120]
+  00928e07 mov rcx, qword ptr [rcx + 0x2a8]
+  00928e0e mov ecx, dword ptr [rcx + 0x38]
+  00928e11 mov dword ptr [rax + 0x100], ecx
+
+; ===== TMixVoiceAutomationClip slot 0  rva 0x928630 =====
+  00928630 push r13
+  00928632 push rdi
+  00928633 push rsi
+  00928634 push rbx
+  00928635 sub rsp, 0x28
+  00928639 mov rbx, rcx
+  0092863c mov rsi, rdx
+  0092863f mov rdi, r8
+  00928642 mov rcx, rbx
+  00928645 mov rdx, rsi
+  00928648 mov r8, rdi
+  0092864b call 0x1793386
+  00928650 mov dword ptr [rbx + 0x22c], 0xffffffff
+  0092865a mov rax, qword ptr [rbx + 0x260]
+  00928661 mov r13, qword ptr [rax + 0x360]
+  00928668 mov rcx, r13
+  0092866b lea rdx, [rbx + 0x2a8]
+  00928672 call 0x179338d
+  00928677 mov qword ptr [rbx + 0x374], 0
+  00928682 mov rcx, r13
+  00928685 mov r13, qword ptr [r13]
+  00928689 call qword ptr [r13 + 0x28]
+  0092868d movsd qword ptr [rbx + 0x37c], xmm0
+  00928695 mov rax, qword ptr [rsi + 0x50]
+  00928699 mov qword ptr [rbx + 0x384], rax
+  009286a0 mov dword ptr [rbx + 0x370], 0x7fffffff
+  009286aa mov byte ptr [rdi], 1
+  009286ad add rsp, 0x28
+  009286b1 pop rbx
+  009286b2 pop rsi
+  009286b3 pop rdi
+  009286b4 pop r13
+  009286b6 jmp 0x1793394
