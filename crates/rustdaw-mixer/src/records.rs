@@ -198,6 +198,19 @@ impl RouteRecord {
         Self { bytes }
     }
 
+    /// Read a record from a 0x30-byte slice.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MixerError> {
+        let source = bytes
+            .get(..ROUTE_RECORD_SIZE)
+            .ok_or(MixerError::BufferTooShort {
+                needed: ROUTE_RECORD_SIZE,
+                available: bytes.len(),
+            })?;
+        let mut exact = [0u8; ROUTE_RECORD_SIZE];
+        exact.copy_from_slice(source);
+        Ok(Self { bytes: exact })
+    }
+
     /// Read an unsigned 32-bit field, or `None` when the offset is outside.
     pub fn u32_at(&self, offset: usize) -> Option<u32> {
         let raw = self.bytes.get(offset..offset + 4)?;
@@ -349,6 +362,22 @@ mod tests {
         assert_eq!(record.defaults(), [0x7FFF_FFFF, -1, 0, 0, 0, 0, -1]);
         assert_eq!(record.as_bytes().len(), 0x30);
         assert_eq!(record.i32_at(0x2C), Some(-1));
+    }
+
+    #[test]
+    fn route_bytes_round_trip() {
+        let mut record = RouteRecord::new();
+        assert!(record.set_u32(0x08, 0x1122_3344));
+        assert!(record.set_u32(0x1C, 0x5566_7788));
+        let bytes = record.as_bytes();
+        assert_eq!(RouteRecord::from_bytes(bytes), Ok(record));
+        assert_eq!(
+            RouteRecord::from_bytes(&[0u8; 3]),
+            Err(MixerError::BufferTooShort {
+                needed: ROUTE_RECORD_SIZE,
+                available: 3
+            })
+        );
     }
 
     #[test]

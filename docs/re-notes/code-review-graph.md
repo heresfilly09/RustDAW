@@ -168,7 +168,7 @@ a runtime trace proves the source identity.
 flowchart LR
   app["rustdaw-app<br/>main only"]
   engine["rustdaw-engine<br/>empty"]
-  mixer["rustdaw-mixer<br/>voice layout + state + buffer"]
+  mixer["rustdaw-mixer<br/>voice layout + state + records + buffer"]
   dsp["rustdaw-dsp<br/>empty"]
   seq["rustdaw-sequencer<br/>empty"]
   plugins["rustdaw-plugins<br/>empty"]
@@ -219,7 +219,7 @@ flowchart LR
 | AudioClip source identity | open | 0x92908C reads `[self+0x0C]`; no static writer proves it is the 0x87CAA0-loaded object |
 | Audio sample copy path | branches confirmed; loaded body candidate | `05-mixer-voices.md` section 4.8, `dumps/mixvoice-render-samples.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | partial | `crates/rustdaw-mixer`: layout, voice state/records and buffer geometry with tests |
+| Rust mixer model | layout, records and copy selection done; state and buffer geometry in progress | `crates/rustdaw-mixer`: 46 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
@@ -229,7 +229,7 @@ flowchart LR
 3. Decode the 0x27EB90 rate/interpolation loop around the three copy bodies.
 4. Identify the class/role of the 0x27D070 object at `+0x2E8`.
 5. Follow `+0x0C` to the object that owns the five sends.
-6. Only then shape the Rust `MixVoice` boundary.
+6. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
 7. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
 ## 6. How to update this graph
@@ -276,3 +276,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Added the AudioClip slot 13 -> 0x27EB90 render bridge, the three sample-copy bodies and the exact first sample reads/writes. |
 | 2026-12-10 | Corrected the `+0xF8` order: vtable +0x20 runs before sample dispatch, +0x18 after the copy; relabelled `+0x110` as a backward write ceiling. |
 | 2026-12-10 | Traced the loaded sample path: 0x87CAA0/0x294AD0 keep format 1, so stereo `+0x48` is 3 and the candidate actual first body is 0x27E3F0; empty/default 2 selects 0x27E1F0. |
+| 2026-12-10 | Matched the README badges to the crate: layout, records and copy selection done; voice state and buffer geometry in progress. `MixVoice::route` now keeps all 0x30 bytes. |
