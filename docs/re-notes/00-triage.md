@@ -2,7 +2,8 @@
 
 Status: **Phase 1 triage, layers 1–5 complete.** The module is analysed; the subsystem map
 below is confirmed by evidence, not inference. Decompilation has started on the hosting
-surface only (`01-module-shell.md`).
+surface: `01-module-shell.md` (engine packaging) and `03-host-shell.md` (the `FL64.exe`
+caller and the exact `CreateFruityInstance` contract).
 
 ## 1. Reference identification
 
@@ -24,12 +25,32 @@ surface only (`01-module-shell.md`).
 
 Dump: `dumps/engine.triage.txt`.
 
+### 1.1 Host binary
+
+| Field | Value |
+|-------|-------|
+| Module | `FL64.exe` (not tracked; local reference only) |
+| MD5 | `c7013c00d0f37f0f1db8a43bcc1d220d` |
+| Size | 593,400 bytes |
+| Version | 26.1.0.5530 |
+| Machine | x64, image base 0x140000000, entry rva 0x30ed4 |
+| Exports | none |
+| Imports | 6 modules, 112 symbols |
+| Functions | 1,116, 348,503 bytes covered |
+
+The host calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
+`instance->vtable[0]()`. Full reading: `03-host-shell.md`.
+
 ## 2. Evidence base
 
 | Artefact | What it gives |
 |----------|---------------|
 | `dumps/engine.triage.txt` | headers, identity, sections, imports, exports, version resource, function table, strings, keyword hits, unit/class map, form list |
 | `dumps/export-createfruityinstance.disasm.txt` | the only real export, all 601 instructions |
+| `dumps/host.triage.txt` | `FL64.exe` headers, imports, version, 1,116 functions, strings |
+| `dumps/host-launch.disasm.txt` | host startup 0x7560: Media Foundation check, descriptor, instance call |
+| `dumps/host-loader.disasm.txt` | host loader 0x62a0: path build, signature check, `CreateFruityInstance` call |
+| `dumps/host-engine-probe.disasm.txt` | engine probe 0x5d80: candidate load, `ShowEngineChoice` |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
 | `tools/disasm_at.py` | capstone disassembly by RVA, gate resolution, string attribution |
 | `dumps/` | text output only; the module itself is tracked in `reference/` and the repository stays private |
@@ -123,8 +144,11 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
    class VMTs with name, size, ancestor, unit and virtual-slot pointers. Published field
    names (`volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel`) still need their layout.
 4. **The host API is one function.** Everything is `CreateFruityInstance`, so the contract to
-   reproduce is that object's interface, which has to be recovered from the caller side
-   (`FL64.exe`) or from the vtable it returns.
+   reproduce is that object's interface. The caller side is now read (`03-host-shell.md`):
+   `FL64.exe` calls `CreateFruityInstance(0xC0, 0xEDE95A, host, &instance)` and then
+   `instance->vtable[0]()` with no arguments. The host record is 0x38 bytes, with a version
+   pair at +8/+0xC, `"FL Studio"` at +0x18, and a 32 KB engine-path buffer at +0x30. The
+   rest of the vtable is still open.
 
 ## 6. Subsystem map — evidence status
 
@@ -158,15 +182,15 @@ but the behaviour is unread. Unknown means nothing yet.
 
 | Tool | State |
 |------|-------|
-| `python3` + `tools/pe_triage.py` | ready, standard library only, run on the reference module |
-| `tools/disasm_at.py` | ready, needs `capstone` from `.venv` |
+| `py -3` + `tools/pe_triage.py` | ready, standard library only, run on both the engine and `FL64.exe` |
+| `tools/disasm_at.py` | ready, needs `capstone` (installed for `py -3`) |
 | `tools/xref.py` | ready, needs `capstone`; index of 58,455 functions, 234,786 call edges, 47,197 refs into `.data`, cached per module MD5 and index format |
 | `tools/probe_calls.py` | ready, needs `capstone`; the call-resolution numbers above come from it |
-| `.venv` with `capstone` 5.0.7, `pefile` 2024.8.26 | ready |
+| `capstone` 5.0.7 | ready, global Python 3.12 |
 | `objdump` (GNU binutils) | ready |
 | Rust toolchain 1.100.1 | ready |
 | radare2 / Ghidra / IDA / borer / REA | **not present** — no decompiler, only disassembly |
-| Runtime probing | needs Windows; this container cannot load the module |
+| Runtime probing | possible on this Windows machine; not used yet |
 
 Consequence: no pseudocode. Every finding has to come from disassembly, strings, and
 structure. That is slower per function and it sets the cost of the whole plan.
@@ -184,8 +208,9 @@ Decided by the author, 2026-12-09:
 
 Open:
 
-1. **Host contract.** The object returned by `CreateFruityInstance` is the real engine API.
-   Reading it needs `FL64.exe` (the caller) — not yet available.
+1. **Host contract (partly resolved).** The call and the entry point are read: `FL64.exe`
+   passes `(0xC0, 0xEDE95A, host, &instance)` and calls slot 0 of the returned object
+   (`03-host-shell.md`). The rest of the object's vtable is still open.
 2. **Effect and instrument DSP.** FL's built-in plugins are separate modules (`Fruity*.dll`)
    in the install directory. The engine strings only name them. Reproducing them needs those
    modules, not this one.
@@ -227,7 +252,10 @@ the structures the binary actually shows; nothing wider is inferred.
 
 | Structure | Evidence | Confidence |
 |-----------|----------|------------|
-| `CreateFruityInstance` argument record | `r8` is saved at `[rbp+0x630]`; later `mov eax, [rax+8]` and `mov eax, [rax+0xc]` | partial: two 32-bit fields at +8 and +12 |
+| `CreateFruityInstance` ABI | host call site 0x6f11-0x6f37: `(0xC0, 0xEDE95A, host, &instance)`; engine prologue saves all four registers | confirmed |
+| Host descriptor | 0x38 bytes; +0 pointer to 3 thunks, +8/+0xC version dwords, +0x18 `"FL Studio"`, +0x30 32 KB path buffer | confirmed by host writes and engine reads |
+| Host thunk table | rva 0x69cf0 -> 0x7520 (forwards to `[rcx+0x10]`), 0x7530 (`ret 0`), 0x7540 (size compare) | shape only |
+| Engine singleton | engine global rva 0x11d9f30; written to the caller's out pointer at 0xf7359b; host calls its slot 0 | confirmed write, class unknown |
 | Call gate entry | `e9 <rel32>` for intra-image, `ff 25 <rel32>` for import; 4,503 sites to 999 destinations | confirmed |
 | `RUNTIME_FUNCTION` array | 58,455 entries × 12 bytes at rva 0x19f1740 | confirmed |
 | DFM form stream | `TPF0` signature, referenced by the function at rva 0x11b260; property strings read by offset | confirmed |
