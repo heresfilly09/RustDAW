@@ -15,6 +15,9 @@ __pycache__/
 *~
 Cargo.lock
 
+# Local MCP configuration with machine-specific paths
+/.agents/
+
 # The reference module is third-party code. It is versioned only because the author chose
 # an analysis workflow that needs it here. This repository MUST stay private.
 /reference/*

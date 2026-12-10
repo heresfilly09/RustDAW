@@ -1,0 +1,233 @@
+# Code review graph
+
+Last updated: 2026-12-10.
+
+This is the living review map for RustDAW. It links the host, the engine
+instance, the voice path and the Rust crates. The notes and dumps stay the
+source of truth; this page is the index and the review queue.
+
+## How to read it
+
+- **Green** — confirmed by disassembly or a runtime trace.
+- **Amber** — candidate name or role; the bytes show the behaviour, not the name.
+- **Red** — open or unproven.
+- **Grey** — empty Rust scaffold or no evidence yet.
+
+An edge without a label is a structural link. A labelled edge gives the call,
+offset or value that proves it.
+
+## 1. Host and engine instance
+
+```mermaid
+flowchart LR
+  host["FL64.exe<br/>host shell"]
+  export["FLEngine_x64.dll<br/>CreateFruityInstance"]
+  a["TFruityInstanceA<br/>facade, 20 slots"]
+  w["TFruityInstanceW<br/>implementation, 20 slots"]
+  teardown["W slot 0 teardown<br/>0xDC2790 finalizer"]
+  unload["FreeLibrary<br/>host exits 0"]
+
+  host -->|"0x6F37<br/>CreateFruityInstance(0xC0, 0xEDE95A, host, &inst)"| export
+  export -->|"returns A"| a
+  a -->|"slots 1-15, 18-19 forward"| w
+  a -->|"slot 0"| teardown
+  host -->|"0x77B9<br/>A slot 0"| a
+  host -->|"FreeLibrary<br/>after slot 0"| unload
+
+  classDef confirmed fill:#d4edda,stroke:#2e7d32,color:#000
+  class host,export,a,w,teardown,unload confirmed
+```
+
+Runtime evidence: create blocked for 11.1 s in total, returned 0 after
+`WM_CLOSE`, then A slot 0 ran for 1.089 s. One Frida run. The JSONL log records
+create and slot 0; the window state came from PowerShell.
+
+## 2. Voice path
+
+```mermaid
+flowchart LR
+  base["TMixVoice<br/>17 slots"]
+  hybrid["TMixVoiceHybrid"]
+  gen["TMixVoiceGenPlug"]
+  audio["TMixVoiceAudioClip"]
+  auto["TMixVoiceAutomationClip"]
+  slot0["base slot 0<br/>0x9285E0"]
+  kind["+0x22C kind candidate<br/>GenPlug 1; AutomationClip -1; Hybrid/AudioClip do not write it"]
+  bind["0x927100<br/>bind/register candidate"]
+  handle["+0x14 bind handle"]
+  entry["+0x2A8 selected entry<br/>table 0x12B1098"]
+  rec["+0x2B0 record<br/>0x5774F0"]
+  sends["5 send records<br/>+0xA8 + i*0x24"]
+  dest["[+0x0C]+0x170 + i*0xA0"]
+  buf["+0x2E8<br/>written on new voice instance; role candidate"]
+  cfg["0x27D360<br/>buffer config"]
+  slot15h["Hybrid slot 15<br/>0x928700"]
+  slot15a["AudioClip slot 15<br/>0x928C00"]
+  inst["new Hybrid/AudioClip instance<br/>0x10320 -> 0xF960 / 0xFB40"]
+  builder["0x27D070<br/>object initializer"]
+  clsinit["class-ref wrapper group (candidate)<br/>0x92BDE0 / 0x92BD80"]
+  prep["0x27D440<br/>buffer prepare (candidate)"]
+  alloc["+0x108 buffer<br/>0x27D270 allocation"]
+  aux["+0xF8 auxiliary object<br/>0x277F60 (candidate)"]
+  fmt["+0xF0 table 0xFE6F08<br/>entry role (candidate)"]
+  render["render loop<br/>open"]
+  slots["base slots 4-16<br/>6 ret, two 0.0, two 0, clear, mode, setup/cleanup"]
+
+  base --> hybrid
+  base --> gen
+  base --> audio
+  base --> auto
+  hybrid --> slot0
+  gen --> slot0
+  audio -->|"0x17934B2 gate"| slot0
+  auto -->|"0x1793386 gate"| slot0
+  base --> slots
+  gen --> kind
+  hybrid --> bind
+  gen --> bind
+  bind --> handle
+  hybrid --> entry
+  entry --> rec
+  hybrid --> sends
+  sends --> dest
+  hybrid --> slot15h
+  audio --> slot15a
+  clsinit -->|"class ref"| slot15h
+  clsinit -->|"class ref"| slot15a
+  slot15h -->|"0x10320 allocates"| inst
+  slot15a -->|"0x10320 allocates"| inst
+  inst -->|"0x92873F / 0x928C3F store"| buf
+  slot15h -->|"0x27D070([0x2788B8], 1)"| builder
+  slot15a -->|"0x27D070([0x2788B8], 1)"| builder
+  builder -->|"returns object"| buf
+  buf --> cfg
+  buf -->|"0x27D440"| prep
+  prep -->|"0x27D360"| cfg
+  cfg -->|"0x27D270"| alloc
+  cfg -->|"qword table"| fmt
+  prep -->|"0x27D4F0 / 0x27D4C0"| aux
+  aux -.->|"next link; unproven"| render
+  fmt -.->|"next link; unproven"| render
+
+  classDef confirmed fill:#d4edda,stroke:#2e7d32,color:#000
+  classDef candidate fill:#fff3cd,stroke:#b26a00,color:#000
+  classDef open fill:#f8d7da,stroke:#c62828,color:#000
+  class base,hybrid,gen,audio,auto,slot0,entry,rec,sends,slots,slot15h,slot15a,inst,alloc confirmed
+  class bind,handle,dest,buf,cfg,builder,clsinit,kind,prep,aux,fmt candidate
+  class render open
+```
+
+The five sends are the strongest new link to the mixer: five 0x24-byte records
+at `+0xA8`, each paired with an object at `[+0x0C]+0x170+i*0xA0`. The render
+loop itself is still open.
+
+Slot 15 first receives a class ref from the wrapper. 0x928700/0x928C00 call
+0x10320; 0x10320 calls VMT `-0x30` (0xF960), which allocates the class size,
+and 0xFB40 installs the class ref and zeroes the object. 0x928728 then replaces
+`self` with the new voice instance. The stores at 0x92873F/0x928C3F therefore
+write the instance field `+0x2E8`, not class memory. The class-ref call is
+proven; the object role is candidate.
+
+0x27D360 is buffer setup, not render. It calls 0x27D270, which allocates and
+maintains the `+0x108` buffer, and selects a `+0xF0` table entry. 0x27D440
+prepares the buffer and creates or releases the `+0xF8` auxiliary object
+through 0x277F60; the create branch needs `+0x78`, and the release branch needs
+`+0xF8`. The bodies read here have no sample access; the render loop is still
+open at the `+0xF0`/`+0xF8` boundary.
+
+## 3. Rust target
+
+```mermaid
+flowchart LR
+  app["rustdaw-app<br/>main only"]
+  engine["rustdaw-engine<br/>empty"]
+  mixer["rustdaw-mixer<br/>empty"]
+  dsp["rustdaw-dsp<br/>empty"]
+  seq["rustdaw-sequencer<br/>empty"]
+  plugins["rustdaw-plugins<br/>empty"]
+  ui["rustdaw-ui<br/>empty"]
+
+  app -.->|"planned"| engine
+  app -.->|"planned"| ui
+  engine -.->|"planned"| mixer
+  mixer -.->|"planned"| dsp
+  engine -.->|"planned"| seq
+  engine -.->|"planned"| plugins
+
+  classDef grey fill:#e9ecef,stroke:#6c757d,color:#000
+  class app,engine,mixer,dsp,seq,plugins,ui grey
+```
+
+## 4. Review ledger
+
+| Node or edge | Status | Evidence |
+|--------------|--------|----------|
+| Host call at `0x6F37`; slot 0 at `0x77B9` | confirmed | `03-host-shell.md` |
+| Create returns after the window closes | confirmed, one run | `dumps/lifetime-trace-frida.jsonl` |
+| A/W 20-slot split; slot 0 teardown | confirmed | `04-engine-instance.md` |
+| W slots 1-19 API names | open | five slots 6, 7, 14, 16, 17 are unprovable |
+| Five voice classes and 17-slot tables | confirmed | `05-mixer-voices.md`, `dumps/mixvoice-classes.txt` |
+| Base slots 4-16 | confirmed | `dumps/mixvoice-base-and-init.disasm.txt` |
+| Hybrid/GenPlug constructor order | confirmed | same dump |
+| `0x927100` bind/register | candidate | call order and `+0x14` success test |
+| `+0x0C` channel pointer | candidate | Hybrid reads `+0x170` and `+0x214` |
+| `+0x22C` voice kind | candidate | GenPlug sets 1; AutomationClip sets -1; Hybrid/AudioClip do not write it |
+| Slot 15 factory allocation | confirmed | classref -> 0x10320 -> VMT -0x30 (0xF960) -> 0x9410/0xFB40; 0x928728 replaces self |
+| `+0x2E8` store | instance write confirmed; object role candidate | 0x92873F / 0x928C3F write the new instance; 0x27D070 result |
+| `0x27D070` object initializer | candidate | initializes `+0x18`/+0x20/+0x28/+0x30, `+0xB0`, `+0xE0`, `+0x100` | 
+| `0x27D360` buffer setup | confirmed | 0x27D270 allocates `+0x108`; 0x27D360 sets `+0xE8`/`+0xF0`; read bodies have no sample access |
+| `+0xF8` auxiliary object | candidate | created by 0x277F60 when `+0x78` is non-null; released when non-null |
+| `+0xF0` table entry | candidate | table 0xFE6F08, selected by mode and channel bytes |
+| Audio sample render loop | open | not in the bodies read |
+| Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
+| Rust crates | empty | `crates/*/src/lib.rs` |
+
+## 5. Next review queue
+
+1. Follow `+0xF0` and `+0xF8` into the render entry and the first sample access.
+2. Identify the class/role of the 0x27D070 object at `+0x2E8`.
+3. Follow `+0x0C` to the object that owns the five sends.
+4. Only then shape the Rust `MixVoice` boundary.
+5. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+
+## 6. How to update this graph
+
+1. Add a node when a new function, class, field or crate appears.
+2. Add an edge only when the note or dump shows the call, offset or value.
+3. Use `confirmed`, `candidate` or `open`; never promote a name on a guess.
+4. Link the note or dump in the ledger.
+5. Update **Last updated** and add a changelog row.
+
+## 7. Tooling note
+
+The REA skill was read; no REA MCP server was used. Borer is registered under
+the workspace alias `borer-workspace` in `.agents/mcp.json`. The home
+`~/.agents/mcp.json` already has `borer`; the workspace alias avoids the later
+home override. A direct MCP handshake from the workspace entry returned `borer`
+0.2.12, `load_binary` read the engine as PE x86-64, and `binary_info` returned
+the same module facts. The Freebuff CLI reads the project `.agents/mcp.json`;
+Freebuff Desktop reads the home `~/.agents/mcp.json`, which already has `borer`.
+The client must reload MCP servers before the tools appear; this chat did not
+reload. `borer 0.2.12` also reads the module from the CLI. It does not discover
+`0x928810` as a function start; its nearest lookup is
+`sub_9281e0`. The voice bodies therefore still come from `tools/disasm_at.py`
+and `tools/xref.py`. Borer `fieldrefs 0x2E8` returns 485 sites but none in
+0x928700/0x928C00; it has no discovered function covering either address. The
+raw `tools/disp_refs.py` scan is what found the two slot 15 stores. A Borer call graph from
+`CreateFruityInstance` is available with:
+
+```bash
+C:/Users/user/AppData/Local/Programs/borer/borer.exe \
+  callgraph reference/FLEngine_x64.dll 0xF729D0 callees
+```
+
+The output is unnamed `sub_*` nodes, so it is not the review graph above.
+
+## Changelog
+
+| Date | Change |
+|------|--------|
+| 2026-12-10 | Initial graph: host, engine instance, voice classes, base slots 4-16, Hybrid/GenPlug, bind helper, Rust scaffold, review queue. |
+| 2026-12-10 | Added the `borer-workspace` MCP entry and its direct handshake result. |
+| 2026-12-10 | Added the slot 15 `+0x2E8` writers and 0x27D070 initializer. |
+| 2026-12-10 | Proved slot 15 allocates a new voice instance before the store, and traced 0x27D360 to buffer setup without a render entry. |
