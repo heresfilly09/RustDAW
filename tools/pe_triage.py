@@ -366,27 +366,30 @@ class Pe:
         return out
 
 
-def resolve_indirection(pe: Pe, data: bytes, rva: int, hops: int = 8) -> int:
-    """Follow call gates to their real destination.
+def resolve_indirection(pe: Pe, data: bytes, rva: int, hops: int = 8) -> tuple[int, int]:
+    """Follow call gates to their real destination. Returns (final_rva, hops_taken).
 
     Two forms appear in this module's gate section:
       e9 <rel32>            jmp to another image address (intra-image gate)
-      ff 25 <rel32>         jmp qword ptr [rip+rel32] (import gate, lands on an IAT slot)
-    The import form stops on the IAT slot rva, which callers can map to a symbol.
+      ff 25 <rel32>         jmp qword ptr [rip+rel32] (import gate, lands on an .idata slot)
+    The import form stops on the slot: its contents are scrambled in this module, so the
+    symbol name cannot be attached statically (see docs/re-notes/00-triage.md section 9).
     """
-    for _ in range(hops):
+    taken = 0
+    while taken < hops:
         offset = pe.offset_from_rva(rva)
         if offset is None or offset + 6 > len(data):
             break
         opcode = data[offset]
         if opcode == 0xE9:
             rva = rva + 5 + struct.unpack_from("<i", data, offset + 1)[0]
+            taken += 1
             continue
         if opcode == 0xFF and data[offset + 1] == 0x25:
             rva = rva + 6 + struct.unpack_from("<i", data, offset + 2)[0]
-            continue
+            taken += 1
         break
-    return rva
+    return rva, taken
 
 
 # --- version resource ---------------------------------------------------------

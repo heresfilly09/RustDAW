@@ -34,11 +34,13 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 |-----------|--------|----------|-------|
 | Subsystem map | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 20/20 | Every subsystem has an evidence status, not a guess |
 | PE triage tool | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/pe_triage.py`: headers, identity, version resource, imports, exports, function table, Delphi strings, unit/class map, forms, keyword evidence |
-| Disassembly tool | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/disasm_at.py`: RVA-based, resolves the `.pdata` call gates, attributes string references |
+| Disassembly tool | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/disasm_at.py`: RVA-based, resolves intra-image gates, labels import gates, attributes string references |
 | Triage of the reference module | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Layers 1–5 done on FL Studio 26.1.0.5530: 24 DLLs, 740 imports, 3 exports, 58,455 functions |
-| Cross-reference index | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/xref.py`: 58,455 functions, 234,786 call edges, 47,197 data refs, cached |
+| Cross-reference index | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/xref.py`: 58,455 functions, 234,786 call edges, 47,197 refs into `.data`, cached |
+| Call-resolution probe | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `tools/probe_calls.py`: 4,503 direct calls in 1,500 functions — 88% one gate, 10% two, 1.5% direct |
 | Code attribution | ![Partial](https://img.shields.io/badge/-Partial-orange) | | Call graph and string refs work for library code; FL literals live in DFM data and `.idata` bindings are scrambled |
-| Per-subsystem RE notes | ![In Progress](https://img.shields.io/badge/-In%20Progress-yellow) | 1/20 | `01-module-shell.md`: packaging, export, section layout, obfuscated regions |
+| Per-subsystem RE notes | ![In Progress](https://img.shields.io/badge/-In%20Progress-yellow) | 1/20 | `01-module-shell.md`: packaging, export, section layout, obfuscated regions, hidden import names |
+| Data structures (Phase 1) | ![Partial](https://img.shields.io/badge/-Partial-orange) | | 5 identified in `00-triage.md` §10; Delphi VMT layout is the next one needed |
 | Decompiler | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | No Ghidra/IDA/borer here; disassembly only for now |
 
 ### Core Engine

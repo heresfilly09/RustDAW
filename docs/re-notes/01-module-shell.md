@@ -22,7 +22,7 @@ The host loads one function, `CreateFruityInstance` at rva 0xf729d0:
 0x00f72a2d  48 89 95 28 06 00 00 mov [rbp + 0x628], rdx
 0x00f72a34  4c 89 85 30 06 00 00 mov [rbp + 0x630], r8
 0x00f72a3b  4c 89 8d 38 06 00 00 mov [rbp + 0x638], r9
-0x00f72a43  e8 9a 46 8e 00       call 0x1c570e2  ; .pdata -> thunk x1 to 0x263420
+0x00f72a43  e8 9a 46 8e 00       call 0x1c570e2  ; .pdata -> gate x1 to 0x263420 (.text)
 ```
 
 Facts read off the prologue:
@@ -32,10 +32,11 @@ Facts read off the prologue:
 - All four Win64 argument registers are saved to locals before anything runs, so the
   signature takes up to four arguments and keeps them.
 - The third argument (`r8`, saved at `[rbp+0x630]`) is dereferenced later as a pointer to a
-  struct with 32-bit fields at offsets 0 and 12 (`mov eax, [rax+8]`, `mov eax, [rax+0xc]`).
+  struct with 32-bit fields at offsets 8 and 12 (`mov eax, [rax+8]`, `mov eax, [rax+0xc]`).
   Candidate: a host-supplied configuration record.
 
-Full listing: `dumps/export-createfruityinstance.disasm.txt`.
+Full listing: `dumps/export-createfruityinstance.disasm.txt` (601 instructions, 3,213 bytes,
+ends in `ret` at rva 0xf7365c).
 
 ## Section layout
 
@@ -43,8 +44,8 @@ Full listing: `dumps/export-createfruityinstance.disasm.txt`.
 
 | Section | Raw size | Flags | Role |
 |---------|----------|-------|------|
-| `.text` | 16,384,876 | XR | code, 57,582 functions |
-| `.pdata` | 2,467,840 | **XRW** | jump table of `e9 rel32` thunks, one per callee |
+| `.text` | 16,385,024 | XR | code, 57,582 functions |
+| `.pdata` | 2,467,840 | **XRW** | shared gate table: `e9 rel32` and `ff 25 rel32` entries |
 | `.wd0` | 572,416 | R | entropy 8.00, encrypted or compressed, no code, not referenced yet |
 | `.wd1` | 654,336 | XR | 840 functions, obfuscated style |
 | `.wd2` | 6,656 | RW | small data |
@@ -56,9 +57,10 @@ Consequences:
 1. **`.pdata` is not the unwind table.** The exception directory is at rva 0x19f1740, inside
    `.wd3`, size 701,460 bytes = 58,455 entries of 12. The section named `.pdata` is
    read/write/execute and holds a call gate for each function.
-2. **All internal calls are indirected.** Sampled 1,500 functions: 4,275 direct calls resolve
-   through one `jmp rel32` into `.text`, 19 go direct. A call graph needs one hop of
-   resolution, then it is ordinary code.
+2. **Internal calls are indirected, and gates are shared.** 4,503 direct call sites in the
+   first 1,500 functions: 69 direct, 3,971 through one gate, 463 through two. They share 999
+   destinations, so one gate serves several call sites. After one or two hops it is ordinary
+   code. `tools/probe_calls.py` prints the table.
 3. **The entry point is not readable.** rva 0x1912516 disassembles as `syscall`, `pushfq`,
    junk `movabs`, stack pointer relocation and `popfq` — a stub that hides its target.
 
@@ -66,8 +68,8 @@ Consequences:
 
 Two plausible readings, neither confirmed:
 
-- Build-system choice: a fixed call gate per function lets a function be replaced or
-  hot-patched without relinking, and it defeats naive `call .text` graphs.
+- Build-system choice: routing calls through a shared gate table lets a callee be replaced
+  or hot-patched without relinking, and it defeats naive `call .text` graphs.
 - Protection: the gate table lives in a writable page, so entries can be rewritten at load.
 
 Not decided by evidence. It does not block analysis, because the gate is a plain relative
@@ -92,7 +94,8 @@ recovered at load time. The import *list* is still usable as an architecture map
 
 ## Layers recovered without reading code
 
-- **Object model.** Delphi RTTI strings give 166 unit/class pairs. Engine-relevant units:
+- **Object model.** Delphi RTTI strings give 166 unit names and 314 class names (72 of the
+  unit names start with `T`, so they are nested classes, not units). Engine-relevant units:
   `Voices` (`TMixVoice`, `TMixVoiceHybrid`, `TMixVoiceGenPlug`, `TMixVoiceAudioClip`,
   `TMixVoiceAutomationClip`), `ChannelSamplePool`, `Channels`, `AutomationDelay`,
   `AudioPlug` (`TBaseAudioPlugin`), `TCLAPPlugin`, `FlpLoad`, `Info` (`TPluginFileInfo`),
@@ -102,7 +105,7 @@ recovered at load time. The import *list* is still usable as an architecture map
   `pianoroll`, `stepseq`, `channelrack`, `browser`, `pluginform`, `prform` (piano roll base)
   and the tool dialogs (`prquantizeform`, `prstrumform`, `prflipform`, ...). Published
   control paths (`forms.<form>.<control>`) give widget names without touching the UI code.
-- **Command set.** `ShortcutsModule.EE<Name>Action` naming, 576 distinct strings. This is the
+- **Command set.** `ShortcutsModule.EE<Name>Action` naming, 171 distinct strings. This is the
   action list the shortcut map binds to.
 - **Field names.** Short length-prefixed literals include `volume`, `pan`, `mute`, `solo`,
   `sendcount`, `sendlevel`, `name`, `index`, `color`, `selected`, `focused`.
@@ -117,7 +120,7 @@ recovered at load time. The import *list* is still usable as an architecture map
 
 ## Next steps in this subsystem
 
-1. Track the vtable stores in `CreateFruityInstance` (it is 60+ instructions; the object
+1. Track the vtable stores in `CreateFruityInstance` (601 instructions; the object
    construction is visible in the full listing).
 2. Enumerate every `mov [reg], <addr>` of a `.data` slot to find the singleton objects the
    host can touch.

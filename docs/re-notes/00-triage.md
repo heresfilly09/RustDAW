@@ -29,10 +29,10 @@ Dump: `dumps/engine.triage.txt`.
 | Artefact | What it gives |
 |----------|---------------|
 | `dumps/engine.triage.txt` | headers, identity, sections, imports, exports, version resource, function table, strings, keyword hits, unit/class map, form list |
-| `dumps/export-createfruityinstance.disasm.txt` | the only real export, 60 instructions |
+| `dumps/export-createfruityinstance.disasm.txt` | the only real export, all 601 instructions |
 | `tools/pe_triage.py` | layers 1–5 re-runnable on any build |
 | `tools/disasm_at.py` | capstone disassembly by RVA, gate resolution, string attribution |
-| `dumps/` | text output; the module itself is the only binary and it is gitignored |
+| `dumps/` | text output only; the module itself is tracked in `reference/` and the repository stays private |
 
 ## 3. Method, in order
 
@@ -53,8 +53,10 @@ Cheapest and least invasive first. Stop at the lowest layer that answers the que
 **Headers.** 14 sections, plain (not packed): `.text` entropy 5.84, `.data` 6.34. Sizes in
 `dumps/engine.triage.txt`. Two sections are unusual and matter later:
 
-| Section | Size | Flags | Entropy | Note |
-|---------|------|-------|---------|------|
+Sizes below are virtual sizes; raw sizes are in `dumps/engine.triage.txt`.
+
+| Section | Virtual size | Flags | Entropy | Note |
+|---------|--------------|-------|---------|------|
 | `.text` | 16,384,876 | XR | 5.84 | normal code, 57,582 functions |
 | `.pdata` | 2,468,648 | **XRW** | 7.30 | **not** the unwind table — see below |
 | `.wd1` | 654,319 | XR | 7.07 | code, obfuscated style, 840 functions |
@@ -73,21 +75,28 @@ that function returns.
 **Function table.** 58,455 unwind records, 11,428,643 bytes of code covered. The exception
 directory is at rva 0x19f1740 inside `.wd3`, **not** in the section named `.pdata`.
 
-**Call indirection.** `.pdata` is a jump table. 4,275 of 4,294 direct calls sampled (1,500
-functions) land in `.pdata` and resolve through exactly one `jmp rel32` into `.text`; 19 are
-direct. So every internal call goes through a thunk, and a call graph is recoverable by
-following one hop. `tools/disasm_at.py` does that and prints `-> thunk x1 to <rva>`.
+**Call indirection.** `.pdata` is a shared gate table. Measured with
+`python tools/probe_calls.py reference/FLEngine_x64.dll` over the first 1,500 functions
+(2,048-byte cap): 4,503 direct call sites. Of those, 69 reach the callee directly, 3,971
+(88%) through one gate and 463 (10%) through two. By destination: 3,978 in `.text`, 457 on
+`.idata` slots (import gates), 56 on `.data`/`.bss` (function pointers), 12 in `.didata`.
+Another 131 sites are indirect through a register. The 4,503 sites share 999 destinations,
+so gates are shared, not one per callee. A call graph needs one or two hops, then it is
+ordinary code.
 
-**Strings.** 166 unit/class pairs and 78 form names recovered from published control paths.
-Action names follow a pattern: `ShortcutsModule.EE<Name>Action` (576 hits). Parameter and
-widget paths follow `forms.<form>.<control>`, e.g.
-`forms.dwprenderform.qualitybox.dimpdcdelaybox`.
+**Strings.** 166 unit names and 314 class names recovered from RTTI strings, plus 78 form
+names from published control paths. Caveat: 72 of the 166 unit names begin with `T`, which
+means the extractor read a nested class (`TFoo.TBar`) as a unit. Treat the unit list as
+candidates, not as a file list. Command names follow `ShortcutsModule.EE<Name>Action`:
+**171** distinct strings (580 strings contain the word "shortcut" in total). Widget paths
+follow `forms.<form>.<control>`, e.g. `forms.dwprenderform.qualitybox.dimpdcdelaybox`.
 
 **Timebase.** `PPQSelect` with `12 PPQ`, `16 PPQ`, `24 PPQ` strings, plus `TempoEdit`,
-`TTempoMap`, `timeGetTime` and `QueryPerformanceCounter` imports. FL's factory timebase is
-96 PPQ; the selectable values above are the UI presets for imported/legacy data.
+`TTempoMap`, `timeGetTime` and `QueryPerformanceCounter` imports. **Outside knowledge, not
+read from the binary:** FL's factory timebase is 96 PPQ, and the three values above are the
+selectable presets. Confirm before relying on the 96 figure.
 
-**Audio device.** Imports: `dsound.dll` (DirectSound), `winmm.dll` (wave/MIDI, 24 symbols),
+**Audio device.** Imports: `dsound.dll` (DirectSound), `winmm.dll` (24 symbols: 20 MIDI, 4 timer),
 `msacm32.dll` (ACM codecs), `wininet.dll`, `wintrust.dll`. Strings: `AsioCLSID`,
 `AsioExtra`, `DirectSound`, `Buffer length %dsmp (%dms)`, `Buffer length (DS)`. No WASAPI
 imports: either loaded dynamically through `CoCreateInstance`, or not used. Needs
@@ -140,10 +149,10 @@ but the behaviour is unread. Unknown means nothing yet.
 | 14 | Built-in effects | `Fruity Compressor`, `Fruity Phaser`, `Convolution reverb`, `Fruity Vocoder` | Partial |
 | 15 | Audio editor / tools | `Spectrum`, `Oscilloscope`, `Vocoder` strings, `grapheditor` form | Partial |
 | 16 | UI framework | VCL + OpenGL (`wgl*` imports), 78 form names, theme editor | Confirmed |
-| 17 | Keyboard shortcuts | `ShortcutsModule.EE*Action` (576 hits), shortcut editor form | Confirmed |
+| 17 | Keyboard shortcuts | `ShortcutsModule.EE*Action` (171 distinct), shortcut editor form | Confirmed |
 | 18 | Project file format | `FlpLoad.TFlpChannel`, `FLPFormat` | Partial |
 | 19 | Export / render | `RenderWAV`, `TParseWAV`, FLAC/MP3/Ogg format strings, dither controls | Partial |
-| 20 | MIDI I/O | winmm MIDI imports (24), `TMIDIForm`, `sysexData`, MIDI import form | Confirmed |
+| 20 | MIDI I/O | winmm imports (20 MIDI, 4 timer), `TMIDIForm`, `sysexData`, MIDI import form | Confirmed |
 
 ## 7. Tooling state
 
@@ -151,7 +160,8 @@ but the behaviour is unread. Unknown means nothing yet.
 |------|-------|
 | `python3` + `tools/pe_triage.py` | ready, standard library only, run on the reference module |
 | `tools/disasm_at.py` | ready, needs `capstone` from `.venv` |
-| `tools/xref.py` | ready, needs `capstone`; index of 58,455 functions, 234,786 call edges, 47,197 data refs, cached per module MD5 |
+| `tools/xref.py` | ready, needs `capstone`; index of 58,455 functions, 234,786 call edges, 47,197 refs into `.data`, cached per module MD5 and index format |
+| `tools/probe_calls.py` | ready, needs `capstone`; the call-resolution numbers above come from it |
 | `.venv` with `capstone` 5.0.7, `pefile` 2024.8.26 | ready |
 | `objdump` (GNU binutils) | ready |
 | Rust toolchain 1.100.1 | ready |
@@ -191,7 +201,7 @@ name to a function:
 |--------|--------|----------|
 | String literals in code | **Works only for library text** | zlib messages (`"header crc mismatch"`), `"Runtime error ... at ..."`, `"TPF0"` map to functions correctly |
 | FL's own message strings | **No hit** | `"Couldn't create the DirectSound main object."` at rva 0x106a318 has no reference from any indexed function, ASCII or UTF-16 |
-| Import call sites | **No hit** | `dsound.dll!DirectSoundCreate` is at IAT rva 0x18f97d0 per the descriptor table, but no function references it; the 834 `ff 25` jumps into `.idata` land on slots whose 8-byte contents are scrambled, not import names |
+| Import call sites | **Names hidden** | The descriptor table names all 740 symbols, and 457 gates in the probe jump through `.idata` slots. Each slot holds a pointer to a scrambled record (slot 0x15679d8 → 0x15691c4 → random bytes), so a call site cannot be named from the file |
 
 Why this is not a tool bug, and what it implies:
 
@@ -208,3 +218,19 @@ Why this is not a tool bug, and what it implies:
 
 Alternatives, if RTTI proves insufficient: a runtime dump on Windows (IAT and page contents
 become readable after load), or `FL64.exe` as a second static target.
+
+## 10. Data structures identified so far
+
+Phase 1 asks for function boundaries and data structures. Boundaries are complete. These are
+the structures the binary actually shows; nothing wider is inferred.
+
+| Structure | Evidence | Confidence |
+|-----------|----------|------------|
+| `CreateFruityInstance` argument record | `r8` is saved at `[rbp+0x630]`; later `mov eax, [rax+8]` and `mov eax, [rax+0xc]` | partial: two 32-bit fields at +8 and +12 |
+| Call gate entry | `e9 <rel32>` for intra-image, `ff 25 <rel32>` for import; 4,503 sites to 999 destinations | confirmed |
+| `RUNTIME_FUNCTION` array | 58,455 entries × 12 bytes at rva 0x19f1740 | confirmed |
+| DFM form stream | `TPF0` signature, referenced by the function at rva 0x11b260; property strings read by offset | confirmed |
+| Published object fields | length-prefixed literals `volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel` | names only, layout unknown |
+
+Next: the Delphi VMT layout (class name, parent, method table) so a class can be tied to its
+methods. That is the one structure that unlocks per-subsystem code reading.
