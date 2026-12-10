@@ -30,7 +30,7 @@ are not available from RTTI. The sizes are the Delphi instance sizes.
 |------|-------------|----------|-----------|-------------|------------------|
 | 0 | 0x9285E0 | 0x928810 | 0x9285F0 | 0x928D30 | 0x928630 |
 | 1 | 0x924E90 | 0x924E90 | 0x924E90 | 0x924EE0 | 0x924ED0 |
-| 2 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x924EA0 |
+| 2 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x924EA0 | 0x9250D0 |
 | 3 | 0x925430 | 0x926A90 | 0x925430 | 0x925440 | 0x925430 |
 | 4 | 0x925190 | 0x9251E0 | 0x925190 | 0x9251A0 | 0x925190 |
 | 5 | 0x92BA00 | 0x92BA00 | 0x92BA00 | 0x92BA30 | 0x92BA00 |
@@ -46,8 +46,10 @@ are not available from RTTI. The sizes are the Delphi instance sizes.
 | 15 | 0x9245E0 | 0x928700 | 0x9245E0 | 0x928C00 | 0x9245E0 |
 | 16 | 0x92BD40 | 0x92BD40 | 0x92BD40 | 0x92BD60 | 0x92BD40 |
 
-Shared entries are real evidence of the inheritance. Slot 2 is the same in all
-five classes. Slots 0, 1, 3-16 have at least one override. The base class does
+Shared entries are real evidence of the inheritance, but no slot is shared by
+all five classes. Slot 2 is shared by four; AutomationClip overrides it at
+0x9250D0. Slot 16 is shared by four; AudioClip overrides it at 0x92BD60. Slots
+0, 1, 3-16 have at least one override. The base class does
 not define a pure-virtual table; most base slots are defaults.
 
 Slot 13 is the first non-default slot with a proven downstream path:
