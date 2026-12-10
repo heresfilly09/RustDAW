@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustDAW — Progress Dashboard</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0d1117;
+    color: #c9d1d9;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    padding: 2rem;
+  }
+  h1 {
+    font-size: 1.8rem;
+    margin-bottom: 0.3rem;
+    color: #f0f6fc;
+  }
+  .subtitle {
+    color: #8b949e;
+    margin-bottom: 1.5rem;
+    font-size: 0.9rem;
+  }
+  .summary-bar {
+    display: flex;
+    gap: 1.5rem;
+    margin-bottom: 2rem;
+    flex-wrap: wrap;
+  }
+  .summary-stat {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.95rem;
+  }
+  .dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .dot-done { background: #3fb950; }
+  .dot-progress { background: #d29922; }
+  .dot-not { background: #21262d; border: 1px solid #30363d; }
+  .overall-bar {
+    width: 100%;
+    height: 20px;
+    background: #21262d;
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 2rem;
+    display: flex;
+  }
+  .bar-done { background: #3fb950; height: 100%; }
+  .bar-progress { background: #d29922; height: 100%; }
+  .category {
+    margin-bottom: 1.8rem;
+  }
+  .category-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.6rem;
+  }
+  .category-name {
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: #f0f6fc;
+  }
+  .category-pct {
+    font-size: 0.85rem;
+    color: #8b949e;
+  }
+  .category-bar {
+    width: 100%;
+    height: 8px;
+    background: #21262d;
+    border-radius: 4px;
+    overflow: hidden;
+    margin-bottom: 0.8rem;
+    display: flex;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 6px;
+  }
+  .cell {
+    padding: 8px 10px;
+    border-radius: 4px;
+    font-size: 0.78rem;
+    line-height: 1.3;
+    text-align: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    word-break: break-word;
+  }
+  .cell-done {
+    background: #238636;
+    color: #fff;
+  }
+  .cell-in_progress {
+    background: #9e6a03;
+    color: #fff;
+  }
+  .cell-not_started {
+    background: #161b22;
+    color: #484f58;
+    border: 1px solid #21262d;
+  }
+  .progress-tag {
+    display: block;
+    font-size: 0.65rem;
+    opacity: 0.8;
+    margin-top: 2px;
+  }
+  .footer {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid #21262d;
+    color: #484f58;
+    font-size: 0.8rem;
+  }
+  .footer a { color: #58a6ff; text-decoration: none; }
+  .footer a:hover { text-decoration: underline; }
+  @media (max-width: 600px) {
+    body { padding: 1rem; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+  }
+</style>
+</head>
+<body>
+
+<h1>RustDAW</h1>
+<p class="subtitle">RE-driven DAW clone in Rust — Progress Dashboard</p>
+
+<div class="summary-bar" id="summary"></div>
+<div class="overall-bar" id="overallBar"></div>
+<div id="dashboard"></div>
+
+<div class="footer">
+  Data from <a href="https://github.com/heresfilly09/RustDAW/blob/master/docs/progress.json">progress.json</a>
+  · Updated <span id="updated"></span>
+  · <a href="https://github.com/heresfilly09/RustDAW">GitHub</a>
+</div>
+
+<script>
+function render(data) {
+    document.getElementById('updated').textContent = data.lastUpdated;
+
+    let totalDone = 0, totalProgress = 0, totalAll = 0;
+
+    const dash = document.getElementById('dashboard');
+
+    data.categories.forEach(cat => {
+      const done = cat.components.filter(c => c.status === 'done').length;
+      const prog = cat.components.filter(c => c.status === 'in_progress').length;
+      const all = cat.components.length;
+      totalDone += done;
+      totalProgress += prog;
+      totalAll += all;
+
+      const pct = Math.round((done / all) * 100);
+      const progPct = Math.round((prog / all) * 100);
+
+      const section = document.createElement('div');
+      section.className = 'category';
+
+      section.innerHTML = `
+        <div class="category-header">
+          <span class="category-name">${cat.name}</span>
+          <span class="category-pct">${done}/${all} done${prog ? `, ${prog} in progress` : ''}</span>
+        </div>
+        <div class="category-bar">
+          <div class="bar-done" style="width:${pct}%"></div>
+          <div class="bar-progress" style="width:${progPct}%"></div>
+        </div>
+        <div class="grid">
+          ${cat.components.map(c => `
+            <div class="cell cell-${c.status}">
+              ${c.name}
+              ${c.progress ? `<span class="progress-tag">${c.progress}</span>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      `;
+      dash.appendChild(section);
+    });
+
+    // Summary
+    const notStarted = totalAll - totalDone - totalProgress;
+    document.getElementById('summary').innerHTML = `
+      <div class="summary-stat"><span class="dot dot-done"></span> ${totalDone} Done</div>
+      <div class="summary-stat"><span class="dot dot-progress"></span> ${totalProgress} In Progress</div>
+      <div class="summary-stat"><span class="dot dot-not"></span> ${notStarted} Not Started</div>
+      <div class="summary-stat" style="margin-left:auto;color:#8b949e">${totalAll} total components</div>
+    `;
+
+    const donePct = (totalDone / totalAll) * 100;
+    const progPct = (totalProgress / totalAll) * 100;
+    document.getElementById('overallBar').innerHTML = `
+      <div class="bar-done" style="width:${donePct}%"></div>
+      <div class="bar-progress" style="width:${progPct}%"></div>
+    `;
+}
+const INLINE_DATA = {"lastUpdated":"2026-12-10","categories":[{"name":"Reverse Engineering","components":[{"name":"Subsystem map","status":"done"},{"name":"PE triage tool","status":"done"},{"name":"Disassembly tool","status":"done"},{"name":"Reference module triage","status":"done"},{"name":"Cross-reference index","status":"done"},{"name":"Call-resolution probe","status":"done"},{"name":"Delphi class map","status":"done"},{"name":"Code attribution","status":"in_progress"},{"name":"Per-subsystem RE notes","status":"in_progress","progress":"5/20"},{"name":"Code review graph","status":"in_progress"},{"name":"Host shell","status":"in_progress"},{"name":"Engine instance","status":"in_progress"},{"name":"Data structures","status":"in_progress"},{"name":"Decompiler","status":"in_progress"}]},{"name":"Core Engine","components":[{"name":"Audio device (CPAL)","status":"not_started"},{"name":"Real-time audio graph","status":"not_started"},{"name":"Sample-accurate scheduling","status":"not_started"},{"name":"Multi-threaded rendering","status":"not_started"},{"name":"Buffer management","status":"not_started"},{"name":"Latency compensation","status":"not_started"}]},{"name":"Mixer","components":[{"name":"Voice class inventory","status":"done","progress":"5/5"},{"name":"Voice layout & slot map","status":"done","progress":"85/85"},{"name":"Voice state","status":"in_progress"},{"name":"Voice records","status":"done","progress":"6/6"},{"name":"Buffer geometry","status":"in_progress"},{"name":"Copy selection","status":"done","progress":"3/3"},{"name":"Sample copy primitive","status":"in_progress"},{"name":"Channel strip","status":"not_started"},{"name":"Insert effect slots","status":"not_started"},{"name":"Send/return routing","status":"not_started"},{"name":"Signal routing matrix","status":"not_started"},{"name":"Master bus + limiter","status":"not_started"},{"name":"Metering","status":"not_started"}]},{"name":"Plugin Host","components":[{"name":"VST3 scanning","status":"not_started"},{"name":"VST3 processing","status":"not_started"},{"name":"CLAP support","status":"not_started"},{"name":"Parameter automation","status":"not_started"},{"name":"State save/restore","status":"not_started"},{"name":"Sandboxing","status":"not_started"},{"name":"GUI hosting","status":"not_started"}]},{"name":"Sequencer & Piano Roll","components":[{"name":"MIDI note model","status":"not_started"},{"name":"Piano roll rendering","status":"not_started"},{"name":"Note editing","status":"not_started"},{"name":"Velocity / CC lanes","status":"not_started"},{"name":"Quantization","status":"not_started"},{"name":"Pattern system","status":"not_started"},{"name":"Step sequencer","status":"not_started"}]},{"name":"Playlist / Arrangement","components":[{"name":"Timeline with tracks","status":"not_started"},{"name":"Pattern clips","status":"not_started"},{"name":"Audio clips","status":"not_started"},{"name":"Automation lanes","status":"not_started"},{"name":"Clip operations","status":"not_started"},{"name":"Markers / regions","status":"not_started"},{"name":"Time sig changes","status":"not_started"}]},{"name":"Audio Recording","components":[{"name":"Input monitoring","status":"not_started"},{"name":"Multi-track recording","status":"not_started"},{"name":"Punch in/out","status":"not_started"},{"name":"Loop recording + comping","status":"not_started"}]},{"name":"Built-in Instruments","components":[{"name":"Subtractive synth","status":"not_started"},{"name":"Sampler","status":"not_started"},{"name":"Drum machine","status":"not_started"},{"name":"FM synth","status":"not_started"}]},{"name":"Built-in Effects","components":[{"name":"Parametric EQ","status":"not_started"},{"name":"Compressor","status":"not_started"},{"name":"Reverb","status":"not_started"},{"name":"Delay","status":"not_started"},{"name":"Limiter","status":"not_started"},{"name":"Chorus/Flanger/Phaser","status":"not_started"},{"name":"Distortion","status":"not_started"},{"name":"Convolution reverb","status":"not_started"}]},{"name":"Transport & Project","components":[{"name":"Play / Stop / Record","status":"not_started"},{"name":"Tempo / time sig","status":"not_started"},{"name":"Metronome","status":"not_started"},{"name":"Loop points","status":"not_started"},{"name":"Project save/load","status":"not_started"},{"name":"Audio export","status":"not_started"},{"name":"MP3 export","status":"not_started"},{"name":"MIDI import/export","status":"not_started"}]},{"name":"UI","components":[{"name":"Window framework","status":"not_started"},{"name":"Main layout","status":"not_started"},{"name":"Mixer view","status":"not_started"},{"name":"Piano roll view","status":"not_started"},{"name":"Playlist view","status":"not_started"},{"name":"Plugin browser","status":"not_started"},{"name":"Keyboard shortcuts","status":"not_started"},{"name":"Theming","status":"not_started"},{"name":"Dockable panels","status":"not_started"}]}]};
+fetch('progress.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(render).catch(()=>render(INLINE_DATA));
+</script>
+
+</body>
+</html>
