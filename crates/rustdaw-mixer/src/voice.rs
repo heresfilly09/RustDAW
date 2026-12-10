@@ -6,6 +6,7 @@
 //!
 //! Source: `docs/re-notes/05-mixer-voices.md` sections 3, 4, 5 and 6.
 
+use crate::buffer::Buffer;
 use crate::layout::{Slot, VoiceKind};
 use crate::records::{
     RouteRecord, SendRecord, ROUTE_RECORD_SIZE, SEND_RECORD_COUNT, SEND_RECORD_SIZE,
@@ -38,7 +39,7 @@ pub mod field {
     /// Slot 8 clears this dword.
     pub const D8C: usize = 0x8C;
     /// Five 0x24-byte send records.
-    pub const SENDS: usize = 0xA8;
+    pub const SENDS: usize = crate::records::SEND_RECORD_BASE;
     /// Hybrid tests this value against 1.
     pub const D8: usize = 0xD8;
     /// Signed byte-table value.
@@ -172,6 +173,11 @@ impl HybridInit {
             0
         }
     }
+
+    /// Apply the constructor's write to `[[self+0x2E8]+0x100]`.
+    pub fn apply_buffer_entry(&self, buffer: &mut Buffer) {
+        buffer.set_entry_100(self.buffer_entry_value());
+    }
 }
 
 /// Initial state for the documented part of `TMixVoiceAudioClip` slot 0.
@@ -201,6 +207,11 @@ impl AudioClipInit {
         } else {
             0
         }
+    }
+
+    /// Apply the constructor's write to `[[self+0x2E8]+0x100]`.
+    pub fn apply_buffer_entry(&self, buffer: &mut Buffer) {
+        buffer.set_entry_100(self.buffer_entry_value());
     }
 }
 
@@ -396,7 +407,7 @@ impl MixVoice {
     /// GenPlug slot 0: set kind 1, then apply the bind result.
     pub fn initialize_genplug(&mut self, init: GenPlugInit) -> Result<(), MixerError> {
         self.require(VoiceKind::GenPlug)?;
-        self.reset();
+        self.bytes.fill(0);
         self.put_u64(field::OWNER, init.owner);
         self.put_u32(field::KIND, VOICE_KIND_GENPLUG as u32);
         self.set_bind_handle(init.bind_handle);
@@ -406,7 +417,7 @@ impl MixVoice {
     /// Hybrid slot 0, limited to the fields documented in section 4.2.
     pub fn initialize_hybrid(&mut self, init: HybridInit) -> Result<(), MixerError> {
         self.require(VoiceKind::Hybrid)?;
-        self.reset();
+        self.bytes.fill(0);
         self.put_u64(field::OWNER, init.owner);
         self.put_u64(field::CHANNEL, init.channel);
         self.put_u64(field::SELECTED_ENTRY, init.selected_entry);
@@ -433,7 +444,7 @@ impl MixVoice {
     /// AudioClip slot 0, limited to the fields documented in section 4.3.
     pub fn initialize_audio_clip(&mut self, init: AudioClipInit) -> Result<(), MixerError> {
         self.require(VoiceKind::AudioClip)?;
-        self.reset();
+        self.bytes.fill(0);
         self.put_u64(field::OWNER, init.owner);
         self.put_u64(field::CHANNEL, init.channel);
         self.put_u64(field::SELECTED_ENTRY, init.selected_entry);
@@ -452,7 +463,7 @@ impl MixVoice {
         init: AutomationClipInit,
     ) -> Result<(), MixerError> {
         self.require(VoiceKind::AutomationClip)?;
-        self.reset();
+        self.bytes.fill(0);
         self.put_u64(field::OWNER, init.owner);
         self.put_u64(field::SELECTED_ENTRY, init.selected_entry);
         self.put_u32(field::KIND, VOICE_KIND_AUTOMATION_CLIP as u32);
@@ -575,6 +586,7 @@ mod tests {
     #[test]
     fn genplug_sets_kind_one_and_bind_result() {
         let mut voice = voice(VoiceKind::GenPlug);
+        voice.raw_mut().fill(0xAA);
         voice
             .initialize_genplug(GenPlugInit {
                 owner: 0x1234,
@@ -584,6 +596,8 @@ mod tests {
         assert_eq!(voice.kind_field(), 1);
         assert_eq!(voice.owner(), 0x1234);
         assert_eq!(voice.bind_handle(), Some(0x55));
+        assert_eq!(voice.raw()[field::B240], 0);
+        assert_eq!(voice.raw()[field::C8], 0);
         voice
             .initialize_genplug(GenPlugInit {
                 owner: 0,
@@ -638,6 +652,20 @@ mod tests {
             [0x7FFF_FFFF, -1, 0, 0, 0, 0, -1]
         );
         assert_eq!(init.buffer_entry_value(), 0x60);
+        let mut buffer = Buffer::new();
+        init.apply_buffer_entry(&mut buffer);
+        assert_eq!(buffer.entry_100(), 0x60);
+        assert_eq!(&buffer.raw()[0x100..0x104], &0x60u32.to_le_bytes());
+    }
+
+    #[test]
+    fn reset_offsets_are_literal() {
+        let mut voice = voice(VoiceKind::AudioClip);
+        voice.reset();
+        assert_eq!(&voice.raw()[0x14..0x1C], &u64::MAX.to_le_bytes());
+        assert_eq!(&voice.raw()[0x1C8..0x1CC], &u32::MAX.to_le_bytes());
+        assert_eq!(voice.raw()[0x240], 1);
+        assert_eq!(&voice.raw()[0x1CC..0x1D0], &0u32.to_le_bytes());
     }
 
     #[test]

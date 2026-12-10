@@ -49,15 +49,6 @@ pub enum MixerError {
         /// Available bytes.
         available: usize,
     },
-    /// A raw field read or write would leave the object.
-    FieldOutOfBounds {
-        /// Field byte offset.
-        offset: usize,
-        /// Field width in bytes.
-        width: usize,
-        /// Object size.
-        size: usize,
-    },
     /// A sample-copy destination index is outside the output buffer.
     OutputOutOfBounds,
     /// A buffer mode below one.
@@ -83,14 +74,6 @@ impl fmt::Display for MixerError {
             Self::BufferTooShort { needed, available } => {
                 write!(f, "buffer too short: need {needed} bytes, have {available}")
             }
-            Self::FieldOutOfBounds {
-                offset,
-                width,
-                size,
-            } => write!(
-                f,
-                "field at 0x{offset:X} width {width} leaves a {size}-byte object"
-            ),
             Self::OutputOutOfBounds => write!(f, "sample-copy destination is out of bounds"),
             Self::InvalidMode(mode) => write!(f, "invalid buffer mode {mode}"),
             Self::InvalidFrameShift(shift) => write!(f, "invalid frame shift {shift}"),
