@@ -887,10 +887,10 @@ callback always reads the tables from their base.
 
 `+0x150` is 0x40 bytes per frame. The callback calls the window pass with
 `r9 = [+0x150]`; that pass writes 0x20 bytes per frame, four doubles. A
-loader-patched helper is then called with `(+0x150, +0x150 + count*0x20,
-count*4)`; its body is not in the image (its on-disk pointer lands in `.wd0`).
-The sample pass gets `r9 = +0x150 + count*0x20` and reads 0x20 bytes per frame
-from that second half.
+sine helper is then called with `(+0x150, +0x150 + count*0x20, count*4)`;
+section 4.10.2 names it `ippsSin_64f_A50`. The sample pass gets
+`r9 = +0x150 + count*0x20` and reads 0x20 bytes per frame from that second
+half.
 
 **Window pass (fraction table).** The four first-table window passes
 (0x279230, 0x2796F0, 0x279BB0, 0x27A050) are identical. 0x279230 reads one
@@ -917,11 +917,39 @@ differ. 0x27B800 also reads an existing four-double group from the scratch
 base in `r9` and writes in place (0x27B82E-0x27B8BE): `w0 = C - A*f`,
 `w1 = group[0] - A`, `w2 = B*f` and `w3 = group[2] + B`.
 
-**Bridge (not readable).** The middle call takes the first half, the second
-half and `count*4`. Its target is a load-time pointer: the on-disk slot
-0x11D8BD0 holds 0x15EA830, which is inside the read-only `.wd0` section, so it
-is not code on disk. The helper called on the fraction table at 0x279657 has
-the same limit (slot 0x11DB388, value 0x15EAC60).
+**Sine pass (IPP).** The middle call takes the first half, the second half and
+`count*4`. Section 4.10.2 names it: `ippsSin_64f_A50`. It writes the sine of
+the four angles per frame into the second half for the sample pass.
+
+#### 4.10.2 The two helpers are IPP exports
+
+The two slots are not code on disk. The loader relocates them to writable
+cells in the engine image, and a load-time writer later fills them with the
+real targets:
+
+| Slot | Cell RVA | Export | Ordinal | Module RVA | Observed call |
+|------|----------|--------|---------|------------|---------------|
+| 0x11D8BD0 | 0x11EA830 | `ippsSin_64f_A50` | 369 | 0x1056310 | `rcx = [+0x150]`, `rdx = [+0x150] + count*0x20`, `r8d = count*4` |
+| 0x11DB388 | 0x11EAC60 | `ippsThreshold_LT_64f_I` | 425 | 0xC22A10 | `rcx = [+0x140]`, `edx = count`, `xmm2 = 1e-25` |
+
+The on-disk values are 0x15EA830 and 0x15EAC60, which are VAs at the preferred
+base 0x400000; they resolve to RVAs 0x11EA830 and 0x11EAC60. The engine base
+was 0x628A0000. At install the cells held zero; one second after load they
+held the two module addresses (0x7FF9F3196310 and 0x7FF9F2D62A10). The module
+range is `r-x`. A PE export scan returns the two names and ordinals.
+
+A 12 s command-line render logged 2,332 calls to each helper, from 7.25 s to
+11.06 s after the engine load. All sine calls returned to RVA 0x27A49D and all
+threshold calls to RVA 0x27A459. Both are inside 0x27A330, the 2-channel
+plane-1 bucket-3 callback: the threshold call at 0x27A457, the window pass
+0x27A050 at 0x27A481, and the sine call at 0x27A49B.
+
+The signatures match the arguments: `ippsThreshold_LT_64f_I(pSrcDst, len,
+level)` clears fractions below 1e-25 in place, and `ippsSin_64f_A50(pSrc,
+pDst, len)` writes `count*4` sine values to the second half of the scratch
+block. Both are external DSP calls, not engine code.
+
+`dumps/mixvoice-bucket3-helpers-trace.txt` holds the trace.
 
 **Sample pass (pointer table).** 0x279290 reads one qword per frame (`[r14]`,
 then `add r14, 8`), reads the four doubles of the second window half (`[r13]`,
@@ -1251,9 +1279,6 @@ Open:
   window and the channel count, but the method name is not recovered from
   the image.
 - What the `.bss` object at `+0xB8` (0x11E9780) supplies.
-- The bodies of the two load-time helpers in the bucket-3 callback: the
-  fraction-table helper at 0x279657 and the window bridge at 0x27969B. The
-  on-disk slots point into `.wd0`, which is not code.
 - The DSP name of the bucket-3 window. The four doubles and the constants are
   read, but the kernel is a candidate windowed interpolator, not a named API.
 - Why the `+0x274` branch exists; this path sets `+0x228 = 1` before the test.
@@ -1337,6 +1362,10 @@ py -3 tools/xref.py "$ENGINE" callers 0x928C00
 # Offline render trace (a folder with one project, installed host data):
 MSYS2_ARG_CONV_EXCL='*' py -3 tools/trace-audioclip-source.py --seconds 20 \
   --host-arg /R --host-arg /Ewav --host-arg '/F<one-project-folder>'
+
+# Bucket-3 helper targets (same render switches):
+MSYS2_ARG_CONV_EXCL='*' py -3 tools/trace-bucket3-helpers.py --seconds 12 \
+  --host-arg /R --host-arg /Ewav --host-arg '/F<one-project-folder>'
 ```
 
 The render command needs a folder with one `.flp`; `/R` writes the WAV into
@@ -1360,3 +1389,4 @@ Dumps:
 | `dumps/mixvoice-chan-sample.disasm.txt` | TChanWAVSample class record, 0x924820 `+0x0C` setter, 0xBE4570 channel init, 0x5CE5C0 constructor, 0x5CE0A0 record init, 0x928810 five-record copy loop, 0x5CE230 |
 | `dumps/mixvoice-callback-tables.disasm.txt` | bucket-3 callbacks 0x279530/0x279E90/0x2799F0/0x27A330/0x27BC70/0x27C8B0/0x27C2A0/0x27CEB0, the window and sample passes (0x279230/0x279290 mono, 0x2796F0/0x279750 stereo, 0x27B800/0x27BAF0 second table), the 0x27EB90 table writers and callback calls, 0x27F790, and the 0x120/0x128 constants |
 | `dumps/mixvoice-format1-trace.txt` | command-line render: an AudioClip voice with a 2-channel format-1 source set `+0x48 = 3`, called 0x27EB90 at 0x926C26, returned to 0x926C2B, and ran 0x27E3F0 (200 hits, the body hook cap) |
+| `dumps/mixvoice-bucket3-helpers-trace.txt` | command-line render: the bucket-3 slots resolve to `dsp_ippv2_x64.dll` exports `ippsSin_64f_A50` (`+0x1056310`) and `ippsThreshold_LT_64f_I` (`+0xC22A10`); 2,332 logged calls each |

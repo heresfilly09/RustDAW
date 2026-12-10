@@ -224,7 +224,7 @@ flowchart LR
 | Copy loop window | confirmed | 0x27DDA0 writes `+0x60`/`+0x68` as qwords from the source loop points (0x27DE90/0x27DEB8) and `+0x74` at 0x27DDBB; `+0x70` is the wrap counter; 0x27D200 derives the cached range |
 | Two-pass staging fill | confirmed | `+0xE4 == mode` at 0x27D281; pivot `+0x110` at 0x27D333; both passes cover `mode` frames and fill `2*mode` elements; cache refill at 0x27F53E-0x27F5DC |
 | Bucket-3 table contract | confirmed | All eight bucket-3 callbacks read `[+0x140]` and `[+0x148]` once; frame `k` pairs a stride-8 fraction with a stride-8 pointer from index 0 of each chunk. Pass 1 (fractions) writes four doubles per frame; pass 2 (pointers) reads them and writes one `f32` per frame per channel: 4 bytes mono, 8 bytes stereo. `+0x150` is `count4*0x40` scratch in two `count*0x20` halves. The second-table group uses a different window formula and one more call level. `05-mixer-voices.md` 4.10.1, `dumps/mixvoice-callback-tables.disasm.txt` |
-| Bucket-3 helper bodies | open | 0x279657 (fraction table) and 0x27969B (window bridge) call load-time pointers whose on-disk slots land in `.wd0`, which is not code |
+| Bucket-3 helper targets | confirmed (runtime) | Both slots relocate to writable cells 0x11EA830/0x11EAC60; after load the cells hold `dsp_ippv2_x64.dll` exports `ippsSin_64f_A50` (ordinal 369, +0x1056310) and `ippsThreshold_LT_64f_I` (ordinal 425, +0xC22A10). A 12 s render logged 2,332 calls to each, all returning to 0x27A49D/0x27A459 in the 2-channel plane-1 callback 0x27A330. `05-mixer-voices.md` 4.10.2, `dumps/mixvoice-bucket3-helpers-trace.txt` |
 | First audio-sample access | confirmed | source reads word 0x27E07A, dword 0x27E288, qword 0x27E48C; source-data writes 0x27E07F/0x27E28C/0x27E490; silence writes 0x27E05B/0x27E2AF/0x27E46B |
 | Copy fill direction | confirmed | `[buffer+0x40]` source; `+0x110` pivot; pass 1 writes backwards from it, pass 2 forwards from `+0x110 + 1`; the two passes fill `[+0x108, +0x108 + 2*mode)` |
 | `+0x48` loaded stereo | confirmed (runtime) | 0x87CAA0 sets format 1 at 0x87CB95; 0x294AD0 allocates 4-byte samples and sets format 1 at 0x294FB8; 0x27D47D stores 3. Command-line render trace: a 2-channel format-1 AudioClip source; 0x27DDA0 wrote `+0x48 = 3` and 0x27EB90 read 3. `05-mixer-voices.md` 4.8.2, `dumps/mixvoice-format1-trace.txt` |
@@ -239,11 +239,10 @@ flowchart LR
 
 ## 5. Next review queue
 
-1. The two bucket-3 helpers are load-time pointers into `.wd0`; a runtime trace of 0x11D8BD0 and 0x11DB388 could name them. The `+0xF8` vtable bodies are SDK-owned and stay unreadable.
-2. Give the `TResampler` constructor doubles at `+0x18`/`+0x20`/`+0x28`/`+0x30` a role, or leave them unnamed.
-3. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
-4. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
-5. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+1. Give the `TResampler` constructor doubles at `+0x18`/`+0x20`/`+0x28`/`+0x30` a role, or leave them unnamed.
+2. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
+3. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
+4. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
 ## 6. How to update this graph
 
@@ -300,3 +299,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Followed `+0x0C` to `[[+0x260]+0x330]` and identified the object as `TChanWAVSample` (class ref 0x5CE550, 0x498 bytes, unit `Instruments`, parent `TWAVSample`). 0xBE4570 creates it; 0x5CE5C0 fills five 0xA0-byte send sources at `+0x170`, which 0x5CE230 copies into the voice. Added the class record and send-source view to the model. |
 | 2026-12-10 | Ran a command-line render of a project with a 2-channel format-1 AudioClip source: 0x2903C0 set 2/1, 0x27DDA0 wrote `+0x48 = 3`, 0x27EB90 returned to 0x926C2B and 0x27E3F0 ran 200 times (the hook cap). Promoted the loaded shift and first loaded body to confirmed; added the trace dump and the 79th test. |
 | 2026-12-10 | Promoted the empty/default `+0x48` shift to confirmed (runtime): the 4.8.1 trace read 2 for a 2-channel format-0 source. The 0x27E1F0 body stays candidate because no trace hooked it. |
+| 2026-12-10 | Traced the two bucket-3 helper slots: both are IPP exports from `dsp_ippv2_x64.dll`, `ippsSin_64f_A50` (ordinal 369) and `ippsThreshold_LT_64f_I` (ordinal 425). A 12 s render logged 2,332 calls to each, all returning to 0x27A330's call sites. Closed the helper-body queue item. |

@@ -1,0 +1,54 @@
+; Bucket-3 helper targets under the reference host. Scrubbed evidence.
+; Engine reference-engine.dll (MD5 60a4e5191250b2f4dbaf33c1bc11ca7b),
+; base 0x628A0000, preferred base 0x400000.
+; Host reference-host.exe, command-line render /R /Ewav /F<one project>, 12 s.
+; Tool tools/trace-bucket3-helpers.py.
+
+===== module load =====
+ENGINE base=0x628A0000 size=30633984
+
+===== slots at install, before the render =====
+slot 0x63A78BD0 (RVA 0x11D8BD0) -> cell 0x63A8A830 (RVA 0x11EA830, rw-)
+  cell bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+slot 0x63A7B388 (RVA 0x11DB388) -> cell 0x63A8AC60 (RVA 0x11EAC60, rw-)
+  cell bytes: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+
+The on-disk slot values are 0x15EA830 and 0x15EAC60. They are VAs at the
+preferred base 0x400000 and resolve to RVAs 0x11EA830 and 0x11EAC60, in
+writable engine data. They are not code.
+
+===== slots 1 s after load =====
+sine cell 0x63A8A830 -> 0x7FF9F3196310 = dsp_ippv2_x64.dll+0x1056310, r-x
+  bytes: 48 63 05 E9 AC 4E 01 4C 8D 15 8A 4A 4F 01 41 FF 24 C2
+         movsxd rax, [rip+...]; lea r10, [rip+...]; jmp qword [r10+rax*8]
+threshold cell 0x63A8AC60 -> 0x7FF9F2D62A10 = dsp_ippv2_x64.dll+0xC22A10, r-x
+  bytes: 48 63 05 E9 E5 91 01 4C 8D 15 6A 63 92 01 41 FF 24 C2
+         same jump-table dispatch
+
+===== 12 s trace, logged calls =====
+threshold  2332 calls, all return to RVA 0x27A459
+sine       2332 calls, all return to RVA 0x27A49D
+
+The calls run from 7.25 s to 11.06 s after the engine load. The hooks install
+at 1 s, so calls before that are not counted.
+
+===== call site 0x27A330, 2-channel plane 1 callback =====
+0x27A427  mov [rbp+0x48], rdx             ; pointer table argument
+0x27A42B  mov rax, [rbx+0x140]            ; fraction table
+0x27A436  mov rax, [rbx+0x148]            ; pointer table
+0x27A441  mov rcx, [rbp+0x50]             ; fraction table
+0x27A445  mov edx, [rbp+0x40]             ; count
+0x27A448  movsd xmm2, [rip+0x90]          ; 1e-25
+0x27A450  mov rax, [rip+0xF60F31]         ; slot 0x11DB388
+0x27A457  call qword [rax]                ; ippsThreshold_LT_64f_I
+0x27A459  ...
+0x27A481  call 0x27A050                   ; window pass
+0x27A494  mov rax, [rip+0xF5E735]         ; slot 0x11D8BD0
+0x27A49B  call qword [rax]                ; ippsSin_64f_A50
+0x27A49D  ...
+0x27A4CA  call 0x27A0B0                   ; sample pass
+
+===== helper module =====
+dsp_ippv2_x64.dll: image base 0x180000000, 446 exports
+  0x1056310  ippsSin_64f_A50           ordinal 369
+  0xC22A10   ippsThreshold_LT_64f_I    ordinal 425
