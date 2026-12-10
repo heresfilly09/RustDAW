@@ -90,7 +90,7 @@ pub mod field {
     pub const D2E0: usize = 0x2E0;
     /// Hybrid/AudioClip clear this dword.
     pub const D2E4: usize = 0x2E4;
-    /// Buffer/render object handle (candidate).
+    /// `TResampler` handle created by slot 15 (class ref 0x278980).
     pub const BUFFER: usize = 0x2E8;
     /// AutomationClip maximum.
     pub const D370: usize = 0x370;
@@ -126,7 +126,7 @@ pub struct HybridInit {
     pub bind_handle: Option<u64>,
     /// Selected entry at `+0x2A8`.
     pub selected_entry: u64,
-    /// Buffer object at `+0x2E8`.
+    /// `TResampler` object at `+0x2E8`.
     pub buffer_handle: u64,
     /// `owner+0x2D7` selector.
     pub selector: u8,
@@ -193,7 +193,7 @@ pub struct AudioClipInit {
     pub bind_handle: Option<u64>,
     /// Selected entry at `+0x2A8`.
     pub selected_entry: u64,
-    /// Buffer object at `+0x2E8`.
+    /// `TResampler` object at `+0x2E8`.
     pub buffer_handle: u64,
     /// `owner+0x2D7` selector.
     pub selector: u8,
@@ -326,7 +326,7 @@ impl MixVoice {
         self.get_u64(field::CHANNEL)
     }
 
-    /// Buffer/render object handle at `+0x2E8`.
+    /// `TResampler` handle at `+0x2E8`.
     ///
     /// `None` for the base and GenPlug classes, whose 688-byte storage ends
     /// before this field.

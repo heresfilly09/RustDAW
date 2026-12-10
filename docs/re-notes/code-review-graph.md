@@ -59,12 +59,12 @@ flowchart LR
   rec["+0x2B0 record<br/>0x5774F0"]
   sends["5 send records<br/>+0xA8 + i*0x24"]
   dest["[+0x0C]+0x170 + i*0xA0"]
-  buf["+0x2E8<br/>written on new voice instance; role candidate"]
+  buf["+0x2E8<br/>TResampler instance<br/>class ref 0x278980, 352 bytes"]
   cfg["0x27D360<br/>buffer config"]
   slot15h["Hybrid slot 15<br/>0x928700"]
   slot15a["AudioClip slot 15<br/>0x928C00"]
   inst["new Hybrid/AudioClip instance<br/>0x10320 -> 0xF960 / 0xFB40"]
-  builder["0x27D070<br/>object initializer"]
+  builder["0x27D070<br/>TResampler constructor"]
   clsinit["class-ref wrapper group (candidate)<br/>0x92BDE0 / 0x92BD80"]
   prep["0x27D440<br/>buffer prepare (candidate)"]
   alloc["+0x108 buffer<br/>0x27D270 allocation"]
@@ -202,8 +202,8 @@ flowchart LR
 | `+0x0C` owner pointer | candidate in the base class; confirmed for AudioClip | Hybrid reads `+0x170` and `+0x214`; the AudioClip voice holds the 0x290030 sample object (runtime trace, 05 section 4.8.1) |
 | `+0x22C` voice kind | candidate | GenPlug sets 1; AutomationClip sets -1; Hybrid/AudioClip do not write it |
 | Slot 15 factory allocation | confirmed | classref -> 0x10320 -> VMT -0x30 (0xF960) -> 0x9410/0xFB40; 0x928728 replaces self |
-| `+0x2E8` store | instance write confirmed; object role candidate | 0x92873F / 0x928C3F write the new instance; 0x27D070 result |
-| `0x27D070` object initializer | candidate | initializes `+0x18`/+0x20/+0x28/+0x30, `+0xB0`, `+0xE0`, `+0x100` | 
+| `+0x2E8` store | instance write confirmed; object is `TResampler` | 0x92873F / 0x928C3F store the 0x27D070 result; the class ref 0x278980 comes from slot 0x2788B8 |
+| `0x27D070` TResampler constructor | confirmed | class ref slot 0x2788B8 -> 0x278980; 352 bytes, unit `DSP_Resample`; writes `+0x18`/`+0x20`/`+0x28`/`+0x30`, `+0xB0`, `+0xE0`, `+0x100`; six callers, all load 0x2788B8 |
 | `0x27D360` buffer setup | confirmed | 0x27D270 allocates `+0x108`; 0x27D360 sets `+0xE8`/`+0xF0`; read bodies have no sample access |
 | `+0xF8` auxiliary object | candidate | created by 0x277F60 when `+0x78` is non-null; vtable +0x20 before dispatch, +0x18 after the copy |
 | `+0xF8` ordering | confirmed | 0x27EE55/0x27EEBE call +0x20 before 0x27F880 dispatch; 0x926E27 calls +0x18 after 0x27EB90 returns |
@@ -226,15 +226,15 @@ flowchart LR
 | AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
 | Audio sample copy path | confirmed; loaded body candidate | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range and the tail branch done; voice state in progress | `crates/rustdaw-mixer`: 72 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch and the `TResampler` class record done; voice state in progress | `crates/rustdaw-mixer`: 74 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
-1. Identify the class/role of the 0x27D070 object at `+0x2E8`.
-2. Follow `+0x0C` to the object that owns the five sends.
-3. Trace a format-1 AudioClip source to confirm the 0x27E3F0 body at runtime. The source identity itself is confirmed; the sampler loader 0x87CAA0 is not used by the AudioClip path.
-4. The two bucket-3 helpers are load-time pointers into `.wd0`; a runtime trace of 0x11D8BD0 and 0x11DB388 could name them. The `+0xF8` vtable bodies are SDK-owned and stay unreadable.
+1. Follow `+0x0C` to the object that owns the five sends.
+2. Trace a format-1 AudioClip source to confirm the 0x27E3F0 body at runtime. The source identity itself is confirmed; the sampler loader 0x87CAA0 is not used by the AudioClip path.
+3. The two bucket-3 helpers are load-time pointers into `.wd0`; a runtime trace of 0x11D8BD0 and 0x11DB388 could name them. The `+0xF8` vtable bodies are SDK-owned and stay unreadable.
+4. Give the `TResampler` constructor doubles at `+0x18`/`+0x20`/`+0x28`/`+0x30` a role, or leave them unnamed.
 5. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
 6. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
@@ -289,3 +289,4 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Runtime trace proved the AudioClip source identity: `[self+0x0C]` is the 0x290030 sample object and the 0x27DDA0 source argument; 0x27D360 read `+0xF0 = 0x2799F0` for mode 12. |
 | 2026-12-10 | Decoded the 0x27EB90 staging, the second copy pass and the loop wrap. Corrected `+0x60`/`+0x68` to the loop window and `+0x74` to the loop flag; the model now fills the `2*mode` block. |
 | 2026-12-10 | Decoded the bucket-3 `+0xF0` table reads: one stride-8 fraction and one stride-8 pointer per frame from index 0, split over two passes, with `count4*0x40` scratch. Corrected the 0x27F8FC call to the separate function 0x27F790 and added the table contract to the model. |
+| 2026-12-10 | Identified the `+0x2E8` object as a `TResampler` (class ref 0x278980, 352 bytes, unit `DSP_Resample`, parent `TElastiqueResampleSourceInputProvider`). 0x27D070 is its constructor; all six callers load `[0x2788B8]`. Added the class record and constructor defaults to the model. |

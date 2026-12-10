@@ -1,0 +1,108 @@
+; Class and role of the object at TMixVoice +0x2E8.
+; The voice slot-15 bodies call 0x27D070 with class ref qword [0x2788B8].
+; RTTI reads that ref as TResampler (unit DSP_Resample, 352 bytes).
+; Sources: tools/rtti_map.py, tools/disasm_at.py, tools/xref.py.
+
+===== RTTI class record =====
+class TResampler
+  class ref       0x278980
+  instance size   352
+  parent          TElastiqueResampleSourceInputProvider
+  unit            DSP_Resample
+  published props 0
+  type info       0x2789a8
+  virtual slots   1
+  slots           0x27d580
+
+class TElastiqueResampleSourceInputProvider
+  class ref       0x277b38
+  instance size   16
+  parent          TObject
+  unit            ElastiqueAPI
+  virtual slots   1
+  slots           0xc820
+
+===== class-ref slot =====
+; qword in .text; stored pointer is a preferred-base VA (base 0x400000)
+0x002788b8  qword 0x0000000000678980   ; -> rva 0x278980 (.text)
+
+===== VMT header at 0x278980 =====
+  -200: 0x0000000000678980   SelfPtr -> 0x278980
+  -136: 0x000000000067898e   ClassName -> "TResampler"
+  -128: 0x0000000000000160   InstanceSize 352
+  -120: 0x0000000000677a70   Parent -> parent SelfPtr at 0x277a70
+   -48: 0x000000000040f960   NewInstance pointer (stored VA; RVA 0xf960)
+     0: 0x000000000067d580   sole user virtual slot
+
+===== constructor 0x27D070 =====
+; function rva 0x27d070, size 269
+; 0x10320 calls [classref-0x30] when dl is non-negative (0x10329 jl).
+; The voice callers pass dl = 1.
+  0x0027d084  cmp byte ptr [rbp + 0x58], 0
+  0x0027d088  je 0x67d09c
+  0x0027d093  call 0x10320             ; NewInstance when dl != 0
+  0x0027d0ac  mov byte ptr [rax + 0xe0], 1
+  0x0027d0c2  mov qword ptr [rax + 0xb0], rcx   ; rcx = obj + 0xA2
+  0x0027d0d4  call 0x291c70            ; &obj + 0x80
+  0x0027d0dd  movabs rcx, 0xbff0000000000000   ; -1.0
+  0x0027d0e7  mov qword ptr [rax + 0x20], rcx
+  0x0027d0ef  movabs rcx, 0xbff0000000000000   ; -1.0
+  0x0027d0f9  mov qword ptr [rax + 0x28], rcx
+  0x0027d101  movabs rcx, 0x3fe0000000000000   ; 0.5
+  0x0027d10b  mov qword ptr [rax + 0x30], rcx
+  0x0027d113  movabs rcx, 0x3ff0000000000000   ; 1.0
+  0x0027d11d  mov qword ptr [rax + 0x18], rcx
+  0x0027d125  mov dword ptr [rax + 0x100], 0
+  0x0027d139  call 0x10360             ; AfterConstruction when dl != 0
+
+===== six functions, seven call sites of 0x27D070 =====
+; every site loads rcx from qword [0x2788B8]
+
+; 0x294AD0 (format-1 sample loader helper)
+  0x00294b30  mov rcx, qword ptr [rip - 0x1c27f]   ; -> 0x2788b8
+  0x00294b37  mov dl, 1
+  0x00294b39  call 0x27d070
+
+; 0x372C20
+  0x00372cbc  mov rcx, qword ptr [rip - 0xfa40b]   ; -> 0x2788b8
+  0x00372cc3  mov dl, 1
+  0x00372cc5  call 0x27d070
+
+; 0x868A30 (two sites)
+  0x00868a94  mov rcx, qword ptr [rip - 0x5f01e3]  ; -> 0x2788b8
+  0x00868a9b  mov dl, 1
+  0x00868a9d  call 0x27d070
+  0x00868ac1  mov rcx, qword ptr [rip - 0x5f0210]  ; -> 0x2788b8
+  0x00868ac8  mov dl, 1
+  0x00868aca  call 0x27d070
+
+; 0x8E38A0
+  0x008e39e5  mov rcx, qword ptr [rip - 0x66b134]  ; -> 0x2788b8
+  0x008e39ec  mov dl, 1
+  0x008e39ee  call 0x27d070
+
+; TMixVoiceHybrid slot 15 0x928700
+  0x0092872d  mov rcx, qword ptr [rip - 0x6afe7c]  ; -> 0x2788b8
+  0x00928734  mov dl, 1
+  0x00928736  call 0x27d070
+  0x0092873f  mov qword ptr [rcx + 0x2e8], rax
+
+; TMixVoiceAudioClip slot 15 0x928C00
+  0x00928c2d  mov rcx, qword ptr [rip - 0x6b037c]  ; -> 0x2788b8
+  0x00928c34  mov dl, 1
+  0x00928c36  call 0x27d070
+  0x00928c3f  mov qword ptr [rcx + 0x2e8], rax
+
+===== sole virtual slot 0x27D580 (first lines) =====
+; function rva 0x27d580, size 881
+  0x0027d580  push r14
+  0x0027d582  push r13
+  0x0027d584  push rdi
+  0x0027d585  push rsi
+  0x0027d586  push rbx
+  0x0027d58b  mov qword ptr [rsp + 0x20], rcx
+  0x0027d590  mov rbx, rdx
+  0x0027d593  mov esi, r8d
+  0x0027d596  mov qword ptr [rsp + 0x28], r9
+  0x0027d5be  movzx r14, byte ptr [rcx + 0xa0]   ; channel count
+  0x0027d62e  cmp byte ptr [rax + 0x74], 0      ; loop flag

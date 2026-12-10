@@ -11,6 +11,7 @@ pub mod buffer;
 pub mod callback_tables;
 pub mod layout;
 pub mod records;
+pub mod resampler;
 pub mod voice;
 
 pub use buffer::{
@@ -28,6 +29,7 @@ pub use layout::{
     SIZE_TMIXVOICE_GENPLUG, SIZE_TMIXVOICE_HYBRID, SLOT_COUNT,
 };
 pub use records::{RouteRecord, SendRecord, SendSource, ROUTE_RECORD_SIZE, SEND_RECORD_COUNT};
+pub use resampler::{apply_resampler_defaults, ResamplerClass, RESAMPLER_CLASS};
 pub use voice::{
     AudioClipInit, AutomationClipInit, GenPlugInit, HybridInit, MixVoice, AUTOMATION_MAX, NO_HANDLE,
 };

@@ -2,7 +2,8 @@
 
 Scope: `Mixer.Voices`. This note covers the five classes, all 17 slot
 addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors, the
-fields those bodies touch, the slot 15 writer of `+0x2E8`, the first proven
+fields those bodies touch, the slot 15 writer and `TResampler` class of
+`+0x2E8`, the first proven
 audio-sample access through the AudioClip render bridge, the per-frame copy
 body, the two-pass staging fill, the loop wrap, the `+0xF0` callback tables,
 the per-frame table contract of the bucket-3 callbacks and the `+0xF8`
@@ -225,8 +226,9 @@ in 0x92xxxx: 0x92873F and 0x928C3F. Both are slot 15 overrides.
 
 `TMixVoiceHybrid` slot 15 (0x928700):
 
-1. If `dl != 0`, call 0x10320(self, dl). 0x10320 calls `[self-0x30]`. For
-   both classes that entry is 0xF960. It reads the size at
+1. If `dl != 0`, call 0x10320(self, dl). 0x10320 calls `[self-0x30]` only
+   when `dl` is non-negative (0x10329 `jl`). For both classes that entry is
+   0xF960. It reads the size at
    `[classref-0x80]`, allocates that many bytes with 0x9410, then runs 0xFB40
    to install the class ref at `[new]` and zero the storage. It returns the
    new object; 0x928728 replaces `self` with it.
@@ -267,13 +269,47 @@ Direct callers of the two slot 15 bodies:
 
 Both callers are 23-byte factory/initializer wrappers (candidate API name);
 `tools/xref.py` finds no direct caller of either wrapper. The instance path is
-proven by the 0x10320 allocation; the role of the object at `+0x2E8` is still a
-candidate.
+proven by the 0x10320 allocation. Section 4.5.1 identifies the object.
 
-### 4.6 0x27D360 is buffer configuration, not render
+### 4.5.1 The `+0x2E8` object is a `TResampler`
 
-Hybrid slot 0 calls 0x27D360(`[self+0x2E8]`, mode). The body maps the mode to
-1, 3, or the capped mode value and calls 0x27D270. It then copies `+0xE4` to
+Class-ref slot 0x2788B8 holds the preferred-base VA of class ref 0x278980.
+RTTI reads the record as:
+
+| Item | Value |
+|------|-------|
+| class | `TResampler` |
+| class ref | 0x278980 |
+| class-ref slot | 0x2788B8, a qword in `.text` |
+| instance size | 352 (0x160) |
+| unit | `DSP_Resample` |
+| parent | `TElastiqueResampleSourceInputProvider` (0x277B38, 16 bytes, unit `ElastiqueAPI`) |
+| user virtual slots | 1, at 0x27D580 |
+| constructor | 0x27D070 |
+
+0x27D070 is the constructor. When `dl != 0` it calls 0x10320, which calls
+`[classref-0x30]` only when `dl` is non-negative (0x10329 `jl`); for
+`TResampler` that entry is RVA 0xF960 (stored VA 0x40F960), the same
+NewInstance path as the voice classes. Six functions call 0x27D070, and each
+one loads `rcx` from 0x2788B8: 0x294AD0 (0x294B30), 0x372C20 (0x372CBC),
+0x868A30 (0x868A9D and 0x868ACA), 0x8E38A0 (0x8E39E5), Hybrid slot 15
+(0x928700) and AudioClip slot 15 (0x928C00). The two voice callers store the
+returned object at `+0x2E8`, then set `[obj+0xB8]` from the `.data` slot
+0x11D97E0, whose value points into `.bss` at 0x11E9780.
+
+Role: `TResampler` is the voice's resampler and render object. The class unit
+`DSP_Resample`, the source, mode and frame-shift fields, the `+0xF0` copy
+callback and the `+0x140`/`+0x148` fraction and pointer tables all match that
+role. AudioClip slot 13 passes this object to 0x27EB90 as the
+render source, and 0x27D360 configures it. The 352-byte instance covers every
+documented field: the last one, the `+0x150` scratch pointer, ends at 0x158.
+
+### 4.6 0x27D360 is resampler configuration, not render
+
+Hybrid slot 0 calls 0x27D360(`[self+0x2E8]`, mode). The object is the
+`TResampler` of section 4.5.1; the text below keeps "buffer" as its working
+label on the render path. The body maps the mode to 1, 3, or the capped mode
+value and calls 0x27D270. It then copies `+0xE4` to
 `+0xE8` and selects a qword from the table at 0xFE6F08 into `+0xF0`. The index
 uses the mode bucket, the channel count at `+0xA0` and the plane at `+0xA1`;
 section 4.10 gives the exact formula and every entry.
@@ -304,12 +340,13 @@ function pointer; it returns the new object. Its body has no sample access.
 0x27D440 and 0x27D900. 0x27D900 updates the rate and may call 0x27D270 again.
 
 The bodies read here (0x27D360, 0x27D270, 0x27D440, 0x27D4C0, 0x27D4F0 and
-0x277F60) have no sample access. 0x27D360 is buffer setup, not the render entry.
+0x277F60) have no sample access. 0x27D360 is resampler setup, not the render
+entry.
 
 ### 4.7 AudioClip slot 13 render bridge and first sample access
 
-`TMixVoiceAudioClip` slot 13 is 0x926B90. It calls the object at `+0x2E8` and
-provides the output pointer and sample count:
+`TMixVoiceAudioClip` slot 13 is 0x926B90. It calls the `TResampler` at
+`+0x2E8` and provides the output pointer and sample count:
 
 1. 0x926BB4 calls 0x9261D0(self, [rbp+0x90]).
 2. 0x926BB9 copies `[r8+0x60]` to `[r9]`.
@@ -325,7 +362,7 @@ provides the output pointer and sample count:
 9. After the copy, 0x926E0D loads `[buffer+0xF8]`; if non-null, 0x926E27 calls
    `[object.vtable+0x18]` with the current time.
 
-0x27EB90 is the buffer render/dispatch routine (working label):
+0x27EB90 is the resampler render/dispatch routine (working label):
 
 - It checks `[buffer+0x50] < [buffer+0x58]`. If the range is empty, 0x27EC1F
   calls a global silence helper.
@@ -375,10 +412,13 @@ only after the copy: 0x27EB90 calls its vtable `+0x20` before dispatch
 (0x27EE55/0x27EEBE), and AudioClip slot 13 calls vtable `+0x18` after the copy
 (0x926E27). Both calls are outside the copy bodies' sample reads.
 
-Buffer fields used by this path:
+`TResampler` fields used by this path:
 
 | Offset | Width | Observed use |
 |--------|-------|--------------|
+| +0x18 | double | constructor writes 1.0; role open |
+| +0x20 / +0x28 | double | constructor writes -1.0; roles open |
+| +0x30 | double | constructor writes 0.5; role open |
 | +0x40 | qword | source base read by all three copy bodies |
 | +0x48 | dword | frame-size shift; loaded stereo 3 -> 0x27E3F0; empty 2 -> 0x27E1F0 (empty path runtime-proven in 4.8.1, loaded path static) |
 | +0x50 / +0x58 | qword | valid-range bounds |
@@ -387,8 +427,9 @@ Buffer fields used by this path:
 | +0x74 | byte | loop flag; gates the loop points, the wrap and the end-of-source check |
 | +0x76 | byte | selects silence instead of a sample copy |
 | +0x77 | byte | tail/empty pad flag: empty range -> clear helper (0x27EBDC); at the loop end -> stage and cut (0x27F4A9) |
-| +0xB0 | qword | allocator context passed to 0x261860 |
+| +0xB0 | qword | constructor writes `obj + 0xA2`; allocator context passed to 0x261860 |
 | +0xC0 / +0xC8 | qword | cached source range set by 0x27D200 |
+| +0xE0 | byte | constructor sets 1; role open |
 | +0x100 | dword | initializer entry value read at 0x27ED1A |
 | +0x108 | qword | allocation base |
 | +0x110 | qword | pivot between the two passes; the block ends at `+0x110 + mode` elements |
@@ -939,11 +980,12 @@ Hybrid:
 
 Hybrid/AudioClip slot 15:
   classref -> 0x10320 -> 0xF960/0xFB40 -> new voice instance
-  -> qword [0x2788B8] -> 0x27D070(..., 1) -> [instance+0x2E8]
+  -> class ref [0x2788B8] = 0x278980 -> 0x27D070(..., 1)
+  -> TResampler at [instance+0x2E8]
   -> [obj+0xB8] -> base slot 15 -> instance
   AudioClip also sets [instance+0x39C] = 1.0
 
-0x27D360 (buffer setup):
+0x27D360 (resampler setup):
   mode -> 0x27D270 -> +0x108 allocation, +0x118 size, +0x110 write ceiling
   -> +0xF0 table 0xFE6F08; 0x27D440 also handles +0xF8
 
@@ -989,6 +1031,11 @@ Proven:
 - The 0x2B0 and 0x24-byte send record layouts.
 - The two `+0x2E8` store instructions (0x92873F, 0x928C3F), the 0x10320 ->
   0xF960/0xFB40 allocation, and the 0x27D070 initializer field list.
+- The `+0x2E8` object is a `TResampler`: class ref 0x278980, 352 bytes, unit
+  `DSP_Resample`, parent `TElastiqueResampleSourceInputProvider`, one virtual
+  slot at 0x27D580. 0x27D070 is its constructor; all six callers load the
+  class ref from 0x2788B8, and both voice slot-15 bodies store the result at
+  `+0x2E8`.
 - 0x27D360 -> 0x27D270 buffer setup and the 0x27D440/0x27D4C0/0x27D4F0
   hand-off; the bodies read here have no sample access.
 - AudioClip slot 13 (0x926B90) passes `[self+0x2E8]` to 0x27EB90 with an output
@@ -1044,8 +1091,12 @@ Open:
 - Whether the three copy widths are source formats, destination formats, or
   channel packing. The accesses and widths are proven; the format names are
   not.
-- The role of the object at `+0x2E8`; only its writes and buffer fields are
-  proven.
+- The meaning of the four constructor doubles at `+0x18`, `+0x20`, `+0x28`
+  and `+0x30`, and the byte at `+0xE0`.
+- The API name of the `TResampler` virtual slot 0x27D580. It reads the loop
+  window and the channel count, but the method name is not recovered from
+  the image.
+- What the `.bss` object at `+0xB8` (0x11E9780) supplies.
 - The bodies of the two load-time helpers in the bucket-3 callback: the
   fraction-table helper at 0x279657 and the window bridge at 0x27969B. The
   on-disk slots point into `.wd0`, which is not code.
@@ -1065,6 +1116,8 @@ Open:
 - `buffer`: format table, `+0x48` shift, allocation/ceiling geometry, the
   word/dword/qword per-frame copy with the range clamp and out-of-range zero
   pad, and the `+0xF0` callback bucket/index selection.
+- `resampler`: the `TResampler` class record and the `0x27D070` constructor
+  defaults.
 - `callback_tables`: the bucket-3 table contract: `table_layout`,
   `CallbackTables`, `BUCKET3_CALLBACKS` and the eight helper pairs.
 
@@ -1093,6 +1146,10 @@ py -3 tools/disasm_at.py "$ENGINE" --rva 0x10320 --count 20
 py -3 tools/disasm_at.py "$ENGINE" --rva 0xF960 --count 40
 py -3 tools/disasm_at.py "$ENGINE" --rva 0xFB40 --count 80
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D070 --count 80
+py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D580 --count 40
+py -3 tools/rtti_map.py "$ENGINE" --class TResampler
+py -3 tools/rtti_map.py "$ENGINE" --class TElastiqueResampleSourceInputProvider
+py -3 tools/xref.py "$ENGINE" callers 0x27D070
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D360 --count 80
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D270 --count 100
 py -3 tools/disasm_at.py "$ENGINE" --rva 0x27D440 --count 80
@@ -1130,4 +1187,5 @@ Dumps:
 | `dumps/mixvoice-buffer-27d360.disasm.txt` | 0x27D360/0x27D270 buffer setup, 0x27D440/0x27D4C0/0x27D4F0 hand-off, 0x277F60 |
 | `dumps/mixvoice-render-samples.disasm.txt` | AudioClip slot 13 0x926B90, 0x27EB90 dispatch, 0x27DFE0/0x27E1F0/0x27E3F0 sample copy |
 | `dumps/mixvoice-48-resolution.disasm.txt` | 0x2903C0 setter, 0x291EC0 empty 2/0, 0x87CAA0 loader format 1, 0x294AD0 32-bit format 1, 0x27DDA0 source reads, 0x27D440 write, table 0xFE881B |
+| `dumps/mixvoice-resampler-class.txt` | TResampler class record, class-ref slot 0x2788B8, constructor 0x27D070, six call sites, slot 0x27D580 |
 | `dumps/mixvoice-callback-tables.disasm.txt` | bucket-3 callbacks 0x279530/0x279E90/0x2799F0/0x27A330/0x27BC70/0x27C8B0/0x27C2A0/0x27CEB0, the window and sample passes (0x279230/0x279290 mono, 0x2796F0/0x279750 stereo, 0x27B800/0x27BAF0 second table), the 0x27EB90 table writers and callback calls, 0x27F790, and the 0x120/0x128 constants |

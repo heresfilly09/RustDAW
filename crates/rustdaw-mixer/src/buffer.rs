@@ -1,8 +1,11 @@
 //! Mixer buffer geometry, loop window and sample-copy selection.
 //!
-//! The buffer object is reached through voice `+0x2E8`. Only the documented
-//! prefix is modelled; `BUFFER_MIN_BYTES` is the last field used by this note,
-//! not a proven full object size.
+//! The buffer object at voice `+0x2E8` is a `TResampler` instance (unit
+//! `DSP_Resample`, class ref `0x278980`, 352 bytes). Both voice slot-15
+//! bodies load that class ref from `0x2788B8` and call constructor `0x27D070`.
+//! Only the documented prefix is modelled; `BUFFER_MIN_BYTES` is the last field
+//! used by this note. The class record and constructor defaults live in
+//! `crate::resampler`.
 //!
 //! `+0x60`/`+0x68` are the loop window, not the play position: `0x27DDA0`
 //! stores them as qwords from the source loop points, and the copy bodies read
