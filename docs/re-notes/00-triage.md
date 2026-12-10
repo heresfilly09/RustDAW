@@ -119,9 +119,9 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
    entry point (rva 0x1912516, in `.wd3`) has the same shape. 873 of 58,455 functions live
    there. They are analysable only dynamically (dump the page after it is decrypted, or
    trace execution), or they stay black boxes.
-3. **Delphi RTTI is the object model.** Unit and class names, plus published field names
-   (`volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel` seen in the short-key list),
-   describe the object layout without reading a single instruction.
+3. **Delphi RTTI is the object model.** The VMT layer is decoded (`02-rtti-vmt.md`): 3,277
+   class VMTs with name, size, ancestor, unit and virtual-slot pointers. Published field
+   names (`volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel`) still need their layout.
 4. **The host API is one function.** Everything is `CreateFruityInstance`, so the contract to
    reproduce is that object's interface, which has to be recovered from the caller side
    (`FL64.exe`) or from the vtable it returns.
@@ -213,8 +213,9 @@ Why this is not a tool bug, and what it implies:
    all 24 modules and 740 symbols, so the import *list* is intact; only the call-site to
    symbol binding is hidden.
 3. Consequence: the reliable static anchor for FL's own code is the **Delphi RTTI and VMT
-   layer** — class name to published-method table gives real function addresses. That is the
-   next tool, and it is the same structure that gave the unit map.
+   layer** — a class reference gives its virtual-slot addresses directly. That reader is now
+   built (`tools/rtti_map.py`, see `02-rtti-vmt.md`) and is the same structure that gave the
+   unit map.
 
 Alternatives, if RTTI proves insufficient: a runtime dump on Windows (IAT and page contents
 become readable after load), or `FL64.exe` as a second static target.
@@ -231,6 +232,9 @@ the structures the binary actually shows; nothing wider is inferred.
 | `RUNTIME_FUNCTION` array | 58,455 entries × 12 bytes at rva 0x19f1740 | confirmed |
 | DFM form stream | `TPF0` signature, referenced by the function at rva 0x11b260; property strings read by offset | confirmed |
 | Published object fields | length-prefixed literals `volume`, `pan`, `mute`, `solo`, `sendcount`, `sendlevel` | names only, layout unknown |
+| Delphi VMT | Win64 header at −200…−8, class ref at slot 0; 3,277 classes pass the self-pointer check | confirmed (`02-rtti-vmt.md`) |
+| `TTypeInfo` | kind 7, name, ClassType, ParentInfo, PropCount, UnitName; 3,277/3,277 validate | confirmed |
 
-Next: the Delphi VMT layout (class name, parent, method table) so a class can be tied to its
-methods. That is the one structure that unlocks per-subsystem code reading.
+Next: use the unit names and slot pointers to read per-subsystem code, starting with
+`Mixer.Voices` and `FP_PlugClass`. The published-method table encoding is still open; the
+virtual slots are enough to find every method body.
