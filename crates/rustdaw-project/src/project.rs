@@ -410,9 +410,33 @@ impl Project {
         &self.tempo
     }
 
+    /// Replace the tempo map.
+    pub fn set_tempo_map(&mut self, tempo: rustdaw_sequencer::tempo::TempoMap) {
+        self.tempo = tempo;
+    }
+
     /// Time-signature map.
     pub const fn time_signature(&self) -> &TimeSigMap {
         &self.time_sig
+    }
+
+    /// Replace the time-signature map.
+    pub fn set_time_signature_map(&mut self, time_sig: TimeSigMap) {
+        self.time_sig = time_sig;
+    }
+
+    /// Add or replace a time signature at a tick.
+    pub fn set_time_signature(
+        &mut self,
+        tick: Tick,
+        numerator: u8,
+        denominator: u8,
+    ) -> Result<(), ProjectError> {
+        let signature = TimeSignature::new(numerator, denominator)
+            .map_err(|error| invalid(error.to_string()))?;
+        self.time_sig
+            .set(tick, signature)
+            .map_err(|error| invalid(error.to_string()))
     }
 
     /// Loop range.

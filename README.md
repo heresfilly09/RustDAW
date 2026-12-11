@@ -163,7 +163,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Project save / load | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Versioned `rustdaw-project` JSON: tempo map, time signatures, loop, metronome, tracks, patterns, clips, markers and regions with load validation; FLP byte compatibility is not claimed |
 | Audio export (WAV/FLAC) | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Offline engine render with latency trim, range, tail and normalize; WAV 16/24-bit and float, 16-bit FLAC through a real encoder |
 | MP3 export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Pure-Rust shine encoder, selectable bitrate, mono or stereo; a Symphonia decode test proves the file |
-| MIDI import / export | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| MIDI import / export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Standard MIDI File format 0/1 at 96 PPQ: note, control, program, tempo and time-signature events, running status, project import/export with note round-trip tests |
 
 ### UI
 

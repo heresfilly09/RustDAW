@@ -428,9 +428,10 @@
           "status": "done",
           "progress": "shine-rs 192k"
         },
-        {
-          "name": "MIDI import/export",
-          "status": "not_started"
+                {
+          "name": "MIDI import / export",
+          "status": "done",
+          "progress": "SMF 0/1"
         }
       ]
     },
