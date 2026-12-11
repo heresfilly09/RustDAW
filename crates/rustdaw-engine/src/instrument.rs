@@ -166,13 +166,20 @@ impl Instrument for SineInstrument {
 /// An instrument that the engine drives with scheduled notes.
 ///
 /// `note` runs on the render thread before the lanes render. `render` runs
-/// after the lanes and adds the instrument output to the block. Both calls
-/// must not allocate.
+/// into a block that the engine owns and then aligns with the lanes. Both
+/// calls must not allocate.
 pub trait Instrument: Send {
     /// Receive one note event at a block offset.
     fn note(&mut self, event: &NoteEvent, offset: usize);
-    /// Add this block's audio to the output.
+    /// Render this block's audio into a cleared output block.
     fn render(&mut self, output: &mut AudioBlock) -> Result<(), EngineError>;
+    /// Delay this instrument adds before its audio reaches the output.
+    ///
+    /// The engine delays every other input by the difference, so an insert
+    /// chain stays aligned with the lanes. Plain instruments return zero.
+    fn latency(&self) -> u32 {
+        0
+    }
 }
 
 #[cfg(test)]

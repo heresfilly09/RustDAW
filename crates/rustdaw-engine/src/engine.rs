@@ -3,13 +3,18 @@
 //! `Engine` owns the lane set, the sample clock, the control and note queues,
 //! the note sink, the block pool, the PDC and the channel instruments. It
 //! dispatches scheduled notes at their block offset, applies scheduled lane
-//! gains at the block start, renders the lanes, aligns the lanes, renders the
-//! instruments and returns one block. `open_device` connects the same path to
-//! the CPAL callback.
+//! gains at the block start, renders every channel instrument into its own
+//! block, then mixes the lanes and the instrument blocks through one PDC. So
+//! an insert chain on a channel is delayed and aligned against the lanes.
+//! `open_device` connects the same path to the CPAL callback.
 //!
 //! A note goes to the instrument on its `track` channel. A channel without an
 //! instrument uses the default instrument, so an unassigned note still
 //! sounds.
+//!
+//! The input list and the PDC are fixed at the first render, or in
+//! `start_routing` before the device opens. Install and clear channel
+//! instruments before that point; a later change returns `LatencyLocked`.
 
 use crate::buffer::{AudioBlock, BufferPool};
 use crate::device::{CpalDevice, DeviceConfig, StreamHandle};
@@ -43,6 +48,12 @@ pub struct Engine {
     notes: EventQueue<NoteEvent>,
     note_sink: Box<dyn NoteSink>,
     channel_instruments: [Option<Box<dyn Instrument>>; MAX_INSTRUMENT_CHANNELS],
+    channel_blocks: [Option<AudioBlock>; MAX_INSTRUMENT_CHANNELS],
+    channel_slot: [Option<usize>; MAX_INSTRUMENT_CHANNELS],
+    render_blocks: Vec<AudioBlock>,
+    default_block: Option<AudioBlock>,
+    default_slot: usize,
+    routing_started: bool,
     instrument: Option<Box<dyn Instrument>>,
     clock: SampleClock,
     workers: usize,
@@ -64,9 +75,6 @@ impl Engine {
                 actual_frames: lanes.shape().1,
             });
         }
-        let mut lanes = lanes;
-        lanes.enable_latency_compensation()?;
-        lanes.prepare(workers)?;
         let pool = BufferPool::new(config.channels, config.block_frames)?;
         Ok(Self {
             config,
@@ -75,11 +83,56 @@ impl Engine {
             notes: EventQueue::new(),
             note_sink: Box::new(NullNoteSink),
             channel_instruments: [const { None }; MAX_INSTRUMENT_CHANNELS],
+            channel_blocks: [const { None }; MAX_INSTRUMENT_CHANNELS],
+            channel_slot: [None; MAX_INSTRUMENT_CHANNELS],
+            render_blocks: Vec::new(),
+            default_block: Some(AudioBlock::new(config.channels, config.block_frames)?),
+            default_slot: 0,
+            routing_started: false,
             instrument: None,
             clock: SampleClock::new(config.sample_rate),
             workers,
             pool,
         })
+    }
+
+    /// Build the input list, the PDC and the worker pool. This is called by
+    /// the first render and by `open_device`. It is idempotent.
+    pub fn start_routing(&mut self) -> Result<(), EngineError> {
+        if self.routing_started {
+            return Ok(());
+        }
+        if self.lanes.is_empty() {
+            return Err(EngineError::NoLanes);
+        }
+        for channel in 0..MAX_INSTRUMENT_CHANNELS {
+            let Some(instrument) = self.channel_instruments[channel].as_ref() else {
+                continue;
+            };
+            let latency = instrument.latency();
+            let block = self.channel_blocks[channel].take().ok_or_else(|| {
+                EngineError::Worker(format!("channel {channel} has no render block"))
+            })?;
+            self.lanes.add_input(latency)?;
+            self.channel_slot[channel] = Some(self.render_blocks.len());
+            self.render_blocks.push(block);
+        }
+        let default = self
+            .default_block
+            .take()
+            .ok_or_else(|| EngineError::Worker("default input has no block".into()))?;
+        self.lanes.add_input(0)?;
+        self.default_slot = self.render_blocks.len();
+        self.render_blocks.push(default);
+        self.lanes.enable_latency_compensation()?;
+        self.lanes.prepare(self.workers)?;
+        self.routing_started = true;
+        Ok(())
+    }
+
+    /// True when the input list and the PDC are fixed.
+    pub const fn routing_started(&self) -> bool {
+        self.routing_started
     }
 
     /// Device block shape.
@@ -102,9 +155,17 @@ impl Engine {
         self.clock
     }
 
-    /// Output latency after PDC, in samples.
+    /// Output latency after PDC, in samples. Before routing starts this is
+    /// the longest lane or installed channel instrument.
     pub fn latency(&self) -> u32 {
-        self.lanes.latency()
+        let channel = self
+            .channel_instruments
+            .iter()
+            .flatten()
+            .map(|instrument| instrument.latency())
+            .max()
+            .unwrap_or(0);
+        self.lanes.latency().max(channel)
     }
 
     /// Schedule a lane gain at an absolute sample.
@@ -137,24 +198,34 @@ impl Engine {
         channel: usize,
         instrument: impl Instrument + 'static,
     ) -> Result<(), EngineError> {
-        let slot = self
-            .channel_instruments
-            .get_mut(channel)
-            .ok_or(EngineError::InvalidInstrumentChannel(channel))?;
-        *slot = Some(Box::new(instrument));
+        if channel >= MAX_INSTRUMENT_CHANNELS {
+            return Err(EngineError::InvalidInstrumentChannel(channel));
+        }
+        if self.routing_started {
+            return Err(EngineError::LatencyLocked);
+        }
+        if self.channel_blocks[channel].is_none() {
+            self.channel_blocks[channel] = Some(AudioBlock::new(
+                self.config.channels,
+                self.config.block_frames,
+            )?);
+        }
+        self.channel_instruments[channel] = Some(Box::new(instrument));
         Ok(())
     }
 
     /// Remove the instrument of one channel. Its notes fall back to the
-    /// default instrument.
+    /// default instrument. This is refused after routing starts.
     pub fn clear_channel_instrument(&mut self, channel: usize) -> Result<(), EngineError> {
-        match self.channel_instruments.get_mut(channel) {
-            Some(slot) => {
-                *slot = None;
-                Ok(())
-            }
-            None => Err(EngineError::InvalidInstrumentChannel(channel)),
+        if channel >= MAX_INSTRUMENT_CHANNELS {
+            return Err(EngineError::InvalidInstrumentChannel(channel));
         }
+        if self.routing_started {
+            return Err(EngineError::LatencyLocked);
+        }
+        self.channel_instruments[channel] = None;
+        self.channel_blocks[channel] = None;
+        Ok(())
     }
 
     /// True when the channel holds an instrument.
@@ -191,12 +262,16 @@ impl Engine {
                 actual_frames: context.frames,
             });
         }
+        self.start_routing()?;
         let Self {
             lanes,
             schedule,
             notes,
             note_sink,
             channel_instruments,
+            channel_slot,
+            render_blocks,
+            default_slot,
             instrument,
             workers,
             ..
@@ -221,13 +296,24 @@ impl Engine {
                 EngineEvent::LaneGain { lane, gain } => lanes.set_gain(lane, gain)?,
             }
         }
-        lanes.render(context, output, *workers)?;
-        for instrument in channel_instruments.iter_mut().flatten() {
-            instrument.render(output)?;
+        for (channel, instrument) in channel_instruments.iter_mut().enumerate() {
+            let Some(instrument) = instrument else {
+                continue;
+            };
+            let slot = channel_slot[channel].ok_or_else(|| {
+                EngineError::Worker(format!("channel {channel} has no input slot"))
+            })?;
+            render_blocks[slot].clear();
+            instrument.render(&mut render_blocks[slot])?;
         }
+        let default = render_blocks
+            .get_mut(*default_slot)
+            .ok_or_else(|| EngineError::Worker("default input slot is missing".into()))?;
+        default.clear();
         if let Some(instrument) = instrument.as_mut() {
-            instrument.render(output)?;
+            instrument.render(default)?;
         }
+        lanes.render_mixed(context, output, *workers, render_blocks)?;
         Ok(())
     }
 
@@ -252,6 +338,7 @@ impl Engine {
 
     /// Open the default CPAL device and render this engine.
     pub fn open_device(mut self) -> Result<StreamHandle, EngineError> {
+        self.start_routing()?;
         let config = self.config;
         CpalDevice::open_default(config, move |block| {
             if self.render_next(block).is_err() {
@@ -476,10 +563,97 @@ mod tests {
         delayed.add(Delayed).unwrap();
         lanes.add(delayed).unwrap();
         let mut engine = Engine::new(DeviceConfig::new(48_000, 1, 4).unwrap(), lanes, 1).unwrap();
+        let mut out = AudioBlock::new(1, 4).unwrap();
+        engine
+            .render_block_into(&BlockContext::new(48_000, 4, 0), &mut out)
+            .unwrap();
+        assert!(engine.routing_started());
         assert_eq!(engine.latency(), 2);
 
         let lanes = engine.lanes_mut();
         let result = lanes.add(lane(1.0));
         assert_eq!(result, Err(EngineError::LatencyLocked));
+    }
+
+    /// Writes one sample at its reported latency, so a test can see whether
+    /// the PDC moves the other channels to meet it.
+    struct Impulse {
+        delay: u32,
+    }
+
+    impl Instrument for Impulse {
+        fn note(&mut self, _event: &NoteEvent, _offset: usize) {}
+
+        fn render(&mut self, output: &mut AudioBlock) -> Result<(), EngineError> {
+            let frame = self.delay as usize;
+            if frame < output.frames() {
+                output.channel_mut(0)[frame] += 1.0;
+            }
+            Ok(())
+        }
+
+        fn latency(&self) -> u32 {
+            self.delay
+        }
+    }
+
+    fn impulse_engine(frames: usize) -> Engine {
+        let mut lanes = LaneSet::new(1, frames).unwrap();
+        let mut silent = Lane::new("silent", 1, frames).unwrap();
+        silent.add(Constant::new(0.0)).unwrap();
+        lanes.add(silent).unwrap();
+        Engine::new(DeviceConfig::new(48_000, 1, frames).unwrap(), lanes, 1).unwrap()
+    }
+
+    #[test]
+    fn channel_insert_latency_aligns_with_lanes() {
+        let mut engine = impulse_engine(8);
+        engine
+            .set_channel_instrument(0, Impulse { delay: 4 })
+            .unwrap();
+        engine
+            .set_channel_instrument(1, Impulse { delay: 0 })
+            .unwrap();
+
+        let mut block = AudioBlock::new(1, 8).unwrap();
+        engine
+            .render_block_into(&BlockContext::new(48_000, 8, 0), &mut block)
+            .unwrap();
+        assert_eq!(block.channel(0), &[0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn default_instrument_joins_the_same_alignment() {
+        let mut engine = impulse_engine(8);
+        engine.set_instrument(Impulse { delay: 0 });
+        engine
+            .set_channel_instrument(0, Impulse { delay: 4 })
+            .unwrap();
+
+        let mut block = AudioBlock::new(1, 8).unwrap();
+        engine
+            .render_block_into(&BlockContext::new(48_000, 8, 0), &mut block)
+            .unwrap();
+        assert_eq!(block.channel(0), &[0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_channel_instrument_is_fixed_after_routing_starts() {
+        let mut engine = engine(0.0, 1);
+        engine
+            .set_channel_instrument(0, Impulse { delay: 2 })
+            .unwrap();
+        let mut block = AudioBlock::new(1, 4).unwrap();
+        engine.render_next(&mut block).unwrap();
+
+        assert_eq!(
+            engine.set_channel_instrument(1, Impulse { delay: 0 }),
+            Err(EngineError::LatencyLocked)
+        );
+        assert_eq!(
+            engine.clear_channel_instrument(0),
+            Err(EngineError::LatencyLocked)
+        );
+        assert_eq!(engine.latency(), 2);
     }
 }

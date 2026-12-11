@@ -17,9 +17,12 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 `engine.rs` joins the six layers. `Engine` owns a `LaneSet`, a control
 `EventQueue`, a note `EventQueue`, `BufferPool`, `SampleClock` and the PDC. It
 dispatches scheduled notes to its `NoteSink` at the block offset, applies
-scheduled lane gains at the block start, renders the lanes, aligns them and
-returns one block. `Engine::open_device` puts the same path behind the CPAL
-callback.
+scheduled lane gains at the block start, renders each channel instrument into
+its own block, then aligns the lanes and the instrument blocks through one PDC
+and returns one block. `Engine::open_device` puts the same path behind the CPAL
+callback. The input list and the PDC are fixed by `start_routing` on the first
+render, or before the device opens; a channel instrument installed later
+returns `LatencyLocked`.
 
 ## 1. Audio device (CPAL)
 
@@ -212,17 +215,29 @@ The reference names the feature in four places:
 No class named `TPDC*` was found. The PDC algorithm is therefore candidate. The
 delay-line classes and the UI/unit names are confirmed.
 
-The Rust model aligns parallel lanes to the longest lane latency:
-`plan_latency` computes `max_latency - lane_latency` for every lane, and
-`LatencyCompensator` owns one `DelayLine` per lane. `DelayLine` is a planar ring
-with a fixed integer delay. A zero delay is a bypass. `LaneSet::latency`
-returns the longest processor chain, which is the value to feed to the plan.
-`LaneSet::enable_latency_compensation` puts the compensator on the output path,
-and `Engine::new` enables it. `Engine::latency` reports the aligned latency.
+The Rust model aligns parallel lanes and channel instruments to the longest
+input latency: `plan_latency` computes `max_latency - input_latency` for every
+lane and registered input, and `LatencyCompensator` owns one `DelayLine` per
+entry. `DelayLine` is a planar ring with a fixed integer delay. A zero delay is
+a bypass. `LaneSet::latency` returns the longest chain, which is the value to
+feed to the plan.
+
+`LaneSet::enable_latency_compensation` builds the plan from the lane latencies
+plus the inputs added by `LaneSet::add_input`. `LaneSet::render_mixed` runs the
+lanes on the workers, delays the lane blocks and the pre-rendered input blocks,
+then sums them. `Engine` registers one input per installed channel instrument
+and one zero-latency input for the default instrument. So a limiter of 96
+samples on channel 0 delays channel 1 and the default instrument by 96 samples
+too, and all three stay aligned.
+
+The input count and the plan are fixed when `Engine::start_routing` runs. The
+first `render_block_into` call starts routing, and `open_device` starts it
+before the stream opens. An instrument installed after that point returns
+`LatencyLocked`.
 
 The reference may compensate at a different point (track, mixer strip or
-render graph). The Rust point is the lane output, because that is the layer the
-engine controls.
+render graph). The Rust point is the lane and channel input mix, because that
+is the layer the engine controls.
 
 ## 7. Rust tests
 
@@ -237,7 +252,9 @@ engine controls.
 - graph input views, graph order, unknown input and shape rejection;
 - lane chains, serial/parallel equality, worker reuse, prepared startup, worker-count clamp, gain after start, worker-error recovery, PDC after start and lane latency;
 - PDC plan, delay-line block boundary and compensator construction;
-- engine block path: scheduled gain, clock, pooled block, PDC lock and aligned output;
+- engine block path: scheduled gain, clock, pooled block, PDC lock, aligned output and channel instrument alignment;
+- channel instrument latency against a lane and the default instrument, plus the late-install refusal;
+- limiter insert latency against a bare channel (`rustdaw-mixer/tests/insert_alignment.rs`);
 - sine instrument: block offsets, phase continuity, note-off gate, channel mix, clipping, bad gain and fixed voice capacity;
 - playback clip render: one note and three overlapping notes match the expected sine samples;
 - allocation count over sixteen prepared engine blocks, with a scheduled gain, a sine note on/off and a PDC delay lane, on four lanes and two workers (`tests/block_alloc.rs`).

@@ -9,8 +9,8 @@
 //!
 //! Every slot holds one of the eight built-in effects from `rustdaw-effects`.
 //! A slot can be bypassed. The chain reports the latency of the slots that are
-//! enabled, so the lane PDC can align it. Set the bypass state before the lane
-//! set starts, because `Engine` latches the PDC at construction.
+//! enabled, so the lane PDC can align it. Set the bypass state before routing
+//! starts, because `Engine` latches the input latencies at the first render.
 //!
 //! See `docs/re-notes/09-built-in-effects.md` section 13.
 
@@ -435,6 +435,10 @@ impl InsertedInstrument {
 impl Instrument for InsertedInstrument {
     fn note(&mut self, event: &rustdaw_engine::NoteEvent, offset: usize) {
         self.inner.note(event, offset);
+    }
+
+    fn latency(&self) -> u32 {
+        self.chain.latency()
     }
 
     fn render(&mut self, output: &mut AudioBlock) -> Result<(), EngineError> {

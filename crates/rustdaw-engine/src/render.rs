@@ -169,9 +169,9 @@ struct LaneWorker {
 
 /// A set of independent lanes mixed into one output.
 ///
-/// `Engine::new` starts one persistent worker thread per chunk before the
-/// device callback. Every block sends a render command to the same threads.
-/// A direct `render` starts the pool if the caller did not call `prepare`.
+/// `Engine::start_routing` starts one persistent worker thread per chunk
+/// before the device callback. Every block sends a render command to the same
+/// threads. A direct `render` starts the pool if the caller did not prepare.
 pub struct LaneSet {
     lanes: Vec<Lane>,
     outputs: Vec<AudioBlock>,
@@ -180,6 +180,7 @@ pub struct LaneSet {
     worker_limit: usize,
     lane_count: usize,
     latencies: Vec<u32>,
+    input_latencies: Vec<u32>,
     compensated: Vec<AudioBlock>,
     pdc: Option<LatencyCompensator>,
     channels: usize,
@@ -198,6 +199,7 @@ impl LaneSet {
             worker_limit: 0,
             lane_count: 0,
             latencies: Vec::new(),
+            input_latencies: Vec::new(),
             compensated: Vec::new(),
             pdc: None,
             channels,
@@ -253,6 +255,28 @@ impl LaneSet {
         Ok(index)
     }
 
+    /// Register one pre-rendered input, such as a channel instrument, in the
+    /// same PDC and sum stage as the lanes. Call this before the PDC is built.
+    pub fn add_input(&mut self, latency: u32) -> Result<usize, EngineError> {
+        if self.pdc.is_some() {
+            return Err(EngineError::LatencyLocked);
+        }
+        if !self.workers.is_empty() {
+            return Err(EngineError::WorkersStarted);
+        }
+        if latency > 1_000_000 {
+            return Err(EngineError::InvalidDelay(latency));
+        }
+        let index = self.input_latencies.len();
+        self.input_latencies.push(latency);
+        Ok(index)
+    }
+
+    /// Number of registered inputs.
+    pub const fn input_count(&self) -> usize {
+        self.input_latencies.len()
+    }
+
     /// Set the post-chain gain of one lane.
     ///
     /// After the pool starts, the change waits in the owner's gain scratch and
@@ -278,13 +302,19 @@ impl LaneSet {
         Ok(())
     }
 
-    /// Build the PDC from the current lane latencies. It locks lane additions.
+    /// Build the PDC from the lane and input latencies. It locks additions.
     pub fn enable_latency_compensation(&mut self) -> Result<u32, EngineError> {
-        if self.lane_count == 0 {
+        if self.latencies.is_empty() && self.input_latencies.is_empty() {
             return Err(EngineError::NoLanes);
         }
-        let pdc = LatencyCompensator::new(self.channels, self.frames, &self.latencies)?;
-        self.compensated = (0..self.lane_count)
+        let latencies: Vec<u32> = self
+            .latencies
+            .iter()
+            .chain(self.input_latencies.iter())
+            .copied()
+            .collect();
+        let pdc = LatencyCompensator::new(self.channels, self.frames, &latencies)?;
+        self.compensated = (0..latencies.len())
             .map(|_| AudioBlock::new(self.channels, self.frames))
             .collect::<Result<Vec<_>, _>>()?;
         let max = pdc.max_latency();
@@ -330,8 +360,40 @@ impl LaneSet {
         output: &mut AudioBlock,
         workers: usize,
     ) -> Result<(), EngineError> {
+        self.render_mixed(context, output, workers, &[])
+    }
+
+    /// Render the lanes and add registered inputs, all through one PDC.
+    ///
+    /// The inputs arrive already rendered, in registration order. Their
+    /// latencies come from `add_input`. The longest input or lane sets the
+    /// output latency; the PDC delays the rest to match.
+    pub fn render_mixed(
+        &mut self,
+        context: &BlockContext,
+        output: &mut AudioBlock,
+        workers: usize,
+        inputs: &[AudioBlock],
+    ) -> Result<(), EngineError> {
         if self.lane_count == 0 {
             return Err(EngineError::NoLanes);
+        }
+        if inputs.len() != self.input_latencies.len() {
+            return Err(EngineError::Worker(format!(
+                "{} inputs, {} registered",
+                inputs.len(),
+                self.input_latencies.len()
+            )));
+        }
+        for input in inputs {
+            if input.channels() != self.channels || input.frames() != self.frames {
+                return Err(EngineError::ShapeMismatch {
+                    expected_channels: self.channels,
+                    expected_frames: self.frames,
+                    actual_channels: input.channels(),
+                    actual_frames: input.frames(),
+                });
+            }
         }
         if output.channels() != self.channels || output.frames() != self.frames {
             return Err(EngineError::ShapeMismatch {
@@ -395,12 +457,16 @@ impl LaneSet {
         } = self;
         output.clear();
         if let Some(pdc) = pdc {
-            let mut lane = 0;
+            let mut index = 0;
             for blocks in output_chunks.iter() {
                 for block in blocks {
-                    pdc.process(lane, block, &mut compensated[lane])?;
-                    lane += 1;
+                    pdc.process(index, block, &mut compensated[index])?;
+                    index += 1;
                 }
+            }
+            for input in inputs {
+                pdc.process(index, input, &mut compensated[index])?;
+                index += 1;
             }
             for block in compensated.iter() {
                 output.add_from(block)?;
@@ -408,6 +474,9 @@ impl LaneSet {
         } else {
             for block in output_chunks.iter().flatten() {
                 output.add_from(block)?;
+            }
+            for input in inputs {
+                output.add_from(input)?;
             }
         }
         Ok(())
@@ -444,12 +513,17 @@ impl LaneSet {
         Ok(())
     }
 
-    /// Longest lane latency in samples.
+    /// Longest lane or input latency in samples.
     pub fn latency(&self) -> u32 {
         if let Some(pdc) = &self.pdc {
             return pdc.max_latency();
         }
-        self.latencies.iter().copied().max().unwrap_or(0)
+        self.latencies
+            .iter()
+            .chain(self.input_latencies.iter())
+            .copied()
+            .max()
+            .unwrap_or(0)
     }
 }
 
