@@ -58,14 +58,16 @@ tick, to the loop start or to zero. `Stop` returning to the launch tick is a
 **candidate**, documented in the module and in the open questions below.
 
 `PlaybackSession` in `session.rs` joins the transport to the engine. It owns
-one engine, one scheduler and one click voice, and it renders from the CPAL
-callback. `SessionHandle` sends play and stop through one atomic byte, so the
-audio thread takes no lock. A stop clears the output block, seeks the engine
-back to the launch tick and resets every instrument voice. A play seeks to the
-current tick, clears both engine queues and schedules the notes again. The demo
-app (`rustdaw-app`) opens the device with `CpalDevice::open_default`, moves the
-session into the callback and reads `play`, `stop` and `quit` from standard
-input.
+one engine, one transport and one click voice, and it renders from the CPAL
+callback. The notes are copied from the arrangement before the callback starts,
+so a block does not build an event vector. `SessionHandle` sends play and stop
+through atomics, and a stop epoch records a stop even when play follows before
+the next block. The audio thread takes no lock. A stop clears the output block,
+seeks the engine back to the launch tick and resets every instrument voice and
+insert tail. A play seeks to the current tick, clears both engine queues and
+schedules the notes again. The demo app (`rustdaw-app`) opens the device with
+`CpalDevice::open_default`, moves the session into the callback and reads
+`play`, `stop` and `quit` from standard input.
 
 ## 2. Tempo and time signature
 
@@ -132,8 +134,10 @@ and keeps the block overshoot. A position at or past the loop end wraps at
 frame zero. `PlaybackSession` schedules the first pass and one pass ahead. A
 wrap advances the pass counter and queues the next one, so the notes at the
 loop start are already in the engine queue when the boundary arrives. A note
-that crosses the loop end is cut at the boundary. The demo app loops bars 0 to
-4 and accepts `--no-loop`.
+that crosses the loop end is cut at the boundary. Later passes use the sample
+distance from the loop start, not absolute tempo-map ticks, so a tempo change
+after the loop end does not stretch a pass. The demo app loops bars 0 to 4 and
+accepts `--no-loop`; its default twelve seconds crosses the loop once.
 
 ## 5. Project save and load
 
@@ -257,14 +261,16 @@ track to one project track.
 | Project JSON format and version | FLP layout not recovered | RustDAW format |
 | Render trims PDC latency | engine PDC path | confirmed in Rust |
 | Live session gates the engine | `SessionHandle` atomic play/stop | confirmed in Rust |
-| The loop re-arms one pass ahead | wrap and pre-scheduled pass | confirmed in Rust |
+| A stop is not lost by a fast play | stop epoch and note reset | confirmed in Rust |
+| The loop re-arms one pass ahead | precomputed notes and loop-relative samples | confirmed in Rust |
+| The callback does not build event vectors | note snapshot and click visitor | confirmed in Rust |
 | 16-bit export has no dither | dither control exists, algorithm open | gap |
 | MP3 uses shine-rs | encoder vendor not recovered | RustDAW choice |
 | MIDI track maps to one project track | reference mapping open | RustDAW rule |
 
 ## 10. Tests
 
-`cargo test -p rustdaw-project` runs 50 tests:
+`cargo test -p rustdaw-project` runs 52 tests:
 
 - transport state, launch tick, tempo-aware advance, tick/ms/sample conversion,
   signature changes, loop wrap and overshoot;
@@ -281,9 +287,11 @@ track to one project track.
   import, truncated and SMPTE refusal;
 - project controller-lane save and load;
 - live session stopped silence, play and stop gating, resume from the launch
-  tick, click mixing after the engine block, loop note re-arm and the loop
-  change guard. `rustdaw-engine` adds a seek test for the clock, queue and
-  instrument reset.
+  tick, a stop followed by play between two blocks, click mixing after the
+  engine block, click carry across a block, loop note re-arm, a tempo change
+  after the loop end, and the loop change guard. `rustdaw-engine` adds a seek
+  test for the clock, queue and instrument reset; `rustdaw-mixer` resets insert
+  tails on a stop.
 
 The engine alignment tests from the routing change add four tests:
 `rustdaw-engine` has 48 unit tests plus the block-allocation integration test,
@@ -305,3 +313,5 @@ and `rustdaw-mixer` has the limiter-versus-bare-channel test.
    demo app uses standard-input commands, not a recovered button map.
 10. Live recording capture from `Transport::record` is not in the session yet;
     the clock and launch rule are implemented, but no audio or MIDI is written.
+11. The session takes a note snapshot when it is built. Arrangement edits need
+    a new session; the demo does not edit the song while it runs.

@@ -173,6 +173,11 @@ impl Engine {
         self.schedule.push(at, EngineEvent::LaneGain { lane, gain })
     }
 
+    /// Reserve room for future note events before playback starts.
+    pub fn reserve_notes(&mut self, additional: usize) {
+        self.notes.reserve(additional);
+    }
+
     /// Schedule a note event at an absolute sample.
     pub fn schedule_note(&mut self, at: u64, note: NoteEvent) -> Result<u64, EngineError> {
         self.notes.push(at, note)

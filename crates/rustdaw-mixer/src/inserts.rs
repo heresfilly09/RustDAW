@@ -99,6 +99,22 @@ impl InsertEffect {
         Self::Convolution(Box::new(effect))
     }
 
+    /// Clear delay, reverb and filter state without removing the effect.
+    pub fn reset(&mut self) {
+        match self {
+            Self::Eq(effect) => effect.reset(),
+            Self::Compressor(effect) => effect.reset(),
+            Self::Reverb(effect) => effect.reset(),
+            Self::Delay(effect) => effect.reset(),
+            Self::Limiter(effect) => effect.reset(),
+            Self::Chorus(effect) => effect.reset(),
+            Self::Flanger(effect) => effect.reset(),
+            Self::Phaser(effect) => effect.reset(),
+            Self::Distortion(effect) => effect.reset(),
+            Self::Convolution(effect) => effect.reset(),
+        }
+    }
+
     /// Short effect kind.
     pub const fn kind(&self) -> &'static str {
         match self {
@@ -270,6 +286,13 @@ impl InsertChain {
         &self.name
     }
 
+    /// Clear every effect tail. A stop calls this before playback resumes.
+    pub fn reset(&mut self) {
+        for slot in &mut self.slots {
+            slot.effect.reset();
+        }
+    }
+
     /// Block shape.
     pub const fn shape(&self) -> (usize, usize) {
         (self.channels, self.frames)
@@ -435,6 +458,7 @@ impl InsertedInstrument {
 impl Instrument for InsertedInstrument {
     fn reset(&mut self) {
         self.inner.reset();
+        self.chain.reset();
     }
 
     fn note(&mut self, event: &rustdaw_engine::NoteEvent, offset: usize) {

@@ -70,6 +70,11 @@ impl<T> EventQueue<T> {
         self.read_index == self.events.len()
     }
 
+    /// Reserve room for more events before the audio callback starts.
+    pub fn reserve(&mut self, additional: usize) {
+        self.events.reserve(additional);
+    }
+
     /// Insert one event. An event in the past is rejected.
     pub fn push(&mut self, at: u64, data: T) -> Result<u64, EngineError> {
         if at < self.read_sample {

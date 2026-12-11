@@ -396,7 +396,7 @@
         {
           "name": "Play / Stop / Record",
           "status": "done",
-          "progress": "live session"
+          "progress": "live session + stop epoch"
         },
         {
           "name": "Tempo / time sig",
@@ -411,7 +411,7 @@
         {
           "name": "Loop points",
           "status": "done",
-          "progress": "wrap + re-arm"
+          "progress": "loop-relative re-arm"
         },
         {
           "name": "Project save/load",

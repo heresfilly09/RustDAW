@@ -128,10 +128,25 @@ impl Metronome {
     /// The range is inclusive at `from` and exclusive at `to`. A disabled
     /// metronome returns an empty list.
     pub fn clicks(&self, time_sig: &TimeSigMap, from: Tick, to: Tick) -> Vec<Click> {
-        if !self.enabled || to <= from {
-            return Vec::new();
-        }
         let mut clicks = Vec::new();
+        self.for_each_click(time_sig, from, to, |click| clicks.push(click));
+        clicks
+    }
+
+    /// Visit the clicks in `from..to` without allocating.
+    ///
+    /// The audio callback uses this path. The changes are already sorted by
+    /// tick, so the visits are in tick order.
+    pub fn for_each_click(
+        &self,
+        time_sig: &TimeSigMap,
+        from: Tick,
+        to: Tick,
+        mut visit: impl FnMut(Click),
+    ) {
+        if !self.enabled || to <= from {
+            return;
+        }
         let changes = time_sig.changes();
         for (index, change) in changes.iter().enumerate() {
             let signature = change.signature;
@@ -156,7 +171,7 @@ impl Metronome {
             let mut tick = change.tick + beat * step;
             while tick < segment_end && tick < to {
                 if tick >= from {
-                    clicks.push(Click {
+                    visit(Click {
                         tick,
                         accent: beat.rem_euclid(i64::from(signature.numerator())) == 0,
                     });
@@ -165,8 +180,6 @@ impl Metronome {
                 tick += step;
             }
         }
-        clicks.sort_by_key(|click| click.tick);
-        clicks
     }
 
     /// Count-in clicks that lead into `start_tick`. They lie before

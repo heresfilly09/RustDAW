@@ -31,8 +31,9 @@ use rustdaw_sequencer::BAR_TICKS;
 /// Instruments that the demo can install on channel 0.
 const INSTRUMENTS: [&str; 5] = ["sine", "synth", "sampler", "drums", "fm"];
 
-/// Play time when `--seconds` is absent.
-const DEFAULT_SECONDS: f32 = 8.0;
+/// Play time when `--seconds` is absent. Twelve seconds crosses the default
+/// four-bar loop once at 120 BPM, so the loop re-arm is audible.
+const DEFAULT_SECONDS: f32 = 12.0;
 
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;

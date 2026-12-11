@@ -13,13 +13,12 @@
 //!
 //! See `docs/re-notes/11-transport-project.md` sections 1, 3 and 4.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind};
 use rustdaw_playlist::TimeSigMap;
 use rustdaw_sequencer::pattern::{Arrangement, PatternBank};
-use rustdaw_sequencer::playback::PlaybackScheduler;
 use rustdaw_sequencer::tempo::TempoMap;
 use rustdaw_sequencer::{Tick, BAR_TICKS};
 
@@ -34,34 +33,51 @@ const STATE_PLAYING: u8 = 1;
 #[derive(Clone, Debug)]
 pub struct SessionHandle {
     state: Arc<AtomicU8>,
+    stop_epoch: Arc<AtomicU64>,
 }
 
 impl SessionHandle {
     /// Ask the session to play.
     pub fn play(&self) {
-        self.state.store(STATE_PLAYING, Ordering::Relaxed);
+        self.state.store(STATE_PLAYING, Ordering::Release);
     }
 
     /// Ask the session to stop at its launch tick.
     pub fn stop(&self) {
-        self.state.store(STATE_STOPPED, Ordering::Relaxed);
+        self.stop_epoch.fetch_add(1, Ordering::AcqRel);
+        self.state.store(STATE_STOPPED, Ordering::Release);
     }
 
     /// True when the last request was play.
     pub fn is_playing(&self) -> bool {
-        self.state.load(Ordering::Relaxed) == STATE_PLAYING
+        self.state.load(Ordering::Acquire) == STATE_PLAYING
     }
+}
+
+/// One note copied from the arrangement before the callback starts.
+#[derive(Clone, Copy, Debug)]
+struct SessionNote {
+    tick: Tick,
+    length: Tick,
+    track: u32,
+    pattern: u32,
+    key: u8,
+    velocity: u8,
+    pan: i8,
+    pitch: f32,
+    slide: bool,
+    porta: bool,
 }
 
 /// One engine, transport and metronome for live playback.
 pub struct PlaybackSession {
     engine: Engine,
-    scheduler: PlaybackScheduler,
     transport: Transport,
     click: ClickVoice,
-    bank: PatternBank,
-    arrangement: Arrangement,
+    notes: Vec<SessionNote>,
     state: Arc<AtomicU8>,
+    stop_epoch: Arc<AtomicU64>,
+    seen_stop: u64,
     running: bool,
     pass: u64,
     next_note_id: u64,
@@ -84,14 +100,8 @@ impl PlaybackSession {
             .map(|point| point.bpm)
             .unwrap_or(120.0);
         let mut transport = Transport::new(config.sample_rate, bpm)?;
-        transport.set_tempo_map(tempo.clone());
+        transport.set_tempo_map(tempo);
         transport.set_time_signature_map(TimeSigMap::default());
-        let scheduler = PlaybackScheduler::new(config.sample_rate, tempo)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        engine
-            .start_routing()
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        let latency = u64::from(engine.latency());
         let end_tick = arrangement
             .clips()
             .iter()
@@ -99,15 +109,37 @@ impl PlaybackSession {
             .max()
             .unwrap_or(4 * BAR_TICKS)
             .max(1);
+        let notes: Vec<SessionNote> = arrangement
+            .events(&bank, 0, end_tick)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?
+            .into_iter()
+            .map(|event| SessionNote {
+                tick: event.tick,
+                length: event.length,
+                track: event.track,
+                pattern: event.pattern,
+                key: event.key,
+                velocity: event.velocity,
+                pan: event.pan,
+                pitch: event.pitch,
+                slide: event.slide,
+                porta: event.porta,
+            })
+            .collect();
+        engine
+            .start_routing()
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        engine.reserve_notes(notes.len().saturating_mul(2).saturating_add(64));
+        let latency = u64::from(engine.latency());
         let click = ClickVoice::new(config.sample_rate)?;
         Ok(Self {
             engine,
-            scheduler,
             transport,
             click,
-            bank,
-            arrangement,
+            notes,
             state: Arc::new(AtomicU8::new(STATE_STOPPED)),
+            stop_epoch: Arc::new(AtomicU64::new(0)),
+            seen_stop: 0,
             running: false,
             pass: 0,
             next_note_id: 1,
@@ -120,6 +152,7 @@ impl PlaybackSession {
     pub fn handle(&self) -> SessionHandle {
         SessionHandle {
             state: Arc::clone(&self.state),
+            stop_epoch: Arc::clone(&self.stop_epoch),
         }
     }
 
@@ -156,12 +189,17 @@ impl PlaybackSession {
     /// Render one device block. The callback calls this on the audio thread.
     pub fn render(&mut self, output: &mut AudioBlock) -> Result<(), ProjectError> {
         output.clear();
-        let wanted = self.state.load(Ordering::Relaxed) == STATE_PLAYING;
+        let stop_epoch = self.stop_epoch.load(Ordering::Acquire);
+        if stop_epoch != self.seen_stop {
+            self.seen_stop = stop_epoch;
+            if self.running {
+                self.stop_now();
+            }
+        }
+        let wanted = self.state.load(Ordering::Acquire) == STATE_PLAYING;
         if !wanted {
             if self.running {
-                self.running = false;
-                self.transport.stop();
-                self.reset_engine();
+                self.stop_now();
             }
             return Ok(());
         }
@@ -180,6 +218,12 @@ impl PlaybackSession {
         Ok(())
     }
 
+    fn stop_now(&mut self) {
+        self.running = false;
+        self.transport.stop();
+        self.reset_engine();
+    }
+
     fn start(&mut self) -> Result<(), ProjectError> {
         self.running = true;
         if self.transport.loop_points().is_enabled()
@@ -194,11 +238,11 @@ impl PlaybackSession {
         if self.transport.loop_points().is_enabled() {
             let loop_end = self.transport.loop_points().end();
             let start = self.transport.position_tick();
-            self.schedule_range(start, loop_end, 0)?;
+            self.schedule_range(start, loop_end, 0, None)?;
             self.schedule_pass(1)?;
         } else {
             let start = self.transport.position_tick();
-            self.schedule_range(start, self.end_tick.max(start + 1), 0)?;
+            self.schedule_range(start, self.end_tick.max(start + 1), 0, None)?;
         }
         Ok(())
     }
@@ -225,39 +269,71 @@ impl PlaybackSession {
             .ok()
             .and_then(|pass| pass.checked_mul(self.transport.loop_points().length()))
             .ok_or_else(|| ProjectError::Transport("loop pass is too long".to_string()))?;
-        self.schedule_range(start, end, offset)
+        let loop_start_sample = self.transport.sample_at_tick(start);
+        let loop_length_sample = self
+            .transport
+            .sample_at_tick(end)
+            .saturating_sub(loop_start_sample);
+        let pass_start = loop_start_sample.saturating_add(pass.saturating_mul(loop_length_sample));
+        self.schedule_range(start, end, offset, Some((pass_start, loop_start_sample)))
     }
 
-    fn schedule_range(&mut self, start: Tick, end: Tick, offset: Tick) -> Result<(), ProjectError> {
+    /// Schedule notes whose start lies in `start..end`. A loop pass uses the
+    /// sample distance from the loop start and repeats that distance, so a
+    /// tempo change after the loop cannot stretch a later pass.
+    fn schedule_range(
+        &mut self,
+        start: Tick,
+        end: Tick,
+        offset: Tick,
+        relative: Option<(u64, u64)>,
+    ) -> Result<(), ProjectError> {
         if end <= start {
             return Ok(());
         }
-        let events = self
-            .arrangement
-            .events(&self.bank, start, end)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        for event in events {
-            let content_end = event.tick.saturating_add(event.length).min(end);
-            let on_tick = event.tick.saturating_add(offset);
-            let off_tick = content_end.saturating_add(offset);
-            let on_sample = self.scheduler.sample_at(on_tick);
-            let off_sample = self.scheduler.sample_at(off_tick).max(on_sample + 1);
-            let note = NoteEvent {
+        for note in self
+            .notes
+            .iter()
+            .filter(|note| note.tick >= start && note.tick < end)
+        {
+            let content_end = note.tick.saturating_add(note.length).min(end);
+            let on_tick = note.tick.saturating_add(offset);
+            let (on_sample, off_sample) = match relative {
+                Some((pass_start, loop_start)) => {
+                    let on = pass_start
+                        + self
+                            .transport
+                            .sample_at_tick(note.tick)
+                            .saturating_sub(loop_start);
+                    let off = pass_start
+                        + self
+                            .transport
+                            .sample_at_tick(content_end)
+                            .saturating_sub(loop_start);
+                    (on, off.max(on + 1))
+                }
+                None => {
+                    let on = self.transport.sample_at_tick(on_tick);
+                    let off = self.transport.sample_at_tick(content_end);
+                    (on, off.max(on + 1))
+                }
+            };
+            let event = NoteEvent {
                 kind: NoteEventKind::On,
                 tick: on_tick,
-                track: event.track,
-                pattern: event.pattern,
-                key: event.key,
-                velocity: event.velocity,
-                pan: event.pan,
-                pitch: event.pitch,
-                slide: event.slide,
-                porta: event.porta,
+                track: note.track,
+                pattern: note.pattern,
+                key: note.key,
+                velocity: note.velocity,
+                pan: note.pan,
+                pitch: note.pitch,
+                slide: note.slide,
+                porta: note.porta,
                 note_id: self.next_note_id,
             };
             self.next_note_id = self.next_note_id.saturating_add(1);
             self.engine
-                .schedule_note(on_sample, note)
+                .schedule_note(on_sample, event)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
             self.engine
                 .schedule_note(
@@ -265,7 +341,7 @@ impl PlaybackSession {
                     NoteEvent {
                         kind: NoteEventKind::Off,
                         velocity: 0,
-                        ..note
+                        ..event
                     },
                 )
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
@@ -301,24 +377,22 @@ impl PlaybackSession {
         }
         let from_tick = from.floor() as Tick;
         let to_tick = to.ceil() as Tick;
-        let seconds_per_tick = self.transport.seconds_per_tick_at(from);
-        let clicks =
-            self.transport
-                .metronome()
-                .clicks(self.transport.time_signature(), from_tick, to_tick);
-        for click in clicks {
+        let transport = &self.transport;
+        let metronome = *transport.metronome();
+        let time_sig = transport.time_signature();
+        let seconds_per_tick = transport.seconds_per_tick_at(from);
+        let rate = f64::from(transport.sample_rate());
+        let latency = self.latency as i64;
+        let click_voice = &mut self.click;
+        metronome.for_each_click(time_sig, from_tick, to_tick, |click| {
             let offset = base as i64
-                + ((click.tick as f64 - from)
-                    * seconds_per_tick
-                    * f64::from(self.transport.sample_rate()))
-                .round() as i64
-                + self.latency as i64;
+                + ((click.tick as f64 - from) * seconds_per_tick * rate).round() as i64
+                + latency;
             if offset < 0 {
-                continue;
+                return;
             }
-            let gain = self.transport.metronome().gain(click.accent);
-            self.click.queue(click, offset as usize, gain);
-        }
+            click_voice.queue(click, offset as usize, metronome.gain(click.accent));
+        });
     }
 }
 
@@ -338,6 +412,10 @@ mod tests {
     }
 
     fn make_session(with_note: bool) -> PlaybackSession {
+        make_session_with_tempo(with_note, TempoMap::new(120.0).unwrap())
+    }
+
+    fn make_session_with_tempo(with_note: bool, tempo: TempoMap) -> PlaybackSession {
         let mut lanes = LaneSet::new(1, FRAMES).unwrap();
         let mut lane = Lane::new("silent", 1, FRAMES).unwrap();
         lane.add(Constant::new(0.0)).unwrap();
@@ -359,7 +437,7 @@ mod tests {
                 .add_clip(Clip::new(id, 0, 0, 48, 0).unwrap())
                 .unwrap();
         }
-        PlaybackSession::new(engine, bank, arrangement, TempoMap::new(120.0).unwrap()).unwrap()
+        PlaybackSession::new(engine, bank, arrangement, tempo).unwrap()
     }
 
     fn peak(block: &AudioBlock) -> f32 {
@@ -430,6 +508,44 @@ mod tests {
         }
         assert!(late > 0.01, "the second loop pass was silent");
         assert!(session.pass >= 1);
+    }
+
+    #[test]
+    fn stop_then_play_between_blocks_returns_to_launch() {
+        let mut session = make_session(true);
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        for _ in 0..20 {
+            session.render(&mut block).unwrap();
+        }
+        assert!(session.transport().position_tick() > 5);
+        assert_eq!(peak(&block), 0.0);
+
+        handle.stop();
+        handle.play();
+        session.render(&mut block).unwrap();
+        assert!(session.transport().position_tick() < 5);
+        assert!(peak(&block) > 0.01);
+    }
+
+    #[test]
+    fn a_tempo_change_after_the_loop_does_not_stretch_later_passes() {
+        let mut tempo = TempoMap::new(120.0).unwrap();
+        tempo.add(96, 60.0).unwrap();
+        let mut session = make_session_with_tempo(true, tempo);
+        session.set_loop(0, 48).unwrap();
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        let mut late = 0.0_f32;
+        for index in 0..60 {
+            session.render(&mut block).unwrap();
+            if index >= 48 {
+                late = late.max(peak(&block));
+            }
+        }
+        assert!(late > 0.01, "a later loop pass was silent");
     }
 
     #[test]
