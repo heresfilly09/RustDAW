@@ -124,8 +124,10 @@ The Rust model keeps the call shape, not the 119 Delphi slots:
 - `ProcessContext` carries rate, frames, start sample, transport state and
   tempo.
 - `Chain` owns one scratch block per stage, so a block moves through the chain
-  without a new allocation. A bypassed stage copies its input. An empty chain
-  passes the input through. Latency and tail are sums.
+  without a new allocation. A loaded `Vst3Instance` also sizes its two channel
+  pointer lists at load and fills them in place, so a prepared block does not
+  allocate. A bypassed stage copies its input. An empty chain passes the input
+  through. Latency and tail are sums.
 - `set_active` models `IComponent::setActive`; an inactive chain returns
   `PluginError::NotActive`.
 - Shape errors are `PluginError::ShapeMismatch`; a bad stage index is
@@ -377,7 +379,9 @@ the trait default: the component's `getState` and `setState` are not wired yet
 
 ## 9. Real module loading
 
-`vst3.rs` is the only unsafe module. It loads a module with `libloading` (which
+`vst3.rs` holds every vtable call. `scan.rs::probe_module` has one small
+unsafe block for the export table; the rest of the crate is safe. It opens a
+module with `libloading` (which
 calls `LoadLibraryW` and `GetProcAddress` on Windows) and drives the published
 VST3 ABI. The layouts and interface ids come from the VST3 SDK headers
 `ivstcomponent.h`, `ivstaudioprocessor.h`, `ivsthostapplication.h` and
@@ -410,13 +414,21 @@ pointers and `processContext`. The Rust struct matches that order.
 The wrappers in `vst3.rs` own one reference each and call `release` on drop.
 `Vst3Instance` declares the processor, component, factory and library in that
 order, so the module unloads last. Every pointer comes from one module call
-and is checked for null.
+and is checked for null. A successful `initialize` sets a flag on the
+component, so its drop calls `terminate` exactly once, including when a later
+load step fails. The input and output arrangements must have the same channel
+count; the host rejects a mismatch with a message that names both counts.
+
+`ProcessData` and its neighbors have compile-time size asserts (80, 24, 24 and
+116 bytes), so a field change fails the build instead of drifting from the
+SDK.
 
 Limits: no edit controller, no parameter changes, no process context, no
 `getState` or `setState`, and one bus pair only. A module that needs a
-controller before `setActive` can fail. The error is `PluginError::Ffi` or
-`PluginError::Module`, with the failing call and result code where the call
-returns one.
+controller before `setActive` can fail. CLAP modules are probed only; CLAP
+processing still belongs to the model in section 3. The error is
+`PluginError::Ffi` or `PluginError::Module`, with the failing call and result
+code where the call returns one.
 
 Tests use a mock module built by `build.rs` from
 `tests/fixture/mock_plugin.rs`. It is a real DLL with a factory, a component
@@ -452,7 +464,8 @@ trait.
 - a scan that marks a real module as a VST3 plugin;
 - loading the mock module, two-channel gain flow, latency, shape refusal and
   `prepare`;
-- a chain that runs a loaded module.
+- a chain that runs a loaded module;
+- a steady block through a loaded module with no allocation.
 
 ## 11. Open questions
 

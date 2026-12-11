@@ -76,6 +76,12 @@ struct ProcessData {
     process_context: *mut c_void,
 }
 
+// Compile-time guards for the ABI layouts this mock implements.
+const _: () = assert!(std::mem::size_of::<PClassInfo>() == 116);
+const _: () = assert!(std::mem::size_of::<ProcessSetup>() == 24);
+const _: () = assert!(std::mem::size_of::<AudioBusBuffers>() == 24);
+const _: () = assert!(std::mem::size_of::<ProcessData>() == 80);
+
 type QueryInterface = unsafe extern "system" fn(*mut c_void, *const u8, *mut *mut c_void) -> i32;
 type AddRef = unsafe extern "system" fn(*mut c_void) -> u32;
 type Release = unsafe extern "system" fn(*mut c_void) -> u32;

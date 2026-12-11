@@ -21,6 +21,7 @@
 //! controller, send parameter changes or save plugin state. Those layers come
 //! later; see section 11.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::Path;
 use std::ptr::NonNull;
@@ -115,6 +116,13 @@ struct ProcessData {
     output_events: *mut c_void,
     process_context: *mut c_void,
 }
+
+// Compile-time guards against layout drift. The sizes follow the Win64 SDK
+// ABI; a field change that breaks one fails the build.
+const _: () = assert!(std::mem::size_of::<PClassInfo>() == 116);
+const _: () = assert!(std::mem::size_of::<ProcessSetup>() == 24);
+const _: () = assert!(std::mem::size_of::<AudioBusBuffers>() == 24);
+const _: () = assert!(std::mem::size_of::<ProcessData>() == 80);
 
 impl ProcessData {
     fn new(inputs: *mut AudioBusBuffers, outputs: *mut AudioBusBuffers, frames: usize) -> Self {
@@ -292,6 +300,9 @@ impl Drop for Factory {
 
 struct Component {
     raw: NonNull<c_void>,
+    /// Set after a successful `initialize`, so `terminate` runs exactly once
+    /// and only for an initialized component.
+    initialized: Cell<bool>,
 }
 
 impl Component {
@@ -300,7 +311,10 @@ impl Component {
     /// `raw` must be a live `IComponent`.
     unsafe fn from_raw(raw: *mut c_void) -> Result<Self, PluginError> {
         NonNull::new(raw)
-            .map(|raw| Self { raw })
+            .map(|raw| Self {
+                raw,
+                initialized: Cell::new(false),
+            })
             .ok_or_else(|| PluginError::Ffi("component is null".into()))
     }
 
@@ -311,6 +325,7 @@ impl Component {
         // application object.
         let result = unsafe { ((*table).initialize)(object, host) };
         if result == K_RESULT_OK {
+            self.initialized.set(true);
             Ok(())
         } else {
             Err(PluginError::Ffi(format!("initialize returned {result}")))
@@ -361,6 +376,9 @@ impl Component {
 
 impl Drop for Component {
     fn drop(&mut self) {
+        if self.initialized.get() {
+            self.terminate();
+        }
         // SAFETY: the component holds one reference.
         unsafe { release(self.raw.as_ptr()) };
     }
@@ -380,13 +398,12 @@ impl Processor {
             .ok_or_else(|| PluginError::Ffi("audio processor is null".into()))
     }
 
-    fn set_bus_arrangements(&self, arrangement: u64) -> Result<(), PluginError> {
+    fn set_bus_arrangements(&self, input: u64, output: u64) -> Result<(), PluginError> {
         let object = self.raw.as_ptr();
         let table = unsafe { vtbl::<ProcessorVtbl>(object) };
         // SAFETY: `object` is a live processor and the two arrays hold one
         // element each.
-        let result =
-            unsafe { ((*table).set_bus_arrangements)(object, &arrangement, 1, &arrangement, 1) };
+        let result = unsafe { ((*table).set_bus_arrangements)(object, &input, 1, &output, 1) };
         if result == K_RESULT_OK || result == K_RESULT_FALSE {
             Ok(())
         } else {
@@ -530,7 +547,7 @@ unsafe extern "system" fn host_query_interface(
     } else {
         // SAFETY: `out` was checked above.
         unsafe { *out = std::ptr::null_mut() };
-        K_RESULT_FALSE
+        -1
     }
 }
 
@@ -586,6 +603,10 @@ pub struct Vst3Instance {
     latency: u32,
     tail: u32,
     active: bool,
+    /// Per-channel pointer lists, sized once at load. A block fills them in
+    /// place, so the audio path does not allocate.
+    input_ptrs: Vec<*mut f32>,
+    output_ptrs: Vec<*mut f32>,
 }
 
 impl Vst3Instance {
@@ -639,15 +660,17 @@ impl Vst3Instance {
                 class.name
             )));
         }
-        let arrangement = processor.bus_arrangement(0)?;
-        let channels = arrangement.count_ones() as usize;
-        if channels == 0 || channels > MAX_CHANNELS {
+        let input_arrangement = processor.bus_arrangement(0)?;
+        let output_arrangement = processor.bus_arrangement(1)?;
+        let channels = input_arrangement.count_ones() as usize;
+        let output_channels = output_arrangement.count_ones() as usize;
+        if channels == 0 || channels > MAX_CHANNELS || channels != output_channels {
             return Err(PluginError::Ffi(format!(
-                "`{}` has {channels} input channels",
+                "`{}` has {channels} input and {output_channels} output channels; the host needs equal counts",
                 class.name
             )));
         }
-        processor.set_bus_arrangements(arrangement)?;
+        processor.set_bus_arrangements(input_arrangement, output_arrangement)?;
         processor.setup(sample_rate, max_frames)?;
         component.set_active(true)?;
         processor.set_processing(true)?;
@@ -665,6 +688,8 @@ impl Vst3Instance {
             latency,
             tail,
             active: true,
+            input_ptrs: vec![std::ptr::null_mut(); channels],
+            output_ptrs: vec![std::ptr::null_mut(); channels],
         })
     }
 
@@ -718,6 +743,7 @@ impl Vst3Instance {
         self.sample_rate = sample_rate;
         self.max_frames = max_frames;
         self.latency = self.processor.latency();
+        self.tail = self.processor.tail();
         Ok(())
     }
 
@@ -735,12 +761,20 @@ impl Vst3Instance {
         if !self.active {
             return Err(PluginError::NotActive);
         }
-        if input.channels() != self.channels || output.channels() != self.channels {
+        if input.channels() != self.channels {
             return Err(PluginError::ShapeMismatch {
                 expected_channels: self.channels,
                 expected_frames: input.frames(),
                 actual_channels: input.channels(),
                 actual_frames: input.frames(),
+            });
+        }
+        if output.channels() != self.channels {
+            return Err(PluginError::ShapeMismatch {
+                expected_channels: self.channels,
+                expected_frames: output.frames(),
+                actual_channels: output.channels(),
+                actual_frames: output.frames(),
             });
         }
         if input.frames() != output.frames() {
@@ -765,21 +799,20 @@ impl Vst3Instance {
             )));
         }
 
-        let mut input_ptrs: Vec<*mut f32> = (0..self.channels)
-            .map(|channel| input.channel(channel).as_ptr().cast_mut())
-            .collect();
-        let mut output_ptrs: Vec<*mut f32> = (0..self.channels)
-            .map(|channel| output.channel_mut(channel).as_mut_ptr())
-            .collect();
+        // Fill the pre-sized pointer lists in place; no allocation here.
+        for channel in 0..self.channels {
+            self.input_ptrs[channel] = input.channel(channel).as_ptr().cast_mut();
+            self.output_ptrs[channel] = output.channel_mut(channel).as_mut_ptr();
+        }
         let mut input_bus = AudioBusBuffers {
             num_channels: self.channels as i32,
             silence_flags: 0,
-            channel_buffers32: input_ptrs.as_mut_ptr(),
+            channel_buffers32: self.input_ptrs.as_mut_ptr(),
         };
         let mut output_bus = AudioBusBuffers {
             num_channels: self.channels as i32,
             silence_flags: 0,
-            channel_buffers32: output_ptrs.as_mut_ptr(),
+            channel_buffers32: self.output_ptrs.as_mut_ptr(),
         };
         let mut data = ProcessData::new(&mut input_bus, &mut output_bus, frames);
         self.processor.process(&mut data)
@@ -792,8 +825,8 @@ impl Drop for Vst3Instance {
             let _ = self.processor.set_processing(false);
             let _ = self.component.set_active(false);
         }
-        self.component.terminate();
-        // Fields drop next: processor, component, factory, library.
+        // Fields drop next: processor, component (which terminates), factory,
+        // library.
     }
 }
 
