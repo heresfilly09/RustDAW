@@ -147,7 +147,8 @@
         },
         {
           "name": "Channel strip",
-          "status": "not_started"
+          "status": "done",
+          "progress": "gain/pan/mute/solo"
         },
         {
           "name": "Insert effect slots",

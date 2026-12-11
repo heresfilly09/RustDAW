@@ -10,6 +10,7 @@
 pub mod buffer;
 pub mod callback_tables;
 pub mod chan_sample;
+pub mod channel;
 pub mod inserts;
 pub mod layout;
 pub mod records;
@@ -28,6 +29,7 @@ pub use chan_sample::{
     ChanWavSampleClass, SampleSends, CHAN_SEND_BASE, CHAN_SEND_COUNT, CHAN_SEND_END,
     CHAN_SEND_STRIDE, CHAN_WAV_SAMPLE_CLASS, CHAN_WAV_SAMPLE_CLASS_REF, CHAN_WAV_SAMPLE_SIZE,
 };
+pub use channel::{ChannelError, ChannelStrip, MAX_GAIN_DB, MIN_GAIN_DB};
 pub use inserts::{
     InsertChain, InsertEffect, InsertError, InsertSlot, InsertedInstrument, MAX_INSERTS,
 };

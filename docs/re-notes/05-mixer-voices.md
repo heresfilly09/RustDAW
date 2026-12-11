@@ -1560,3 +1560,18 @@ Dumps:
 | `dumps/mixvoice-callback-tables.disasm.txt` | bucket-3 callbacks 0x279530/0x279E90/0x2799F0/0x27A330/0x27BC70/0x27C8B0/0x27C2A0/0x27CEB0, the window and sample passes (0x279230/0x279290 mono, 0x2796F0/0x279750 stereo, 0x27B800/0x27BAF0 second table), the 0x27EB90 table writers and callback calls, 0x27F790, and the 0x120/0x128 constants |
 | `dumps/mixvoice-format1-trace.txt` | command-line render: an AudioClip voice with a 2-channel format-1 source set `+0x48 = 3`, called 0x27EB90 at 0x926C26, returned to 0x926C2B, and ran 0x27E3F0 (200 hits, the body hook cap) |
 | `dumps/mixvoice-bucket3-helpers-trace.txt` | command-line render: the bucket-3 slots resolve to `dsp_ippv2_x64.dll` exports `ippsSin_64f_A50` (`+0x1056310`) and `ippsThreshold_LT_64f_I` (`+0xC22A10`); 2,332 logged calls each |
+
+## 8. Channel strip
+
+`TChannel` is the reference channel class: 1944 bytes, 54 virtual slots, unit
+`Channels`, parent `TChanPlugin`; `TPublicChannel` is 2216 bytes with the same
+slot count. The recovered published-field literals name `volume`, `pan`,
+`mute` and `solo`. Their exact byte offsets are not recovered, so the Rust
+`ChannelStrip` is a behaviour model, not a memory image.
+
+The strip runs its `InsertChain` first, then applies a balance pan, the linear
+fader and mute/solo gating. Center pan keeps both channels at unity; hard left
+or right removes the opposite channel. A strip is audible when it is not muted
+and either no strip is soloed or it is soloed. The mixer owns the `any_solo`
+flag. The tests cover center and hard pan, +6 dB gain, mute, solo, checked
+ranges, insert latency and a lane render.
