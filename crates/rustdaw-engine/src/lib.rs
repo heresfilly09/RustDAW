@@ -109,6 +109,8 @@ pub enum EngineError {
         /// Current sample.
         now: u64,
     },
+    /// A hosted processor returned an error.
+    Processor(String),
 }
 
 impl fmt::Display for EngineError {
@@ -156,6 +158,7 @@ impl fmt::Display for EngineError {
             Self::InvalidEventTime { at, now } => {
                 write!(f, "event at sample {at} is older than {now}")
             }
+            Self::Processor(message) => write!(f, "processor error: {message}"),
         }
     }
 }

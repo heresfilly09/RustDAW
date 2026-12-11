@@ -84,7 +84,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
 | VST3 plugin scanning | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `scan.rs`: probes `GetPluginFactory`, `VST3PluginMain`, `clap_entry`; VST3 bundles resolve inner module |
-| VST3 audio processing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `process.rs`: `PluginProcessor` for `Vst3Instance`, planar f32 blocks via `libloading` FFI |
+| VST3 audio processing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | live insert | `process.rs`: `PluginProcessor` and engine `Processor` for `Vst3Instance`, planar f32 blocks via `libloading` FFI; mixer `InsertEffect::external` hosts it in a channel insert |
 | CLAP plugin support | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `clap.rs`: probes `clap_entry`, `PluginInfo` carries result |
 | Plugin parameter automation | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `param.rs`: parameter queuing into `HostedPlugin` processor |
 | Plugin state save/restore | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `state.rs`: preset management model |
@@ -170,7 +170,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
 | Real CPAL output | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `sine_device` opens the default F32 output and renders a real sine note through `Engine::open_device`; the callback adapter re-blocks engine 512-frame blocks into the device buffer size (WASAPI delivered 480 frames) |
-| Real VST3 module | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Surge XT Effects 1.3.4 loads from the standard VST3 folder through `libloading`, drives its main stereo bus and processes a non-silent buffer (peak 0.2187). The loader uses the Windows COM interface-id order and deactivates auxiliary buses; the minimal fixture DLL remains the fallback test |
+| Real VST3 module | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Surge XT Effects 1.3.4 loads from the standard VST3 folder through `libloading`, drives its main stereo bus and processes a non-silent buffer. A live test puts it in a channel insert after the sine instrument and reaches the CPAL callback at peak 0.2921 with 0 errors. The loader uses the Windows COM interface-id order and deactivates auxiliary buses; the minimal fixture DLL remains the fallback test |
 | MIDI device input | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | loopMIDI 1.0.16.27 port `RustDAW Test` is discovered and opened by `midir`; a real note-on/off sent through the same port reaches `PlaybackSession` and renders at peak 0.1575, then stops. Issue [#4](https://github.com/heresfilly09/RustDAW/issues/4) verified and closed |
 | Take WAV writer | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `Take::write_wav` writes 16/24/32-bit and float files through `hound`; a recorded 440 Hz sine is written and decoded back in the test |
 | Project bincode save/load | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `Project::to_binary`/`from_binary` round-trip the v2 document plus send levels, master/limiter settings and plugin references with state; a file save/load test checks the full document |

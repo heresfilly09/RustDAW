@@ -46,6 +46,8 @@ pub enum InsertEffect {
     Distortion(Box<Distortion>),
     /// Partitioned convolution reverb.
     Convolution(Box<ConvolutionReverb>),
+    /// A processor supplied by another crate, such as a hosted VST3.
+    External(Box<dyn Processor>),
 }
 
 impl InsertEffect {
@@ -99,6 +101,11 @@ impl InsertEffect {
         Self::Convolution(Box::new(effect))
     }
 
+    /// Wrap a processor from another crate, such as a hosted VST3.
+    pub fn external(processor: impl Processor + 'static) -> Self {
+        Self::External(Box::new(processor))
+    }
+
     /// Clear delay, reverb and filter state without removing the effect.
     pub fn reset(&mut self) {
         match self {
@@ -112,11 +119,12 @@ impl InsertEffect {
             Self::Phaser(effect) => effect.reset(),
             Self::Distortion(effect) => effect.reset(),
             Self::Convolution(effect) => effect.reset(),
+            Self::External(_) => {}
         }
     }
 
     /// Short effect kind.
-    pub const fn kind(&self) -> &'static str {
+    pub fn kind(&self) -> &str {
         match self {
             Self::Eq(_) => "eq",
             Self::Compressor(_) => "compressor",
@@ -128,6 +136,7 @@ impl InsertEffect {
             Self::Phaser(_) => "phaser",
             Self::Distortion(_) => "distortion",
             Self::Convolution(_) => "convolution-reverb",
+            Self::External(processor) => processor.name(),
         }
     }
 }
@@ -150,6 +159,7 @@ impl Processor for InsertEffect {
             Self::Phaser(effect) => effect.process(context, inputs, output),
             Self::Distortion(effect) => effect.process(context, inputs, output),
             Self::Convolution(effect) => effect.process(context, inputs, output),
+            Self::External(processor) => processor.process(context, inputs, output),
         }
     }
 
@@ -165,6 +175,7 @@ impl Processor for InsertEffect {
             Self::Phaser(effect) => effect.latency(),
             Self::Distortion(effect) => effect.latency(),
             Self::Convolution(effect) => effect.latency(),
+            Self::External(processor) => processor.latency(),
         }
     }
 

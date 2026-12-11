@@ -15,7 +15,8 @@
 //! `IComponent` and `IAudioProcessor`. The trait impl below joins it to the
 //! chain, so a loaded module and a safe test stage look the same to the host.
 
-use rustdaw_engine::AudioBlock;
+use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
+use rustdaw_engine::{AudioBlock, EngineError};
 
 use crate::vst3::Vst3Instance;
 use crate::PluginError;
@@ -88,6 +89,39 @@ pub trait PluginProcessor {
         } else {
             Err(PluginError::BadState("plugin has no state".into()))
         }
+    }
+}
+
+impl Processor for Vst3Instance {
+    fn process(
+        &mut self,
+        context: &BlockContext,
+        inputs: Inputs<'_>,
+        output: &mut AudioBlock,
+    ) -> Result<(), EngineError> {
+        if inputs.len() != 1 {
+            return Err(EngineError::InputCount {
+                expected: 1,
+                actual: inputs.len(),
+            });
+        }
+        let context = ProcessContext {
+            sample_rate: context.sample_rate,
+            frames: context.frames,
+            start_sample: context.start_sample,
+            playing: true,
+            tempo: 120.0,
+        };
+        self.process_block(&context, &inputs[0], output)
+            .map_err(|error| EngineError::Processor(error.to_string()))
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency_samples()
+    }
+
+    fn name(&self) -> &str {
+        "vst3"
     }
 }
 

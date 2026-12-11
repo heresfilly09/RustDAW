@@ -10,6 +10,7 @@
 
 use core::f32::consts::TAU;
 use std::io::BufRead;
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,7 @@ use rustdaw_instruments::{
     Waveform,
 };
 use rustdaw_mixer::{InsertChain, InsertEffect as Effect, InsertedInstrument};
+use rustdaw_plugins::Vst3Instance;
 use rustdaw_project::{LiveMidiKind, MidiInputDevice, PlaybackSession, SessionHandle};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
@@ -38,7 +40,7 @@ const DEFAULT_SECONDS: f32 = 12.0;
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;
 
-const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --no-loop, --no-click, --list or --list-midi";
+const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --vst3-effect <path>, --no-loop, --no-click, --list or --list-midi";
 
 /// What the demo does for this run.
 #[derive(Debug)]
@@ -59,6 +61,7 @@ struct Options {
     loop_enabled: bool,
     click: bool,
     midi_port: Option<usize>,
+    vst3_effect: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -88,6 +91,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut loop_enabled = true;
     let mut click = true;
     let mut midi_port = None;
+    let mut vst3_effect = None;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -122,6 +126,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
                         .with_context(|| format!("--midi needs a port index, got {value}"))?,
                 );
             }
+            "--vst3-effect" => {
+                vst3_effect = Some(
+                    args.next()
+                        .context("--vst3-effect needs a VST3 bundle or module path")?,
+                );
+                if vst3_effect.as_deref() == Some("") {
+                    bail!("--vst3-effect needs a path");
+                }
+            }
             other => bail!("unknown argument {other}; {USAGE}"),
         }
     }
@@ -131,6 +144,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
         loop_enabled,
         click,
         midi_port,
+        vst3_effect,
     }))
 }
 
@@ -143,7 +157,7 @@ fn play(options: Options) -> Result<()> {
     lanes.add(lane)?;
     let mut engine = Engine::new(config, lanes, 1)?;
 
-    install(&mut engine, &name, &config)?;
+    install(&mut engine, &name, &config, options.vst3_effect.as_deref())?;
     let (bank, arrangement) = song()?;
     let mut session = PlaybackSession::new(engine, bank, arrangement, TempoMap::new(120.0)?)?;
     if options.loop_enabled {
@@ -232,29 +246,34 @@ fn run_commands(handle: &SessionHandle, duration: Duration) -> Result<()> {
     Ok(())
 }
 
-fn install(engine: &mut Engine, name: &str, config: &DeviceConfig) -> Result<()> {
+fn install(
+    engine: &mut Engine,
+    name: &str,
+    config: &DeviceConfig,
+    vst3_effect: Option<&str>,
+) -> Result<()> {
     let rate = config.sample_rate;
     match name {
         "sine" => {
             let mut instrument = SineInstrument::new(rate)?;
             instrument.set_gain(0.25);
-            let channel = channel_instrument(rate, config, instrument)?;
+            let channel = channel_instrument(rate, config, instrument, vst3_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "synth" => {
-            let channel = channel_instrument(rate, config, synth(rate)?)?;
+            let channel = channel_instrument(rate, config, synth(rate)?, vst3_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "sampler" => {
-            let channel = channel_instrument(rate, config, sampler(rate)?)?;
+            let channel = channel_instrument(rate, config, sampler(rate)?, vst3_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "drums" => {
-            let channel = channel_instrument(rate, config, drums(rate)?)?;
+            let channel = channel_instrument(rate, config, drums(rate)?, vst3_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "fm" => {
-            let channel = channel_instrument(rate, config, fm(rate)?)?;
+            let channel = channel_instrument(rate, config, fm(rate)?, vst3_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         other => bail!("unknown instrument {other}"),
@@ -267,12 +286,18 @@ fn channel_instrument(
     rate: u32,
     config: &DeviceConfig,
     instrument: impl rustdaw_engine::Instrument + 'static,
+    vst3_effect: Option<&str>,
 ) -> Result<InsertedInstrument> {
     let mut chain = InsertChain::new("channel 0", config.channels, config.block_frames)?;
     let mut eq = ParametricEq::new(rate)?;
     eq.set_gain(0, 3.0)?;
     chain.add(Effect::eq(eq))?;
     chain.add(Effect::limiter(Limiter::new(rate)?))?;
+    if let Some(path) = vst3_effect {
+        let effect = Vst3Instance::load_with(Path::new(path), f64::from(rate), config.block_frames)
+            .with_context(|| format!("cannot load VST3 effect {path}"))?;
+        chain.add(Effect::external(effect))?;
+    }
     Ok(InsertedInstrument::new(rate, instrument, chain)?)
 }
 
