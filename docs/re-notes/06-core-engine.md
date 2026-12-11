@@ -14,9 +14,14 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 | Buffer management | `TAudioBuffer` 88 B (7 slots), `TLFSharedRingBuffer` 112 B, mixer buffer geometry `+0x108`/`+0x110`/`+0x140` | `buffer.rs` | class sizes/slots confirmed; ring methods open |
 | Latency compensation | `Mixer.PDC`, latency strings, `TBaseDelayLine` 56 B, `TBasicDelay_32FS` 88 B | `latency.rs` | names and delay classes confirmed; PDC algorithm candidate |
 
+`engine.rs` joins the six layers. `Engine` owns a `LaneSet`, an `EventQueue`,
+`BufferPool`, `SampleClock` and the PDC. It applies scheduled lane gains at the
+block start, renders the lanes, aligns them and returns one block.
+`Engine::open_device` puts the same path behind the CPAL callback.
+
 ## 1. Audio device (CPAL)
 
-The reference has three mixer-thread classes in two output units:
+The reference has one mixer-thread base and three subclasses in two output units:
 
 | Class | Class ref | Size | Parent | Unit | Virtual override |
 |-------|-----------|------|--------|------|------------------|
@@ -34,7 +39,7 @@ The import table has `dsound.dll!DirectSoundEnumerateA`,
 
 `TMixerThread` slot 0xEAE530 does the common thread setup: it calls two gates
 (0x23A590 and 0x23A600), copies a global byte to `+0x50`, calls 0x1259E0, then
-creates a wait handle and calls its VMT slot with 2. The DS override calls this
+calls a global function pointer with 2. The DS override calls this
 base and jumps to the DirectSound loop at 0xEAD6D2. The ASIO override calls the
 base and enters the loop at 0x856FE6. The DWP override calls the base and
 0x84E340, then sets a global mode byte.
@@ -70,6 +75,10 @@ Each node writes one planar block; `AudioGraph::process` collects the input
 blocks, calls the processor and passes the last node to the output. `Gain`,
 `Sum` and `Constant` are the built-in nodes. `AudioGraph::latency` returns the
 longest path.
+
+`Engine` is the end-to-end path: it applies queued lane gains at the block
+start, renders the lane set, applies PDC and returns one block. `Graph` remains
+the single-chain builder; `LaneSet` is the parallel form.
 
 The reference has no recovered generic graph-node class. The Rust DAG is the
 clean shape for the documented voice topology.
@@ -124,9 +133,11 @@ processor chain. `LaneSet::render` splits the lanes over up to `workers` OS
 threads with `std::thread::scope`; each lane writes its own output block, and
 the main thread sums the lane blocks in lane order. The sum order is fixed, so
 one, two or four workers produce the same samples. The test checks this.
+`Engine::open_device` drives this path from the CPAL callback.
 
 This is a safe model of the reference split. It does not claim that the
-reference uses Rust threads or the same lane count.
+reference uses Rust threads or the same lane count. `LaneSet` starts a scoped
+worker set on every block; a persistent real-time pool is still open (section 8).
 
 ## 5. Buffer management
 
@@ -137,10 +148,11 @@ reference uses Rust threads or the same lane count.
 | `TAudioFileRenderer` | 0x84C458 | 80 | `Mixer.Rendering` | no virtual slots |
 
 `TAudioBuffer` slots start at 0x158B00, 0x4C5F50, 0x1589D0, 0x4C5F80, 0x4C6580,
-0x4C6690 and 0x4C6820. Slot 0x158B00 sets up fields and a short string, and
-writes byte `+0x88 = 8`. Slot 0x4C6820 walks a container (`+0x14` count) and
-dispatches on a byte at `+0x3C` with values 8 and 11. Slot 0x4C5F50 is a bare
-`ret`. The exact buffer methods are not named.
+0x4C6690 and 0x4C6820. Slot 0x158B00 sets up fields and a short string; the
+helper object returned by 0x4C7460 gets byte `+0x88 = 8`, but that field is not
+proven to be on `TAudioBuffer` itself. Slot 0x4C6820 walks a container (`+0x14`
+count) and dispatches on a byte at `+0x3C` with values 8 and 11. Slot 0x4C5F50
+is a bare `ret`. The exact buffer methods are not named.
 
 The mixer buffer geometry is already confirmed in `05-mixer-voices.md` 4.10:
 `+0x108` is the allocation pointer, `+0x110` the write ceiling, `+0x118` the
@@ -160,8 +172,8 @@ remain open.
 
 The reference names the feature in four places:
 
-- `Mixer.PDC` appears as a unit/class string, including
-  `MixerImplementation Mixer.PDC`.
+- `Mixer.PDC` appears as a string literal and a field name, including
+  `MixerImplementation Mixer.PDC`. It is not a recovered class or unit.
 - `Latency compensation`, `Bypass track latency compensation`,
   `Reset manual latency on all tracks` and `AutoPDCMenu`.
 - `dwprenderform.qualitybox.dimpdcdelaybox` is a render-form control.
@@ -177,6 +189,8 @@ The Rust model aligns parallel lanes to the longest lane latency:
 `LatencyCompensator` owns one `DelayLine` per lane. `DelayLine` is a planar ring
 with a fixed integer delay. A zero delay is a bypass. `LaneSet::latency`
 returns the longest processor chain, which is the value to feed to the plan.
+`LaneSet::enable_latency_compensation` puts the compensator on the output path,
+and `Engine::new` enables it. `Engine::latency` reports the aligned latency.
 
 The reference may compensate at a different point (track, mixer strip or
 render graph). The Rust point is the lane output, because that is the layer the
@@ -193,7 +207,8 @@ engine controls.
 - graph order, unknown input, shape rejection and latency;
 - event ordering, block boundaries, past-event rejection and clock;
 - lane chains, serial/parallel equality and lane latency;
-- PDC plan, delay-line block boundary and compensator construction.
+- PDC plan, delay-line block boundary and compensator construction;
+- engine block path: scheduled gain, clock, pooled block, PDC lock and aligned output.
 
 The device stream itself is not opened in tests. It needs a real output device;
 the build check and the config tests cover the safe part.
@@ -207,6 +222,12 @@ the build check and the config tests cover the safe part.
 4. The `TAudioBuffer` slot names and the `TLFSharedRingBuffer` contract.
 5. The PDC insertion point and the manual-latency field.
 6. The worker count and work split used by the reference mixer threads.
+7. The per-block `std::thread::scope` in `LaneSet`; a persistent worker pool is
+   required before the device callback is real-time safe.
+8. The fixed CPAL block size: a size mismatch currently returns silence. The
+   device callback has not been run against hardware.
+9. `EventQueue::drain_block` uses `split_off`; it is not allocation-free yet.
+10. `RingBuffer` is tested but is not on the device or lane path yet.
 
 ## 9. Verification
 

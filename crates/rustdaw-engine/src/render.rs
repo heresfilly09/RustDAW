@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use crate::buffer::AudioBlock;
 use crate::graph::{BlockContext, Processor};
+use crate::latency::LatencyCompensator;
 use crate::EngineError;
 
 /// One independent processor chain.
@@ -19,6 +20,7 @@ pub struct Lane {
     frames: usize,
     processors: Vec<Box<dyn Processor>>,
     stages: Vec<AudioBlock>,
+    gain: f32,
 }
 
 impl Lane {
@@ -35,7 +37,18 @@ impl Lane {
             frames,
             processors: Vec::new(),
             stages: Vec::new(),
+            gain: 1.0,
         })
+    }
+
+    /// Current lane gain.
+    pub const fn gain(&self) -> f32 {
+        self.gain
+    }
+
+    /// Set the lane gain applied after the chain.
+    pub fn set_gain(&mut self, gain: f32) {
+        self.gain = gain;
     }
 
     /// Lane name.
@@ -110,6 +123,9 @@ impl Lane {
             processors[index].process(context, &inputs, target)?;
         }
         output.copy_from(stages.last().expect("a lane has a stage"))?;
+        if self.gain != 1.0 {
+            output.scale(self.gain);
+        }
         Ok(())
     }
 
@@ -125,6 +141,8 @@ impl Lane {
 pub struct LaneSet {
     lanes: Vec<Lane>,
     outputs: Vec<AudioBlock>,
+    compensated: Vec<AudioBlock>,
+    pdc: Option<LatencyCompensator>,
     channels: usize,
     frames: usize,
 }
@@ -136,6 +154,8 @@ impl LaneSet {
         Ok(Self {
             lanes: Vec::new(),
             outputs: Vec::new(),
+            compensated: Vec::new(),
+            pdc: None,
             channels,
             frames,
         })
@@ -158,6 +178,9 @@ impl LaneSet {
 
     /// Add a lane with the set's block shape and at least one processor.
     pub fn add(&mut self, lane: Lane) -> Result<usize, EngineError> {
+        if self.pdc.is_some() {
+            return Err(EngineError::LatencyLocked);
+        }
         if lane.is_empty() {
             return Err(EngineError::EmptyGraph);
         }
@@ -174,6 +197,39 @@ impl LaneSet {
         self.lanes.push(lane);
         self.outputs.push(output);
         Ok(index)
+    }
+
+    /// Set the post-chain gain of one lane.
+    pub fn set_gain(&mut self, lane: usize, gain: f32) -> Result<(), EngineError> {
+        let lane = self.lanes.get_mut(lane).ok_or(EngineError::NoLanes)?;
+        lane.set_gain(gain);
+        Ok(())
+    }
+
+    /// Build the PDC from the current lane latencies. It locks the lane set.
+    pub fn enable_latency_compensation(&mut self) -> Result<u32, EngineError> {
+        if self.lanes.is_empty() {
+            return Err(EngineError::NoLanes);
+        }
+        let latencies: Vec<u32> = self.lanes.iter().map(Lane::latency).collect();
+        let pdc = LatencyCompensator::new(self.channels, self.frames, &latencies)?;
+        self.compensated = (0..self.lanes.len())
+            .map(|_| AudioBlock::new(self.channels, self.frames))
+            .collect::<Result<Vec<_>, _>>()?;
+        let max = pdc.max_latency();
+        self.pdc = Some(pdc);
+        Ok(max)
+    }
+
+    /// Remove the PDC and unlock lane additions.
+    pub fn disable_latency_compensation(&mut self) {
+        self.pdc = None;
+        self.compensated.clear();
+    }
+
+    /// True when the lane set has a PDC.
+    pub fn has_latency_compensation(&self) -> bool {
+        self.pdc.is_some()
     }
 
     /// Render every lane with up to `workers` OS threads, then sum the lanes.
@@ -206,7 +262,13 @@ impl LaneSet {
             });
         }
 
-        let Self { lanes, outputs, .. } = self;
+        let Self {
+            lanes,
+            outputs,
+            compensated,
+            pdc,
+            ..
+        } = self;
         let worker_count = workers.min(lanes.len());
         let chunk = lanes.len().div_ceil(worker_count);
         let errors: Mutex<Option<EngineError>> = Mutex::new(None);
@@ -234,15 +296,27 @@ impl LaneSet {
         }
 
         output.clear();
-        for lane_out in outputs.iter() {
-            output.add_from(lane_out)?;
+        if let Some(pdc) = pdc {
+            for (lane, lane_out) in outputs.iter().enumerate() {
+                pdc.process(lane, lane_out, &mut compensated[lane])?;
+            }
+            for lane_out in compensated.iter() {
+                output.add_from(lane_out)?;
+            }
+        } else {
+            for lane_out in outputs.iter() {
+                output.add_from(lane_out)?;
+            }
         }
         Ok(())
     }
 
     /// Longest lane latency in samples.
     pub fn latency(&self) -> u32 {
-        self.lanes.iter().map(Lane::latency).max().unwrap_or(0)
+        match &self.pdc {
+            Some(pdc) => pdc.max_latency(),
+            None => self.lanes.iter().map(Lane::latency).max().unwrap_or(0),
+        }
     }
 }
 

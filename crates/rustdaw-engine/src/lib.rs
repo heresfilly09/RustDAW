@@ -10,6 +10,7 @@
 
 pub mod buffer;
 pub mod device;
+pub mod engine;
 pub mod graph;
 pub mod latency;
 pub mod render;
@@ -17,6 +18,7 @@ pub mod schedule;
 
 pub use buffer::{AudioBlock, BufferPool, RingBuffer};
 pub use device::{CpalDevice, DeviceConfig, StreamHandle};
+pub use engine::{Engine, EngineEvent};
 pub use graph::{AudioGraph, GraphBuilder, Processor};
 pub use latency::{plan_latency, DelayLine, LatencyCompensator, LatencyPlan};
 pub use render::{Lane, LaneSet};
@@ -62,6 +64,8 @@ pub enum EngineError {
     NoLanes,
     /// The worker count must be at least one.
     ZeroWorkers,
+    /// Lane additions are locked after PDC is enabled.
+    LatencyLocked,
     /// A requested device configuration is outside the safe range.
     InvalidDeviceConfig(String),
     /// The device does not offer the requested format.
@@ -113,6 +117,7 @@ impl fmt::Display for EngineError {
             }
             Self::NoLanes => f.write_str("lane set has no lanes"),
             Self::ZeroWorkers => f.write_str("worker count must be at least one"),
+            Self::LatencyLocked => f.write_str("lane set is locked by latency compensation"),
             Self::InvalidDeviceConfig(message) => write!(f, "invalid device config: {message}"),
             Self::UnsupportedConfig(message) => write!(f, "unsupported device config: {message}"),
             Self::Device(message) => write!(f, "audio device error: {message}"),
