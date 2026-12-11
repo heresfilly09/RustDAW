@@ -1584,3 +1584,12 @@ voice send states give the send count. The bus names are not recovered.
 the scaled block to an `AuxBus`. The return applies its own gain and mute.
 Tests cover both taps, return gain/mute, the send limit, bad levels, missing
 buses and a shape mismatch before any bus is changed.
+
+## 10. Signal routing matrix
+
+The 0x30-byte route record at voice `+0x2B0` proves a per-voice route, but no
+port list is recovered. `RoutingMatrix` models the flexible patchbay separately:
+explicit input and output ports, an optional signed gain per connection, and a
+sum at each output. Invalid ports, gains, port counts and shapes are rejected
+before an output block is cleared. Tests cover split, sum, gain, disconnect and
+clear.

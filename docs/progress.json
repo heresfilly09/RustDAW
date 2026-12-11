@@ -162,7 +162,8 @@
         },
         {
           "name": "Signal routing matrix",
-          "status": "not_started"
+          "status": "done",
+          "progress": "patchbay connections"
         },
         {
           "name": "Master bus + limiter",
