@@ -261,11 +261,11 @@
         },
         {
           "name": "Pattern clips",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Audio clips",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Automation lanes",
@@ -273,7 +273,7 @@
         },
         {
           "name": "Clip operations",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Markers / regions",

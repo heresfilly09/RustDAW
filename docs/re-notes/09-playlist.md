@@ -58,3 +58,81 @@ the reference names the controls, not their exact evaluation order.
 
 See `crates/rustdaw-playlist/src/track.rs` and the track tests in
 `playlist.rs`.
+
+## 2. Clip arrangement and editing
+
+A clip is one placement of a pattern or audio source on a track. The reference
+does not expose a `TPLClip` RTTI class; the clip record is part of the
+138400-byte arrangement. The editor exposes the property set instead.
+
+`TPLClipPropForm` is 2400 bytes with 115 slots and class ref 0xA28D88. Its
+published fields and offsets are:
+
+| Offset | Field | Role |
+|--------|-------|------|
+| 0x7D0 | `LevelsBox` | Level display |
+| 0x7D8 | `PitchLabel` | Pitch label |
+| 0x7E0 | `PitchWheel` | Pitch in semitones |
+| 0x7E8 | `TimeBox` | Time field |
+| 0x7F0 | `StartLabel` | Start label |
+| 0x7F8 | `LengthLabel` | Length label |
+| 0x800 | `LengthSelect` | Length control |
+| 0x808 | `TimeSelect` | Time unit control |
+| 0x810 | `PitchFineWheel` | Fine pitch |
+| 0x820 | `ReverseClipBox` | Reverse flag |
+| 0x828 | `GainWheel` | Gain |
+| 0x840 | `ClipMutedBox` | Mute flag |
+| 0x848 | `ChanSettingsBtn` | Channel settings |
+| 0x850 | `MuteSelect` | Mute mode |
+| 0x858 | `ReverseSelect` | Reverse mode |
+| 0x868 | `SetModeBox` | Set mode |
+| 0x880 | `KnobMenu` | Knob menu |
+| 0x898 | `PanWheel` | Pan |
+| 0x8A8 | `ResetStretchBtn` | Reset stretch |
+
+The method table names `FormCreate`, `FormShow`, `GainWheelChange`,
+`GainWheelRelease`, `SetModeBoxChange`, `MuteSelectChange`,
+`ClipMutedBoxClick`, `TimeSelectRelease`, `ResetStretchBtnClick` and
+`ChanSettingsBtnClick` at RVAs 0xE29930, 0xE2C080, 0xE2AD20, 0xE2AFE0,
+0xE2ACB0, 0xE2CEF0, 0xE2CB50, 0xE2D490, 0xE2BFE0 and 0xE2CA30. This confirms
+that the form edits timing, gain, pan, pitch, mute, reverse and stretch.
+
+`TPLMergeArrangementForm` is 2016 bytes with 110 slots and class ref
+0x9FA1D8. Its fields are `ArrSelect` (0x7A8), `ArrangementLabel` (0x7B0),
+`ModeSelect` (0x7B8), `ModeLabel` (0x7C0), `PosSelect` (0x7C8) and
+`PosLabel` (0x7D0). Merging therefore selects an arrangement, a merge mode
+and a position.
+
+The clip action strings add the editing vocabulary:
+
+| RVA | Text |
+|-----|------|
+| 0x828D48 | `MakeUniqueClipNotUsed` / "Make clip unique when not used" |
+| 0x8294C4 | "Automation clips merging approximation" |
+| 0x8FAAFC | `edit clip fade` |
+| 0x84C7FC | `insert audio clip` |
+| 0xA2C848 | `clip properties set` |
+| 0xA2D774 | `Pitch selected clips one semitone up` |
+| 0x36FF48 | `Audio Clip` |
+| 0x36FF6C | `Auto clip` |
+
+Pattern clips and audio clips share one placement record shape in the model.
+The source is either a pattern id or an audio source id. The reference mixer
+has `TMixVoiceAudioClip` (960 bytes, 17 slots) and
+`TMixVoiceAutomationClip` (920 bytes, 17 slots) for playback voices; those are
+mixer voice classes, not the playlist clip record.
+
+The Rust `PlaylistClip` keeps id, track, start, length, source offset, source
+kind, gain, pan, pitch, mute, reverse, stretch and fade lengths. The clip
+record byte layout and the exact field order are **open**. The property set is
+**confirmed** by the form fields.
+
+Editing is modeled by `move_clip`, `trim_clip`, `slip_clip`, `split_clip`,
+`duplicate_clip`, `merge_clips` and `set_fades`. Overlap on one track is
+refused. Split keeps the source offset of the right part. Merge requires the
+same source and adjacent ends; the reference merge form has selectable modes,
+so the exact merge policy is **candidate**. Fades are a linear model, not a
+reference fade curve.
+
+Audio clips carry no sample data in this crate. Their placement, timing and
+fade tests are real; audio decoding and playback are **open**.

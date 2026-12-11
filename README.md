@@ -112,10 +112,10 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
 | Timeline with tracks | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TPLArrangement` 138400 B / 0 slots; `TPLTrackInfo` 276 B, live cache 8 B, track array; `rustdaw-playlist` track lanes, free ids, remove/reorder and mute/solo tests |
-| Pattern clip placement | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
-| Audio clip placement | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Pattern clip placement | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TPLClipPropForm` 2400 B / 115 slots; start, length, offset and pattern source; trim, move, split, duplicate, merge and fade tests |
+| Audio clip placement | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `audio clip` / `insert audio clip` strings; audio source id placement, trim and fade model; decoding and playback are open |
 | Automation clips / lanes | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
-| Clip operations (split, merge, slip) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Clip operations (split, merge, slip) | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `PlaylistClip` move, trim, slip, split, duplicate, merge and fades; overlap refusal and offset tests |
 | Markers / regions | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Time signature changes | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 
