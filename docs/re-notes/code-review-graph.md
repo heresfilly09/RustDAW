@@ -1,6 +1,6 @@
 # Code review graph
 
-Last updated: 2026-12-10.
+Last updated: 2026-12-11.
 
 This is the living review map for RustDAW. It links the host, the engine
 instance, the voice path and the Rust crates. The notes and dumps stay the
@@ -176,25 +176,37 @@ the sample object (05 section 4.8.1), and the static class is `TChanWAVSample`
 
 ```mermaid
 flowchart LR
-  app["rustdaw-app<br/>main only"]
-  engine["rustdaw-engine<br/>empty"]
-  mixer["rustdaw-mixer<br/>voice layout + state + records + buffer"]
-  dsp["rustdaw-dsp<br/>empty"]
-  seq["rustdaw-sequencer<br/>empty"]
-  plugins["rustdaw-plugins<br/>empty"]
-  ui["rustdaw-ui<br/>empty"]
+  app["rustdaw-app<br/>CLI shell"]
+  engine["rustdaw-engine<br/>device + graph + PDC"]
+  mixer["rustdaw-mixer<br/>voices + strip + buses"]
+  seq["rustdaw-sequencer<br/>MIDI + patterns"]
+  playlist["rustdaw-playlist<br/>arrangement"]
+  record["rustdaw-record<br/>monitor + takes"]
+  inst["rustdaw-instruments<br/>4 generators"]
+  fx["rustdaw-effects<br/>9 effects"]
+  project["rustdaw-project<br/>transport + export"]
+  plugins["rustdaw-plugins<br/>VST3 + CLAP"]
+  ui["rustdaw-ui<br/>not started"]
 
-  app -.->|"planned"| engine
+  app --> engine
+  app --> project
   app -.->|"planned"| ui
-  engine -.->|"planned"| mixer
-  mixer -.->|"planned"| dsp
-  engine -.->|"planned"| seq
-  engine -.->|"planned"| plugins
+  engine --> mixer
+  engine --> seq
+  engine --> inst
+  engine --> fx
+  mixer --> fx
+  seq --> playlist
+  seq --> inst
+  playlist --> project
+  record --> project
+  project --> engine
+  plugins --> engine
 
+  classDef done fill:#d4edda,stroke:#2e7d32,color:#000
   classDef grey fill:#e9ecef,stroke:#6c757d,color:#000
-  classDef partial fill:#fff3cd,stroke:#b26a00,color:#000
-  class app,engine,dsp,seq,plugins,ui grey
-  class mixer partial
+  class app,engine,mixer,seq,playlist,record,inst,fx,project,plugins done
+  class ui grey
 ```
 
 ## 4. Review ledger
@@ -240,14 +252,22 @@ flowchart LR
 | AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
 | Audio sample copy path | confirmed | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. The 2-channel format-1 render ran 0x27E3F0 (4.8.2). `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record and the `TChanWAVSample` send-envelope decode done; voice state in progress | `crates/rustdaw-mixer`: 79 tests. The README progress table owns the badge status; this row only names the gaps |
-| Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
+| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record, the `TChanWAVSample` send-envelope decode, the typed voice state and the buffer geometry | `crates/rustdaw-mixer`: 114 tests |
+| Rust channel strip | inserts, balance pan, fader, mute/solo gating, checked ranges | `channel.rs`; tests include a lane render |
+| Rust sends and returns | five slots, pre/post fader, aux gain and mute | `sends.rs`; tests include the five-send limit |
+| Rust routing matrix | explicit input-to-output connections, signed gain, sum at output | `matrix.rs`; tests cover split, sum and disconnect |
+| Rust master and meters | sum, output gain, limiter; peak, RMS, peak hold, K-weighted LUFS | `master.rs`, `meter.rs`; limiter latency 96 samples |
+| Code attribution | 51,931 slot pointers -> 9,981 targets, all exact function starts; 2,757 shared | `tools/attribute.py`, `dumps/code-attribution.txt`, `code-attribution.md` |
+| Subsystem notes | 20/20 covered | `00-triage.md` section 6.1 |
+| Rust crates | 10 crates with code; `rustdaw-ui` is the only empty crate | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
 1. Name the target bus or parameter of each of the five `TChanWAVSample` send-level envelopes. The record shape and record 1 state are resolved; the `+0x490` tail is an alignment-padding candidate. No target names were found in the image.
-2. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
-3. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+2. Read `TMixVoice404` (class ref `0x9212F0`, 688 bytes, 17 slots). It is a sixth `Mixer.Voices` class, outside the five-class slot map.
+3. Decode the PDC delay storage and the latency-compensation chain walk. The string evidence is complete; no delay field is read.
+4. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
+5. The UI remains out of scope. The scope/editor DSP and the form layout are not read.
 
 ## 6. How to update this graph
 
@@ -307,3 +327,6 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Traced the two bucket-3 helper slots: both are IPP exports from `dsp_ippv2_x64.dll`, `ippsSin_64f_A50` (ordinal 369) and `ippsThreshold_LT_64f_I` (ordinal 425). A 12 s render logged 2,332 calls to each, all returning to 0x27A330's call sites. Closed the helper-body queue item. |
 | 2026-12-10 | Read the live class ref at `[channel+0x330]`: 45 AudioClip ctors, 8 samples, VMT RVA 0x5CE550, class `TChanWAVSample`, `[0x5CE488]` equal to the same VMT. Named the five `+0x170` records send-level envelopes: 0x5CDE60 computes four stage coefficients and three points, record 1 is active `(2, 1.0)` and the other four idle `(1, 0.0)` in all 45 voices. The `+0x490` tail is zero at ctor/init/0x5CE860 with no reader or writer: alignment padding candidate. |
 | 2026-12-10 | Named the four `TResampler` constructor doubles: 0x27DAE0 caches the last stretch call in `+0x18`/`+0x20`/`+0x28`/`+0x30`, its single direct caller is 0x9278D0, and 0x27DDA0 resets the cache on a source change. Added note section 4.5.3 and the cache dump. |
+| 2026-12-11 | Closed the mixer in Rust: voice state, buffer geometry, sample-copy stereo test, channel strip, five sends/aux returns, routing matrix, master bus/limiter and peak/RMS/LUFS metering. 114 mixer tests. |
+| 2026-12-11 | Added `tools/attribute.py`: 51,931 slot pointers, 9,981 distinct targets, all exact function starts. Corrected the engine classes to `TFruityInstanceA`/`W` in every note and the README. |
+| 2026-12-11 | Added the nine missing subsystem notes: 20/20 coverage with class sizes, slots, strings and evidence limits. `00-triage.md` section 6.1 is the index. |
