@@ -72,7 +72,7 @@
         },
         {
           "name": "Real-time audio graph",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Sample-accurate scheduling",
