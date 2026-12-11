@@ -433,6 +433,10 @@ impl InsertedInstrument {
 }
 
 impl Instrument for InsertedInstrument {
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+
     fn note(&mut self, event: &rustdaw_engine::NoteEvent, offset: usize) {
         self.inner.note(event, offset);
     }

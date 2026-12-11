@@ -20,6 +20,7 @@ pub mod loop_points;
 pub mod metronome;
 pub mod midi;
 pub mod project;
+pub mod session;
 pub mod transport;
 
 pub use export::{
@@ -33,6 +34,7 @@ pub use midi::{
 };
 pub use project::{Project, ProjectDocument, ProjectTrack};
 pub use rustdaw_sequencer::{Tick, PPQ};
+pub use session::{PlaybackSession, SessionHandle};
 pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};
 
 use core::fmt;

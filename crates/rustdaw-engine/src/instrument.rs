@@ -118,6 +118,12 @@ impl SineInstrument {
 }
 
 impl Instrument for SineInstrument {
+    fn reset(&mut self) {
+        self.voices = [None; MAX_VOICES];
+        self.pending = [None; MAX_PENDING];
+        self.pending_len = 0;
+    }
+
     fn note(&mut self, event: &NoteEvent, offset: usize) {
         if self.pending_len == MAX_PENDING {
             return;
@@ -175,6 +181,10 @@ impl Instrument for Box<dyn Instrument> {
     fn latency(&self) -> u32 {
         self.as_ref().latency()
     }
+
+    fn reset(&mut self) {
+        self.as_mut().reset();
+    }
 }
 
 /// An instrument that the engine drives with scheduled notes.
@@ -194,6 +204,10 @@ pub trait Instrument: Send {
     fn latency(&self) -> u32 {
         0
     }
+
+    /// Stop every voice and drop queued events. A stop or seek calls this on
+    /// the audio thread, so it must not allocate.
+    fn reset(&mut self) {}
 }
 
 #[cfg(test)]

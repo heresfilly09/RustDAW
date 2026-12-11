@@ -132,6 +132,17 @@ impl<T> EventQueue<T> {
         self.read_index = 0;
     }
 
+    /// Drop every event and move the read position to a sample.
+    ///
+    /// A seek cannot leave an old event in the queue: the caller schedules the
+    /// new timeline after this call, and the next drain starts at `sample`.
+    pub fn seek(&mut self, sample: u64) {
+        self.events.clear();
+        self.next_sequence = 0;
+        self.read_sample = sample;
+        self.read_index = 0;
+    }
+
     /// Drop the consumed prefix. No allocation; the remaining events shift left.
     fn compact(&mut self) {
         if self.read_index == 0 {
@@ -181,6 +192,11 @@ impl SampleClock {
     /// Reset to zero.
     pub fn reset(&mut self) {
         self.position = 0;
+    }
+
+    /// Move to an absolute sample.
+    pub fn set_position(&mut self, position: u64) {
+        self.position = position;
     }
 }
 

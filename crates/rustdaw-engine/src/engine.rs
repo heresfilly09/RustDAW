@@ -178,6 +178,24 @@ impl Engine {
         self.notes.push(at, note)
     }
 
+    /// Move the clock and both event queues to a sample and reset voices.
+    ///
+    /// The next `render_next` starts at `sample`. Every queued note is dropped;
+    /// the caller schedules the new timeline after this call. The installed
+    /// instruments reset their voices, so a stop or seek does not leave a
+    /// sustained note behind.
+    pub fn seek_playback(&mut self, sample: u64) {
+        self.schedule.seek(sample);
+        self.notes.seek(sample);
+        self.clock.set_position(sample);
+        for instrument in self.channel_instruments.iter_mut().flatten() {
+            instrument.reset();
+        }
+        if let Some(instrument) = &mut self.instrument {
+            instrument.reset();
+        }
+    }
+
     /// Replace the note sink. The sink is called on the render thread.
     pub fn set_note_sink(&mut self, sink: impl NoteSink + 'static) {
         self.note_sink = Box::new(sink);
@@ -406,6 +424,42 @@ mod tests {
             .render_block_into(&BlockContext::new(48_000, 4, 4), &mut second)
             .unwrap();
         assert_eq!(second.channel(0), &[0.5; 4]);
+    }
+
+    #[test]
+    fn seek_playback_moves_the_clock_and_stops_voices() {
+        let mut engine = engine(0.0, 1);
+        engine
+            .set_channel_instrument(0, SineInstrument::new(48_000).unwrap())
+            .unwrap();
+        let note = NoteEvent {
+            kind: NoteEventKind::On,
+            tick: 0,
+            track: 0,
+            pattern: 1,
+            key: 69,
+            velocity: 127,
+            pan: 0,
+            pitch: 0.0,
+            slide: false,
+            porta: false,
+            note_id: 1,
+        };
+        engine.schedule_note(0, note).unwrap();
+        let mut first = AudioBlock::new(1, 4).unwrap();
+        engine.render_next(&mut first).unwrap();
+        assert!(first.channel(0).iter().any(|sample| *sample != 0.0));
+
+        engine.seek_playback(8);
+        assert_eq!(engine.clock().position(), 8);
+        let mut silent = AudioBlock::new(1, 4).unwrap();
+        engine.render_next(&mut silent).unwrap();
+        assert_eq!(silent.channel(0), &[0.0; 4]);
+
+        engine.schedule_note(12, note).unwrap();
+        let mut again = AudioBlock::new(1, 4).unwrap();
+        engine.render_next(&mut again).unwrap();
+        assert!(again.channel(0).iter().any(|sample| *sample != 0.0));
     }
 
     #[test]

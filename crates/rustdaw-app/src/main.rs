@@ -1,13 +1,17 @@
 //! RustDAW demo runner.
 //!
-//! Plays one four-bar pattern clip on the default output device. The chosen
-//! instrument is installed on channel 0, and the clip sits on track 0, so its
-//! notes reach that instrument through the sequencer and engine playback path.
-//! `--instrument` picks the sound, `--seconds` sets the play time, and
-//! `--list` names the choices.
+//! Plays one four-bar pattern clip on the default output device through a live
+//! `PlaybackSession`. The session owns the transport, the loop re-arm and the
+//! metronome. The chosen instrument is installed on channel 0, and the clip
+//! sits on track 0, so its notes reach that instrument through the sequencer
+//! and engine playback path. `--instrument` picks the sound, `--seconds` sets
+//! the maximum play time, and `--list` names the choices. Type `play`, `stop`
+//! or `quit` while the demo runs.
 
 use core::f32::consts::TAU;
-use std::time::Duration;
+use std::io::BufRead;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use rustdaw_effects::{Limiter, ParametricEq};
@@ -18,9 +22,9 @@ use rustdaw_instruments::{
     Waveform,
 };
 use rustdaw_mixer::{InsertChain, InsertEffect as Effect, InsertedInstrument};
+use rustdaw_project::{PlaybackSession, SessionHandle};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
-use rustdaw_sequencer::playback::PlaybackScheduler;
 use rustdaw_sequencer::tempo::TempoMap;
 use rustdaw_sequencer::BAR_TICKS;
 
@@ -33,7 +37,7 @@ const DEFAULT_SECONDS: f32 = 8.0;
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;
 
-const USAGE: &str = "use --instrument <name>, --seconds <number> or --list";
+const USAGE: &str = "use --instrument <name>, --seconds <number>, --no-loop, --no-click or --list";
 
 /// What the demo does for this run.
 #[derive(Debug)]
@@ -49,6 +53,8 @@ enum Command {
 struct Options {
     instrument: String,
     seconds: f32,
+    loop_enabled: bool,
+    click: bool,
 }
 
 fn main() -> Result<()> {
@@ -65,6 +71,8 @@ fn main() -> Result<()> {
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut instrument = String::from("synth");
     let mut seconds = DEFAULT_SECONDS;
+    let mut loop_enabled = true;
+    let mut click = true;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -87,6 +95,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
                 }
                 seconds = parsed;
             }
+            "--no-loop" => loop_enabled = false,
+            "--no-click" => click = false,
             "--list" => return Ok(Command::List),
             other => bail!("unknown argument {other}; {USAGE}"),
         }
@@ -94,6 +104,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
     Ok(Command::Play(Options {
         instrument,
         seconds,
+        loop_enabled,
+        click,
     }))
 }
 
@@ -108,13 +120,67 @@ fn play(options: Options) -> Result<()> {
 
     install(&mut engine, &name, &config)?;
     let (bank, arrangement) = song()?;
-    let scheduler = PlaybackScheduler::new(config.sample_rate, TempoMap::new(120.0)?)?;
-    let notes = scheduler.schedule_into(&mut engine, &bank, &arrangement, 4 * BAR_TICKS)?;
+    let mut session = PlaybackSession::new(engine, bank, arrangement, TempoMap::new(120.0)?)?;
+    if options.loop_enabled {
+        session.set_loop(0, 4 * BAR_TICKS)?;
+    }
+    session.metronome_mut().set_enabled(options.click);
+    let handle = session.handle();
 
-    println!("playing {notes} notes on channel 0 through the {name} instrument and 2 inserts");
-    let stream = engine.open_device()?;
-    std::thread::sleep(Duration::from_secs_f32(options.seconds));
+    println!(
+        "playing channel 0 through the {name} instrument and 2 inserts; loop {}, click {}",
+        if options.loop_enabled { "on" } else { "off" },
+        if options.click { "on" } else { "off" }
+    );
+    println!("commands: play, stop, quit");
+    let stream = CpalDevice::open_default(config, move |block| {
+        if session.render(block).is_err() {
+            block.clear();
+        }
+    })?;
+    handle.play();
+    let result = run_commands(&handle, Duration::from_secs_f32(options.seconds));
     drop(stream);
+    result
+}
+
+/// Read play, stop and quit commands until the time limit.
+fn run_commands(handle: &SessionHandle, duration: Duration) -> Result<()> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + duration;
+    let mut stdin_open = true;
+    while Instant::now() < deadline {
+        if !stdin_open {
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+        }
+        match receiver.recv_timeout(Duration::from_millis(25)) {
+            Ok(line) => match line.trim() {
+                "play" => {
+                    handle.play();
+                    println!("playing");
+                }
+                "stop" => {
+                    handle.stop();
+                    println!("stopped at the launch tick");
+                }
+                "quit" => return Ok(()),
+                "" => {}
+                other => println!("unknown command {other}; use play, stop or quit"),
+            },
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => stdin_open = false,
+        }
+    }
     Ok(())
 }
 
@@ -303,6 +369,15 @@ mod tests {
         let options = options(&[]);
         assert_eq!(options.instrument, "synth");
         assert_eq!(options.seconds, DEFAULT_SECONDS);
+        assert!(options.loop_enabled);
+        assert!(options.click);
+    }
+
+    #[test]
+    fn loop_and_click_can_be_turned_off() {
+        let options = options(&["--no-loop", "--no-click"]);
+        assert!(!options.loop_enabled);
+        assert!(!options.click);
     }
 
     #[test]

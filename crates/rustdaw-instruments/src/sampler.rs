@@ -490,6 +490,13 @@ impl Sampler {
 }
 
 impl Instrument for Sampler {
+    fn reset(&mut self) {
+        self.voices = [const { None }; MAX_VOICES];
+        self.pending = [None; MAX_PENDING];
+        self.pending_len = 0;
+        self.age = 0;
+    }
+
     fn note(&mut self, event: &NoteEvent, offset: usize) {
         if self.pending_len == MAX_PENDING {
             return;

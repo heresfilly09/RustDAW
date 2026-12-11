@@ -224,6 +224,12 @@ impl ClickVoice {
         self.remaining > 0
     }
 
+    /// Drop the queued click and stop the current click.
+    pub fn reset(&mut self) {
+        self.pending = None;
+        self.remaining = 0;
+    }
+
     /// Add the click audio to `output`.
     pub fn render(&mut self, output: &mut AudioBlock) -> Result<(), EngineError> {
         let frames = output.frames();
@@ -253,6 +259,9 @@ impl ClickVoice {
                 self.phase -= std::f32::consts::TAU;
             }
             self.remaining -= 1;
+        }
+        if let Some((offset, click, gain)) = self.pending {
+            self.pending = Some((offset.saturating_sub(frames), click, gain));
         }
         Ok(())
     }
@@ -377,6 +386,27 @@ mod tests {
         };
         assert!(peak(&block.channel(0)[480..]) < peak(&block.channel(0)[4..36]));
         assert!(voice.is_active());
+    }
+
+    #[test]
+    fn a_click_beyond_the_block_is_carried_to_the_next_block() {
+        let mut voice = ClickVoice::new(48_000).unwrap();
+        voice.queue(
+            Click {
+                tick: 0,
+                accent: false,
+            },
+            600,
+            0.5,
+        );
+        let mut first = AudioBlock::new(1, 512).unwrap();
+        voice.render(&mut first).unwrap();
+        assert!(first.channel(0).iter().all(|sample| *sample == 0.0));
+        let mut second = AudioBlock::new(1, 512).unwrap();
+        voice.render(&mut second).unwrap();
+        assert!(second.channel(0)[88..]
+            .iter()
+            .any(|sample| sample.abs() > 0.0));
     }
 
     #[test]

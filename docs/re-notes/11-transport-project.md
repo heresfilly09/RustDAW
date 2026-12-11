@@ -57,6 +57,16 @@ The reference button wiring does not expose whether Stop returns to the launch
 tick, to the loop start or to zero. `Stop` returning to the launch tick is a
 **candidate**, documented in the module and in the open questions below.
 
+`PlaybackSession` in `session.rs` joins the transport to the engine. It owns
+one engine, one scheduler and one click voice, and it renders from the CPAL
+callback. `SessionHandle` sends play and stop through one atomic byte, so the
+audio thread takes no lock. A stop clears the output block, seeks the engine
+back to the launch tick and resets every instrument voice. A play seeks to the
+current tick, clears both engine queues and schedules the notes again. The demo
+app (`rustdaw-app`) opens the device with `CpalDevice::open_default`, moves the
+session into the callback and reads `play`, `stop` and `quit` from standard
+input.
+
 ## 2. Tempo and time signature
 
 `TTempoMap` is 104 bytes with 15 slots in `LiveRecDefines`; `TTempoMapReader`
@@ -104,9 +114,10 @@ model is therefore marked **candidate**:
 - `ClickVoice` is a fixed-storage decaying sine burst, 880 Hz normal and
   1_760 Hz accent, 35 ms long.
 
-The grid and voice are tested. The click is **not** mixed into the CPAL callback
-in this pass; a host that wants it renders `ClickVoice` into the block next to
-the engine output. The reference metronome routing remains open.
+The grid and voice are tested, and `PlaybackSession` mixes the click into the
+same block as the engine output. The click offset adds the engine latency, so
+it stays with the delayed instrument signal. The demo app enables the click by
+default and accepts `--no-click`. The reference metronome routing remains open.
 
 ## 4. Loop points
 
@@ -118,8 +129,11 @@ the wrap rule are not recovered.
 `LoopPoints` keeps an enabled start-inclusive, end-exclusive range. The
 transport reports a `LoopWrap` with the frame offset and the tick it jumps to,
 and keeps the block overshoot. A position at or past the loop end wraps at
-frame zero. The loop does not re-arm the note scheduler yet; a live host must
-schedule the next pass when it receives the wrap. This is the main loop gap.
+frame zero. `PlaybackSession` schedules the first pass and one pass ahead. A
+wrap advances the pass counter and queues the next one, so the notes at the
+loop start are already in the engine queue when the boundary arrives. A note
+that crosses the loop end is cut at the boundary. The demo app loops bars 0 to
+4 and accepts `--no-loop`.
 
 ## 5. Project save and load
 
@@ -242,13 +256,15 @@ track to one project track.
 | Loop keeps overshoot | no reference field map | candidate |
 | Project JSON format and version | FLP layout not recovered | RustDAW format |
 | Render trims PDC latency | engine PDC path | confirmed in Rust |
+| Live session gates the engine | `SessionHandle` atomic play/stop | confirmed in Rust |
+| The loop re-arms one pass ahead | wrap and pre-scheduled pass | confirmed in Rust |
 | 16-bit export has no dither | dither control exists, algorithm open | gap |
 | MP3 uses shine-rs | encoder vendor not recovered | RustDAW choice |
 | MIDI track maps to one project track | reference mapping open | RustDAW rule |
 
 ## 10. Tests
 
-`cargo test -p rustdaw-project` runs 45 tests:
+`cargo test -p rustdaw-project` runs 50 tests:
 
 - transport state, launch tick, tempo-aware advance, tick/ms/sample conversion,
   signature changes, loop wrap and overshoot;
@@ -263,7 +279,11 @@ track to one project track.
 - MIDI byte round-trip, running status, velocity-zero note-off, control-lane
   import and export, VLQ bounds, import maps, project export/import and project
   import, truncated and SMPTE refusal;
-- project controller-lane save and load.
+- project controller-lane save and load;
+- live session stopped silence, play and stop gating, resume from the launch
+  tick, click mixing after the engine block, loop note re-arm and the loop
+  change guard. `rustdaw-engine` adds a seek test for the clock, queue and
+  instrument reset.
 
 The engine alignment tests from the routing change add four tests:
 `rustdaw-engine` has 48 unit tests plus the block-allocation integration test,
@@ -281,6 +301,7 @@ and `rustdaw-mixer` has the limiter-versus-bare-channel test.
 7. The MIDI import mapping options in `TMIDIForm` and the reference channel to
    pattern rule.
 8. Whether the render window uses the loop range when it renders.
-9. The live host wiring: the demo app still starts a fixed four-bar schedule
-   and has no transport buttons, live metronome mix or loop re-arm. The state,
-   grid, click voice and wrap calculations are tested as library components.
+9. The reference transport button layout and the exact Stop position rule. The
+   demo app uses standard-input commands, not a recovered button map.
+10. Live recording capture from `Transport::record` is not in the session yet;
+    the clock and launch rule are implemented, but no audio or MIDI is written.

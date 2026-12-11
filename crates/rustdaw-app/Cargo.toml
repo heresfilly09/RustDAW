@@ -12,6 +12,7 @@ rustdaw-engine = { path = "../rustdaw-engine" }
 rustdaw-effects = { path = "../rustdaw-effects" }
 rustdaw-instruments = { path = "../rustdaw-instruments" }
 rustdaw-mixer = { path = "../rustdaw-mixer" }
+rustdaw-project = { path = "../rustdaw-project" }
 rustdaw-sequencer = { path = "../rustdaw-sequencer" }
 rustdaw-plugins = { path = "../rustdaw-plugins" }
 rustdaw-dsp = { path = "../rustdaw-dsp" }
