@@ -192,7 +192,8 @@
         },
         {
           "name": "VST3 processing",
-          "status": "done"
+          "status": "done",
+          "progress": "live insert"
         },
         {
           "name": "VST3 instrument hosting",
@@ -205,11 +206,13 @@
         },
         {
           "name": "Parameter automation",
-          "status": "done"
+          "status": "done",
+          "progress": "14 real Surge params"
         },
         {
           "name": "State save/restore",
-          "status": "done"
+          "status": "done",
+          "progress": "component + controller to bincode"
         },
         {
           "name": "Sandboxing",
@@ -436,7 +439,7 @@
         {
           "name": "Project save/load",
           "status": "done",
-          "progress": "JSON v1"
+          "progress": "JSON v2 + bincode plugin state"
         },
         {
           "name": "Audio export",

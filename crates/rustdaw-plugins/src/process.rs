@@ -80,8 +80,8 @@ pub trait PluginProcessor {
     fn reset(&mut self) {}
 
     /// Save the plugin state. The default plugin has no state.
-    fn save_state(&mut self) -> Vec<u8> {
-        Vec::new()
+    fn save_state(&mut self) -> Result<Vec<u8>, PluginError> {
+        Ok(Vec::new())
     }
 
     /// Load the plugin state. The default accepts only an empty chunk.
@@ -143,6 +143,14 @@ impl PluginProcessor for Vst3Instance {
 
     fn tail(&self) -> u32 {
         self.tail_samples()
+    }
+
+    fn save_state(&mut self) -> Result<Vec<u8>, PluginError> {
+        self.save_plugin_state()
+    }
+
+    fn load_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
+        self.load_plugin_state(bytes)
     }
 }
 

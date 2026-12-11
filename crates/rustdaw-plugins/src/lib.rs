@@ -35,7 +35,7 @@ pub use scan::{
     PluginInfo, PluginKind, ScanOptions,
 };
 pub use state::{ByteStream, PluginState, SeekMode, StateContainer, StateEntry};
-pub use vst3::{Vst3Instance, Vst3MidiNote};
+pub use vst3::{Vst3Instance, Vst3MidiNote, Vst3ParamInfo};
 
 use core::fmt;
 

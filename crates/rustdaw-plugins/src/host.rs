@@ -79,7 +79,7 @@ impl HostedPlugin {
     pub fn save(&mut self) -> Result<PluginState, PluginError> {
         Ok(PluginState::new(
             self.info.kind,
-            self.processor.save_state(),
+            self.processor.save_state()?,
         ))
     }
 
@@ -170,8 +170,8 @@ mod tests {
             4
         }
 
-        fn save_state(&mut self) -> Vec<u8> {
-            self.gain.to_le_bytes().to_vec()
+        fn save_state(&mut self) -> Result<Vec<u8>, PluginError> {
+            Ok(self.gain.to_le_bytes().to_vec())
         }
 
         fn load_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {

@@ -18,8 +18,10 @@
 //!
 //! Limits: the host drives the main audio bus in each direction and deactivates
 //! auxiliary buses. It passes a minimal `IHostApplication` and no process
-//! context. It does not create the edit controller, send parameter changes or
-//! save plugin state. Those layers come later; see section 11.
+//! context. It creates the edit controller, connects it to the component,
+//! enumerates and changes parameters, and saves both component and controller
+//! state through `IBStream`. It does not send parameter changes in the process
+//! data; see section 11.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -39,6 +41,7 @@ pub type TResult = i32;
 const K_RESULT_OK: TResult = 0;
 const K_RESULT_FALSE: TResult = 1;
 const K_INVALID_ARGUMENT: TResult = 2;
+const K_NOT_IMPLEMENTED: TResult = -2_147_467_263;
 
 /// Deepest class table the host walks.
 const MAX_CLASSES: i32 = 4_096;
@@ -84,6 +87,54 @@ const IID_EVENT_LIST: [u8; 16] = [
 #[cfg(not(windows))]
 const IID_EVENT_LIST: [u8; 16] = [
     0x3A, 0x2C, 0x42, 0x14, 0x34, 0x63, 0x49, 0xFE, 0xB2, 0xC4, 0xF3, 0x97, 0xB9, 0x69, 0x5A, 0x44,
+];
+#[cfg(windows)]
+const IID_EDIT_CONTROLLER: [u8; 16] = [
+    0xE3, 0xBB, 0xD7, 0xDC, 0x42, 0x77, 0x8D, 0x44, 0xA8, 0x74, 0xAA, 0xCC, 0x97, 0x9C, 0x75, 0x9E,
+];
+#[cfg(not(windows))]
+const IID_EDIT_CONTROLLER: [u8; 16] = [
+    0xDC, 0xD7, 0xBB, 0xE3, 0x77, 0x42, 0x44, 0x8D, 0xA8, 0x74, 0xAA, 0xCC, 0x97, 0x9C, 0x75, 0x9E,
+];
+#[cfg(windows)]
+const IID_BSTREAM: [u8; 16] = [
+    0xA2, 0x6E, 0xBF, 0xC3, 0x99, 0x30, 0x52, 0x47, 0x9B, 0x6B, 0xF9, 0x90, 0x1E, 0xE3, 0x3E, 0x9B,
+];
+#[cfg(not(windows))]
+const IID_BSTREAM: [u8; 16] = [
+    0xC3, 0xBF, 0x6E, 0xA2, 0x30, 0x99, 0x47, 0x52, 0x9B, 0x6B, 0xF9, 0x90, 0x1E, 0xE3, 0x3E, 0x9B,
+];
+#[cfg(windows)]
+const IID_COMPONENT_HANDLER: [u8; 16] = [
+    0xA3, 0xBE, 0xA0, 0x93, 0xDB, 0x45, 0xD0, 0x0B, 0x8E, 0x89, 0x0B, 0x0C, 0xC1, 0xE4, 0x6A, 0xC6,
+];
+#[cfg(not(windows))]
+const IID_COMPONENT_HANDLER: [u8; 16] = [
+    0x93, 0xA0, 0xBE, 0xA3, 0x0B, 0xD0, 0x45, 0xDB, 0x8E, 0x89, 0x0B, 0x0C, 0xC1, 0xE4, 0x6A, 0xC6,
+];
+#[cfg(windows)]
+const IID_CONNECTION_POINT: [u8; 16] = [
+    0x6F, 0x15, 0xA4, 0x70, 0x6E, 0x6E, 0x26, 0x40, 0x98, 0x91, 0x48, 0xBF, 0xAA, 0x60, 0xD8, 0xD1,
+];
+#[cfg(not(windows))]
+const IID_CONNECTION_POINT: [u8; 16] = [
+    0x70, 0xA4, 0x15, 0x6F, 0x6E, 0x6E, 0x40, 0x26, 0x98, 0x91, 0x48, 0xBF, 0xAA, 0x60, 0xD8, 0xD1,
+];
+#[cfg(windows)]
+const IID_MESSAGE: [u8; 16] = [
+    0x3B, 0x03, 0x6F, 0x93, 0xDB, 0x47, 0xC0, 0xC6, 0xBB, 0x08, 0x82, 0xF8, 0x13, 0xC1, 0xE6, 0x13,
+];
+#[cfg(not(windows))]
+const IID_MESSAGE: [u8; 16] = [
+    0x93, 0x6F, 0x03, 0x3B, 0xC6, 0xC0, 0x47, 0xDB, 0xBB, 0x08, 0x82, 0xF8, 0x13, 0xC1, 0xE6, 0x13,
+];
+#[cfg(windows)]
+const IID_ATTRIBUTE_LIST: [u8; 16] = [
+    0xEB, 0x0A, 0x5F, 0x1E, 0x33, 0x45, 0x7F, 0xCC, 0x11, 0x40, 0x54, 0xA2, 0x38, 0xAD, 0x5E, 0xE4,
+];
+#[cfg(not(windows))]
+const IID_ATTRIBUTE_LIST: [u8; 16] = [
+    0x1E, 0x5F, 0x0A, 0xEB, 0xCC, 0x7F, 0x45, 0x33, 0xA2, 0x54, 0x40, 0x11, 0x38, 0xAD, 0x5E, 0xE4,
 ];
 
 /// One MIDI note for a VST3 instrument. The offset is in block frames.
@@ -411,7 +462,7 @@ struct ComponentVtbl {
     release: Release,
     initialize: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
     terminate: unsafe extern "system" fn(*mut c_void) -> TResult,
-    get_controller_class_id: unsafe extern "system" fn(*mut c_void, *mut PClassInfo) -> TResult,
+    get_controller_class_id: unsafe extern "system" fn(*mut c_void, *mut u8) -> TResult,
     set_io_mode: unsafe extern "system" fn(*mut c_void, i32) -> TResult,
     get_bus_count: unsafe extern "system" fn(*mut c_void, i32, i32) -> i32,
     get_bus_info: unsafe extern "system" fn(*mut c_void, i32, i32, i32, *mut c_void) -> TResult,
@@ -437,6 +488,302 @@ struct ProcessorVtbl {
     set_processing: unsafe extern "system" fn(*mut c_void, u8) -> TResult,
     process: unsafe extern "system" fn(*mut c_void, *mut ProcessData) -> TResult,
     get_tail_samples: unsafe extern "system" fn(*mut c_void) -> u32,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct ConnectionPointVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    connect: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    disconnect: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    notify: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct ControllerVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    initialize: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    terminate: unsafe extern "system" fn(*mut c_void) -> TResult,
+    set_component_state: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    set_state: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    get_state: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    get_parameter_count: unsafe extern "system" fn(*mut c_void) -> i32,
+    get_parameter_info: unsafe extern "system" fn(*mut c_void, i32, *mut ParameterInfo) -> TResult,
+    get_param_string_by_value:
+        unsafe extern "system" fn(*mut c_void, u32, f64, *mut u16) -> TResult,
+    get_param_value_by_string:
+        unsafe extern "system" fn(*mut c_void, u32, *const u16, *mut f64) -> TResult,
+    normalized_param_to_plain: unsafe extern "system" fn(*mut c_void, u32, f64) -> f64,
+    plain_param_to_normalized: unsafe extern "system" fn(*mut c_void, u32, f64) -> f64,
+    get_param_normalized: unsafe extern "system" fn(*mut c_void, u32) -> f64,
+    set_param_normalized: unsafe extern "system" fn(*mut c_void, u32, f64) -> TResult,
+    set_component_handler: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    create_view: unsafe extern "system" fn(*mut c_void, *const u8) -> *mut c_void,
+}
+
+/// One parameter reported by the edit controller.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vst3ParamInfo {
+    /// Stable parameter id.
+    pub id: u32,
+    /// Display name.
+    pub name: String,
+    /// Unit string.
+    pub units: String,
+    /// Default normalized value.
+    pub default: f64,
+    /// Current normalized value.
+    pub value: f64,
+    /// Discrete step count, zero for continuous values.
+    pub steps: i32,
+    /// VST3 parameter flags.
+    pub flags: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ParameterInfo {
+    id: u32,
+    title: [u16; 128],
+    short_title: [u16; 128],
+    units: [u16; 128],
+    step_count: i32,
+    default_normalized: f64,
+    unit_id: u32,
+    flags: i32,
+}
+
+const _: () = assert!(std::mem::size_of::<ParameterInfo>() == 792);
+
+#[repr(C)]
+struct StateStream {
+    vtbl: *const StreamVtbl,
+    data: Vec<u8>,
+    position: usize,
+}
+
+impl StateStream {
+    fn new(data: Vec<u8>) -> Self {
+        Self {
+            vtbl: &STREAM_VTBL,
+            data,
+            position: 0,
+        }
+    }
+}
+
+#[repr(C)]
+struct StreamVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    read: unsafe extern "system" fn(*mut c_void, *mut c_void, i32, *mut i32) -> TResult,
+    write: unsafe extern "system" fn(*mut c_void, *mut c_void, i32, *mut i32) -> TResult,
+    seek: unsafe extern "system" fn(*mut c_void, i64, i32, *mut i64) -> TResult,
+    tell: unsafe extern "system" fn(*mut c_void, *mut i64) -> TResult,
+}
+
+static STREAM_VTBL: StreamVtbl = StreamVtbl {
+    query_interface: stream_query_interface,
+    add_ref: host_add_ref,
+    release: host_release,
+    read: stream_read,
+    write: stream_write,
+    seek: stream_seek,
+    tell: stream_tell,
+};
+
+unsafe extern "system" fn stream_query_interface(
+    object: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> TResult {
+    if iid.is_null() || out.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let iid = unsafe { std::slice::from_raw_parts(iid, 16) };
+    if iid == IID_BSTREAM || iid == IID_FUNKNOWN {
+        unsafe { *out = object };
+        K_RESULT_OK
+    } else {
+        unsafe { *out = std::ptr::null_mut() };
+        -1
+    }
+}
+
+unsafe extern "system" fn stream_read(
+    object: *mut c_void,
+    buffer: *mut c_void,
+    num_bytes: i32,
+    bytes_read: *mut i32,
+) -> TResult {
+    if object.is_null() || buffer.is_null() || num_bytes < 0 {
+        return K_INVALID_ARGUMENT;
+    }
+    let stream = unsafe { &mut *(object.cast::<StateStream>()) };
+    let available = stream.data.len().saturating_sub(stream.position);
+    let count = available.min(num_bytes as usize);
+    if count > 0 {
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                stream.data.as_ptr().add(stream.position),
+                buffer.cast::<u8>(),
+                count,
+            )
+        };
+        stream.position += count;
+    }
+    if !bytes_read.is_null() {
+        unsafe { *bytes_read = count as i32 };
+    }
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn stream_write(
+    object: *mut c_void,
+    buffer: *mut c_void,
+    num_bytes: i32,
+    bytes_written: *mut i32,
+) -> TResult {
+    if object.is_null() || buffer.is_null() || num_bytes < 0 {
+        return K_INVALID_ARGUMENT;
+    }
+    let stream = unsafe { &mut *(object.cast::<StateStream>()) };
+    let count = num_bytes as usize;
+    let end = stream.position.saturating_add(count);
+    if end > stream.data.len() {
+        stream.data.resize(end, 0);
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            buffer.cast::<u8>(),
+            stream.data.as_mut_ptr().add(stream.position),
+            count,
+        )
+    };
+    stream.position = end;
+    if !bytes_written.is_null() {
+        unsafe { *bytes_written = count as i32 };
+    }
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn stream_seek(
+    object: *mut c_void,
+    position: i64,
+    mode: i32,
+    result: *mut i64,
+) -> TResult {
+    if object.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let stream = unsafe { &mut *(object.cast::<StateStream>()) };
+    let base = match mode {
+        0 => 0,
+        1 => stream.position as i64,
+        2 => stream.data.len() as i64,
+        _ => return K_INVALID_ARGUMENT,
+    };
+    let target = match base.checked_add(position) {
+        Some(target) if target >= 0 => target,
+        _ => return K_INVALID_ARGUMENT,
+    };
+    stream.position = target as usize;
+    if !result.is_null() {
+        unsafe { *result = target };
+    }
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn stream_tell(object: *mut c_void, position: *mut i64) -> TResult {
+    if object.is_null() || position.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let stream = unsafe { &*(object.cast::<StateStream>()) };
+    unsafe { *position = stream.position as i64 };
+    K_RESULT_OK
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct ComponentHandlerVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    begin_edit: unsafe extern "system" fn(*mut c_void, u32) -> TResult,
+    perform_edit: unsafe extern "system" fn(*mut c_void, u32, f64) -> TResult,
+    end_edit: unsafe extern "system" fn(*mut c_void, u32) -> TResult,
+    restart_component: unsafe extern "system" fn(*mut c_void, i32) -> TResult,
+}
+
+#[repr(C)]
+struct ComponentHandler {
+    vtbl: *const ComponentHandlerVtbl,
+}
+
+static COMPONENT_HANDLER_VTBL: ComponentHandlerVtbl = ComponentHandlerVtbl {
+    query_interface: handler_query_interface,
+    add_ref: host_add_ref,
+    release: host_release,
+    begin_edit: handler_begin_edit,
+    perform_edit: handler_perform_edit,
+    end_edit: handler_end_edit,
+    restart_component: handler_restart_component,
+};
+
+static COMPONENT_HANDLER: OnceLock<usize> = OnceLock::new();
+
+unsafe extern "system" fn handler_query_interface(
+    object: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> TResult {
+    if iid.is_null() || out.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let iid = unsafe { std::slice::from_raw_parts(iid, 16) };
+    if iid == IID_COMPONENT_HANDLER || iid == IID_FUNKNOWN {
+        unsafe { *out = object };
+        K_RESULT_OK
+    } else {
+        unsafe { *out = std::ptr::null_mut() };
+        -1
+    }
+}
+
+unsafe extern "system" fn handler_begin_edit(_object: *mut c_void, _id: u32) -> TResult {
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn handler_perform_edit(
+    _object: *mut c_void,
+    _id: u32,
+    _value: f64,
+) -> TResult {
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn handler_end_edit(_object: *mut c_void, _id: u32) -> TResult {
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn handler_restart_component(_object: *mut c_void, _flags: i32) -> TResult {
+    K_RESULT_OK
+}
+
+fn component_handler() -> *mut c_void {
+    let address = *COMPONENT_HANDLER.get_or_init(|| {
+        let handler = ComponentHandler {
+            vtbl: &COMPONENT_HANDLER_VTBL,
+        };
+        Box::into_raw(Box::new(handler)) as usize
+    });
+    address as *mut c_void
 }
 
 /// The module entry point. `GetPluginFactory` takes no arguments.
@@ -502,12 +849,20 @@ impl Factory {
     }
 
     fn create(&self, cid: &[u8; 16]) -> Result<*mut c_void, PluginError> {
+        self.create_with_iid(cid, &IID_COMPONENT)
+    }
+
+    fn create_controller(&self, cid: &[u8; 16]) -> Result<*mut c_void, PluginError> {
+        self.create_with_iid(cid, &IID_EDIT_CONTROLLER)
+    }
+
+    fn create_with_iid(&self, cid: &[u8; 16], iid: &[u8; 16]) -> Result<*mut c_void, PluginError> {
         let object = self.raw.as_ptr();
         let table = unsafe { vtbl::<FactoryVtbl>(object) };
         let mut instance = std::ptr::null_mut();
         // SAFETY: `object` is a live factory and `instance` is writable.
         let result = unsafe {
-            ((*table).create_instance)(object, cid.as_ptr(), IID_COMPONENT.as_ptr(), &mut instance)
+            ((*table).create_instance)(object, cid.as_ptr(), iid.as_ptr(), &mut instance)
         };
         if result == K_RESULT_OK && !instance.is_null() {
             Ok(instance)
@@ -573,6 +928,53 @@ impl Component {
         unsafe { ((*table).terminate)(object) };
     }
 
+    fn controller_class_id(&self) -> Result<[u8; 16], PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        let mut cid = [0u8; 16];
+        // SAFETY: `object` is a live component and `cid` is a writable TUID.
+        let result = unsafe { ((*table).get_controller_class_id)(object, cid.as_mut_ptr()) };
+        if result == K_RESULT_OK && cid != [0; 16] {
+            Ok(cid)
+        } else {
+            Err(PluginError::Ffi(format!(
+                "getControllerClassId returned {result}"
+            )))
+        }
+    }
+
+    fn state(&self) -> Result<Vec<u8>, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        let mut stream = StateStream::new(Vec::new());
+        // SAFETY: `object` is a live component and the stream is a live
+        // IBStream for the duration of the call.
+        let result = unsafe {
+            ((*table).get_state)(object, (&mut stream as *mut StateStream).cast::<c_void>())
+        };
+        if result == K_RESULT_OK {
+            Ok(stream.data)
+        } else {
+            Err(PluginError::Ffi(format!("getState returned {result}")))
+        }
+    }
+
+    fn set_state(&self, bytes: &[u8]) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        let mut stream = StateStream::new(bytes.to_vec());
+        // SAFETY: `object` is a live component and the stream owns a copy of
+        // the bytes for the duration of the call.
+        let result = unsafe {
+            ((*table).set_state)(object, (&mut stream as *mut StateStream).cast::<c_void>())
+        };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!("setState returned {result}")))
+        }
+    }
+
     fn bus_count(&self, media: i32, direction: i32) -> i32 {
         let object = self.raw.as_ptr();
         let table = unsafe { vtbl::<ComponentVtbl>(object) };
@@ -629,12 +1031,239 @@ impl Component {
     }
 }
 
+fn connection_point(object: *mut c_void) -> Result<*mut c_void, PluginError> {
+    let table = unsafe { vtbl::<UnknownVtbl>(object) };
+    let mut point = std::ptr::null_mut();
+    // SAFETY: `object` is a live component or controller and `point` is
+    // writable.
+    let result =
+        unsafe { ((*table).query_interface)(object, IID_CONNECTION_POINT.as_ptr(), &mut point) };
+    if result == K_RESULT_OK && !point.is_null() {
+        Ok(point)
+    } else {
+        Err(PluginError::Ffi(format!(
+            "queryInterface(IConnectionPoint) returned {result}"
+        )))
+    }
+}
+
+/// A two-way processor/controller connection. It is disconnected and the
+/// queried references are released before the objects drop.
+struct Connection {
+    component: NonNull<c_void>,
+    controller: NonNull<c_void>,
+}
+
+impl Connection {
+    fn connect(component: *mut c_void, controller: *mut c_void) -> Option<Self> {
+        let component_point = connection_point(component).ok()?;
+        let controller_point = connection_point(controller).ok()?;
+        let component_table = unsafe { vtbl::<ConnectionPointVtbl>(component_point) };
+        let controller_table = unsafe { vtbl::<ConnectionPointVtbl>(controller_point) };
+        // SAFETY: both pointers are live IConnectionPoint objects from QI.
+        let first = unsafe { ((*component_table).connect)(component_point, controller_point) };
+        let second = unsafe { ((*controller_table).connect)(controller_point, component_point) };
+        if first != K_RESULT_OK && second != K_RESULT_OK {
+            unsafe {
+                release(component_point);
+                release(controller_point);
+            }
+            return None;
+        }
+        Some(Self {
+            component: NonNull::new(component_point)?,
+            controller: NonNull::new(controller_point)?,
+        })
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let component = self.component.as_ptr();
+        let controller = self.controller.as_ptr();
+        let component_table = unsafe { vtbl::<ConnectionPointVtbl>(component) };
+        let controller_table = unsafe { vtbl::<ConnectionPointVtbl>(controller) };
+        // SAFETY: both connection points are live and were connected.
+        unsafe {
+            ((*component_table).disconnect)(component, controller);
+            ((*controller_table).disconnect)(controller, component);
+            release(component);
+            release(controller);
+        }
+    }
+}
+
 impl Drop for Component {
     fn drop(&mut self) {
         if self.initialized.get() {
             self.terminate();
         }
         // SAFETY: the component holds one reference.
+        unsafe { release(self.raw.as_ptr()) };
+    }
+}
+
+struct Controller {
+    raw: NonNull<c_void>,
+    initialized: Cell<bool>,
+}
+
+impl Controller {
+    /// # Safety
+    ///
+    /// `raw` must be a live `IEditController`.
+    unsafe fn from_raw(raw: *mut c_void) -> Result<Self, PluginError> {
+        NonNull::new(raw)
+            .map(|raw| Self {
+                raw,
+                initialized: Cell::new(false),
+            })
+            .ok_or_else(|| PluginError::Ffi("edit controller is null".into()))
+    }
+
+    fn initialize(&self, host: *mut c_void) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        // SAFETY: `object` is a live controller and `host` is a live host
+        // application object.
+        let result = unsafe { ((*table).initialize)(object, host) };
+        if result == K_RESULT_OK {
+            self.initialized.set(true);
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "controller initialize returned {result}"
+            )))
+        }
+    }
+
+    fn set_component_handler(&self) {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        // SAFETY: `object` is a live controller and the handler is leaked for
+        // the process lifetime.
+        unsafe { ((*table).set_component_handler)(object, component_handler()) };
+    }
+
+    fn set_component_state(&self, bytes: &[u8]) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        let mut stream = StateStream::new(bytes.to_vec());
+        // SAFETY: `object` is a live controller and the stream owns the bytes.
+        let result = unsafe {
+            ((*table).set_component_state)(
+                object,
+                (&mut stream as *mut StateStream).cast::<c_void>(),
+            )
+        };
+        if result == K_RESULT_OK || result == K_NOT_IMPLEMENTED {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "setComponentState returned {result}"
+            )))
+        }
+    }
+
+    fn state(&self) -> Result<Vec<u8>, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        let mut stream = StateStream::new(Vec::new());
+        // SAFETY: `object` is a live controller and the stream is a live
+        // IBStream for the duration of the call.
+        let result = unsafe {
+            ((*table).get_state)(object, (&mut stream as *mut StateStream).cast::<c_void>())
+        };
+        if result == K_RESULT_OK {
+            Ok(stream.data)
+        } else if result == K_NOT_IMPLEMENTED {
+            Ok(Vec::new())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "controller getState returned {result}"
+            )))
+        }
+    }
+
+    fn set_state(&self, bytes: &[u8]) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        let mut stream = StateStream::new(bytes.to_vec());
+        // SAFETY: `object` is a live controller and the stream owns the bytes.
+        let result = unsafe {
+            ((*table).set_state)(object, (&mut stream as *mut StateStream).cast::<c_void>())
+        };
+        if result == K_RESULT_OK || result == K_NOT_IMPLEMENTED {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "controller setState returned {result}"
+            )))
+        }
+    }
+
+    fn parameter_count(&self) -> i32 {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        // SAFETY: `object` is a live controller.
+        unsafe { ((*table).get_parameter_count)(object) }
+    }
+
+    fn parameter_info(&self, index: i32) -> Result<ParameterInfo, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        let mut info = ParameterInfo {
+            id: 0,
+            title: [0; 128],
+            short_title: [0; 128],
+            units: [0; 128],
+            step_count: 0,
+            default_normalized: 0.0,
+            unit_id: 0,
+            flags: 0,
+        };
+        // SAFETY: `object` is a live controller and `info` is writable.
+        let result = unsafe { ((*table).get_parameter_info)(object, index, &mut info) };
+        if result == K_RESULT_OK {
+            Ok(info)
+        } else {
+            Err(PluginError::Ffi(format!(
+                "getParameterInfo({index}) returned {result}"
+            )))
+        }
+    }
+
+    fn parameter(&self, id: u32) -> f64 {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        // SAFETY: `object` is a live controller.
+        unsafe { ((*table).get_param_normalized)(object, id) }
+    }
+
+    fn set_parameter(&self, id: u32, value: f64) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        // SAFETY: `object` is a live controller.
+        let result = unsafe { ((*table).set_param_normalized)(object, id, value) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "setParamNormalized({id}) returned {result}"
+            )))
+        }
+    }
+}
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        if self.initialized.get() {
+            let object = self.raw.as_ptr();
+            let table = unsafe { vtbl::<ControllerVtbl>(object) };
+            // SAFETY: `object` is a live, initialized controller.
+            unsafe { ((*table).terminate)(object) };
+        }
+        // SAFETY: the controller holds one reference.
         unsafe { release(self.raw.as_ptr()) };
     }
 }
@@ -837,15 +1466,334 @@ unsafe extern "system" fn host_get_name(_object: *mut c_void, name: *mut u16) ->
 
 unsafe extern "system" fn host_create_instance(
     _object: *mut c_void,
-    _cid: *const u8,
-    _iid: *const u8,
+    cid: *const u8,
+    iid: *const u8,
     out: *mut *mut c_void,
 ) -> TResult {
-    if !out.is_null() {
-        // SAFETY: `out` is writable when it is not null.
-        unsafe { *out = std::ptr::null_mut() };
+    if cid.is_null() || iid.is_null() || out.is_null() {
+        return K_INVALID_ARGUMENT;
     }
-    K_RESULT_FALSE
+    let cid = unsafe { std::slice::from_raw_parts(cid, 16) };
+    let iid = unsafe { std::slice::from_raw_parts(iid, 16) };
+    if cid == IID_MESSAGE && (iid == IID_MESSAGE || iid == IID_FUNKNOWN) {
+        let message = Box::new(Message {
+            vtbl: &MESSAGE_VTBL,
+            id: None,
+            attributes: attribute_list(),
+        });
+        unsafe { *out = Box::into_raw(message).cast::<c_void>() };
+        K_RESULT_OK
+    } else if cid == IID_ATTRIBUTE_LIST && (iid == IID_ATTRIBUTE_LIST || iid == IID_FUNKNOWN) {
+        unsafe { *out = attribute_list().cast::<c_void>() };
+        K_RESULT_OK
+    } else {
+        unsafe { *out = std::ptr::null_mut() };
+        K_RESULT_FALSE
+    }
+}
+
+#[repr(C)]
+struct Message {
+    vtbl: *const MessageVtbl,
+    id: Option<std::ffi::CString>,
+    attributes: *mut AttributeList,
+}
+
+#[repr(C)]
+struct MessageVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    get_message_id: unsafe extern "system" fn(*mut c_void) -> *const i8,
+    set_message_id: unsafe extern "system" fn(*mut c_void, *const i8),
+    get_attributes: unsafe extern "system" fn(*mut c_void) -> *mut c_void,
+}
+
+#[repr(C)]
+struct AttributeList {
+    vtbl: *const AttributeListVtbl,
+    ints: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    floats: std::sync::Mutex<std::collections::HashMap<String, f64>>,
+    strings: std::sync::Mutex<std::collections::HashMap<String, Vec<u16>>>,
+}
+
+#[repr(C)]
+struct AttributeListVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    set_int: unsafe extern "system" fn(*mut c_void, *const i8, i64) -> TResult,
+    get_int: unsafe extern "system" fn(*mut c_void, *const i8, *mut i64) -> TResult,
+    set_float: unsafe extern "system" fn(*mut c_void, *const i8, f64) -> TResult,
+    get_float: unsafe extern "system" fn(*mut c_void, *const i8, *mut f64) -> TResult,
+    set_string: unsafe extern "system" fn(*mut c_void, *const i8, *const u16) -> TResult,
+    get_string: unsafe extern "system" fn(*mut c_void, *const i8, *mut u16, u32) -> TResult,
+    set_binary: unsafe extern "system" fn(*mut c_void, *const i8, *const c_void, u32) -> TResult,
+    get_binary:
+        unsafe extern "system" fn(*mut c_void, *const i8, *mut *const c_void, *mut u32) -> TResult,
+}
+
+static MESSAGE_VTBL: MessageVtbl = MessageVtbl {
+    query_interface: message_query_interface,
+    add_ref: host_add_ref,
+    release: message_release,
+    get_message_id: message_id,
+    set_message_id: message_set_id,
+    get_attributes: message_attributes,
+};
+
+static ATTRIBUTE_LIST_VTBL: AttributeListVtbl = AttributeListVtbl {
+    query_interface: attribute_query_interface,
+    add_ref: host_add_ref,
+    release: host_release,
+    set_int: attribute_set_int,
+    get_int: attribute_get_int,
+    set_float: attribute_set_float,
+    get_float: attribute_get_float,
+    set_string: attribute_set_string,
+    get_string: attribute_get_string,
+    set_binary: attribute_set_binary,
+    get_binary: attribute_get_binary,
+};
+
+static ATTRIBUTE_LIST: OnceLock<usize> = OnceLock::new();
+
+fn attribute_list() -> *mut AttributeList {
+    let address = *ATTRIBUTE_LIST.get_or_init(|| {
+        let list = AttributeList {
+            vtbl: &ATTRIBUTE_LIST_VTBL,
+            ints: std::sync::Mutex::new(std::collections::HashMap::new()),
+            floats: std::sync::Mutex::new(std::collections::HashMap::new()),
+            strings: std::sync::Mutex::new(std::collections::HashMap::new()),
+        };
+        Box::into_raw(Box::new(list)) as usize
+    });
+    address as *mut AttributeList
+}
+
+unsafe extern "system" fn message_query_interface(
+    object: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> TResult {
+    if iid.is_null() || out.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let iid = unsafe { std::slice::from_raw_parts(iid, 16) };
+    if iid == IID_MESSAGE || iid == IID_FUNKNOWN {
+        unsafe { *out = object };
+        K_RESULT_OK
+    } else {
+        unsafe { *out = std::ptr::null_mut() };
+        -1
+    }
+}
+
+unsafe extern "system" fn message_release(object: *mut c_void) -> u32 {
+    if !object.is_null() {
+        drop(unsafe { Box::from_raw(object.cast::<Message>()) });
+    }
+    0
+}
+
+unsafe extern "system" fn message_id(object: *mut c_void) -> *const i8 {
+    if object.is_null() {
+        return std::ptr::null();
+    }
+    let message = unsafe { &*(object.cast::<Message>()) };
+    message
+        .id
+        .as_ref()
+        .map_or(std::ptr::null(), |id| id.as_ptr())
+}
+
+unsafe extern "system" fn message_set_id(object: *mut c_void, id: *const i8) {
+    if object.is_null() || id.is_null() {
+        return;
+    }
+    let message = unsafe { &mut *(object.cast::<Message>()) };
+    message.id = Some(unsafe { std::ffi::CStr::from_ptr(id) }.to_owned());
+}
+
+unsafe extern "system" fn message_attributes(object: *mut c_void) -> *mut c_void {
+    if object.is_null() {
+        return std::ptr::null_mut();
+    }
+    let message = unsafe { &*(object.cast::<Message>()) };
+    message.attributes.cast::<c_void>()
+}
+
+unsafe extern "system" fn attribute_query_interface(
+    object: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> TResult {
+    if iid.is_null() || out.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let iid = unsafe { std::slice::from_raw_parts(iid, 16) };
+    if iid == IID_ATTRIBUTE_LIST || iid == IID_FUNKNOWN {
+        unsafe { *out = object };
+        K_RESULT_OK
+    } else {
+        unsafe { *out = std::ptr::null_mut() };
+        -1
+    }
+}
+
+unsafe fn attribute_key(id: *const i8) -> Option<String> {
+    if id.is_null() {
+        None
+    } else {
+        Some(
+            unsafe { std::ffi::CStr::from_ptr(id) }
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+}
+
+unsafe extern "system" fn attribute_set_int(
+    object: *mut c_void,
+    id: *const i8,
+    value: i64,
+) -> TResult {
+    let (Some(list), Some(key)) = (unsafe { object.cast::<AttributeList>().as_ref() }, unsafe {
+        attribute_key(id)
+    }) else {
+        return K_INVALID_ARGUMENT;
+    };
+    list.ints.lock().unwrap().insert(key, value);
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn attribute_get_int(
+    object: *mut c_void,
+    id: *const i8,
+    value: *mut i64,
+) -> TResult {
+    if value.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let (Some(list), Some(key)) = (unsafe { object.cast::<AttributeList>().as_ref() }, unsafe {
+        attribute_key(id)
+    }) else {
+        return K_INVALID_ARGUMENT;
+    };
+    match list.ints.lock().unwrap().get(&key) {
+        Some(found) => {
+            unsafe { *value = *found };
+            K_RESULT_OK
+        }
+        None => K_RESULT_FALSE,
+    }
+}
+
+unsafe extern "system" fn attribute_set_float(
+    object: *mut c_void,
+    id: *const i8,
+    value: f64,
+) -> TResult {
+    let (Some(list), Some(key)) = (unsafe { object.cast::<AttributeList>().as_ref() }, unsafe {
+        attribute_key(id)
+    }) else {
+        return K_INVALID_ARGUMENT;
+    };
+    list.floats.lock().unwrap().insert(key, value);
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn attribute_get_float(
+    object: *mut c_void,
+    id: *const i8,
+    value: *mut f64,
+) -> TResult {
+    if value.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let (Some(list), Some(key)) = (unsafe { object.cast::<AttributeList>().as_ref() }, unsafe {
+        attribute_key(id)
+    }) else {
+        return K_INVALID_ARGUMENT;
+    };
+    match list.floats.lock().unwrap().get(&key) {
+        Some(found) => {
+            unsafe { *value = *found };
+            K_RESULT_OK
+        }
+        None => K_RESULT_FALSE,
+    }
+}
+
+unsafe extern "system" fn attribute_set_string(
+    object: *mut c_void,
+    id: *const i8,
+    value: *const u16,
+) -> TResult {
+    let (Some(list), Some(key)) = (unsafe { object.cast::<AttributeList>().as_ref() }, unsafe {
+        attribute_key(id)
+    }) else {
+        return K_INVALID_ARGUMENT;
+    };
+    let mut units = Vec::new();
+    let mut index = 0;
+    while !value.is_null() {
+        let unit = unsafe { *value.add(index) };
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+        index += 1;
+    }
+    list.strings.lock().unwrap().insert(key, units);
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn attribute_get_string(
+    object: *mut c_void,
+    id: *const i8,
+    value: *mut u16,
+    size_in_bytes: u32,
+) -> TResult {
+    if value.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let (Some(list), Some(key)) = (unsafe { object.cast::<AttributeList>().as_ref() }, unsafe {
+        attribute_key(id)
+    }) else {
+        return K_INVALID_ARGUMENT;
+    };
+    let strings = list.strings.lock().unwrap();
+    let Some(found) = strings.get(&key) else {
+        return K_RESULT_FALSE;
+    };
+    let capacity = (size_in_bytes as usize / 2).saturating_sub(1);
+    if found.len() > capacity {
+        return K_RESULT_FALSE;
+    }
+    for (index, unit) in found.iter().enumerate() {
+        unsafe { *value.add(index) = *unit };
+    }
+    unsafe { *value.add(found.len()) = 0 };
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn attribute_set_binary(
+    _object: *mut c_void,
+    _id: *const i8,
+    _data: *const c_void,
+    _size: u32,
+) -> TResult {
+    K_NOT_IMPLEMENTED
+}
+
+unsafe extern "system" fn attribute_get_binary(
+    _object: *mut c_void,
+    _id: *const i8,
+    _data: *mut *const c_void,
+    _size: *mut u32,
+) -> TResult {
+    K_NOT_IMPLEMENTED
 }
 
 /// One loaded VST3 module with one initialized audio processor.
@@ -855,6 +1803,8 @@ unsafe extern "system" fn host_create_instance(
 /// object is released.
 pub struct Vst3Instance {
     processor: Processor,
+    controller: Option<Controller>,
+    connection: Option<Connection>,
     component: Component,
     // Ownership only: these two keep the module and factory alive, and the
     // field order drops them after the objects they own.
@@ -866,6 +1816,7 @@ pub struct Vst3Instance {
     latency: u32,
     tail: u32,
     active: bool,
+    params: Vec<Vst3ParamInfo>,
     /// Per-channel pointer lists, sized once at load. A block fills them in
     /// place, so the audio path does not allocate.
     input_ptrs: Vec<*mut f32>,
@@ -911,7 +1862,21 @@ impl Vst3Instance {
 
         let class = audio_class(&factory)?;
         let component = unsafe { Component::from_raw(factory.create(&class.cid)?) }?;
+        let controller_class = component.controller_class_id().ok();
         component.initialize(host_application())?;
+        let controller = match controller_class {
+            Some(cid) => {
+                let raw = factory.create_controller(&cid)?;
+                let controller = unsafe { Controller::from_raw(raw) }?;
+                controller.initialize(host_application())?;
+                controller.set_component_handler();
+                Some(controller)
+            }
+            None => None,
+        };
+        let connection = controller.as_ref().and_then(|controller| {
+            Connection::connect(component.raw.as_ptr(), controller.raw.as_ptr())
+        });
         let processor =
             unsafe { Processor::from_raw(component.query_interface(&IID_AUDIO_PROCESSOR)?) }?;
 
@@ -972,6 +1937,17 @@ impl Vst3Instance {
             component.activate_bus(0, 1, index, false)?;
         }
         processor.setup(sample_rate, max_frames)?;
+        if let Some(controller) = &controller {
+            if let Ok(component_state) = component.state() {
+                if !component_state.is_empty() {
+                    controller.set_component_state(&component_state)?;
+                }
+            }
+        }
+        let params = controller
+            .as_ref()
+            .map(collect_parameters)
+            .unwrap_or_default();
         component.set_active(true)?;
         processor.set_processing(true)?;
 
@@ -979,6 +1955,8 @@ impl Vst3Instance {
         let tail = processor.tail();
         Ok(Self {
             processor,
+            controller,
+            connection,
             component,
             _factory: factory,
             _library: library,
@@ -988,6 +1966,7 @@ impl Vst3Instance {
             latency,
             tail,
             active: true,
+            params,
             input_ptrs: vec![std::ptr::null_mut(); channels],
             output_ptrs: vec![std::ptr::null_mut(); channels],
             input_buses: vec![EMPTY_BUS; input_bus_count as usize],
@@ -1018,6 +1997,134 @@ impl Vst3Instance {
     /// Samples that can follow the last input.
     pub const fn tail_samples(&self) -> u32 {
         self.tail
+    }
+
+    /// Parameters enumerated from the edit controller.
+    pub fn parameters(&self) -> &[Vst3ParamInfo] {
+        &self.params
+    }
+
+    /// Current normalized value of one parameter.
+    pub fn parameter(&self, id: u32) -> Option<f64> {
+        let controller = self.controller.as_ref()?;
+        self.params.iter().find(|param| param.id == id)?;
+        Some(controller.parameter(id))
+    }
+
+    /// Change a normalized parameter value on the controller. The value is
+    /// clamped to 0..=1 and stored in the controller state.
+    pub fn set_parameter(&mut self, id: u32, value: f64) -> Result<(), PluginError> {
+        if !value.is_finite() {
+            return Err(PluginError::InvalidValue);
+        }
+        let controller = self
+            .controller
+            .as_ref()
+            .ok_or(PluginError::InvalidParam { id })?;
+        let param = self
+            .params
+            .iter_mut()
+            .find(|param| param.id == id)
+            .ok_or(PluginError::InvalidParam { id })?;
+        let value = value.clamp(0.0, 1.0);
+        controller.set_parameter(id, value)?;
+        param.value = value;
+        Ok(())
+    }
+
+    /// Save the component and controller state as one versioned blob.
+    pub fn save_plugin_state(&self) -> Result<Vec<u8>, PluginError> {
+        let component = self.component.state()?;
+        let controller = match &self.controller {
+            Some(controller) => controller.state()?,
+            None => Vec::new(),
+        };
+        if component.len() > STATE_LIMIT || controller.len() > STATE_LIMIT {
+            return Err(PluginError::StateTooLarge {
+                bytes: component.len().max(controller.len()),
+                limit: STATE_LIMIT,
+            });
+        }
+        let mut state = Vec::with_capacity(20 + component.len() + controller.len());
+        state.extend_from_slice(STATE_MAGIC);
+        state.extend_from_slice(&STATE_VERSION.to_le_bytes());
+        state.extend_from_slice(&(component.len() as u32).to_le_bytes());
+        state.extend_from_slice(&(controller.len() as u32).to_le_bytes());
+        state.extend_from_slice(&component);
+        state.extend_from_slice(&controller);
+        Ok(state)
+    }
+
+    /// Load a blob written by [`Self::save_plugin_state`].
+    pub fn load_plugin_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
+        if bytes.len() < 20 || &bytes[..8] != STATE_MAGIC {
+            return Err(PluginError::BadState("not a RustDAW VST3 state".into()));
+        }
+        let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        if version != STATE_VERSION {
+            return Err(PluginError::BadState(format!(
+                "VST3 state version {version} is not {STATE_VERSION}"
+            )));
+        }
+        let component_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let controller_len = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        if component_len > STATE_LIMIT || controller_len > STATE_LIMIT {
+            return Err(PluginError::StateTooLarge {
+                bytes: component_len.max(controller_len),
+                limit: STATE_LIMIT,
+            });
+        }
+        let expected = 20usize
+            .checked_add(component_len)
+            .and_then(|size| size.checked_add(controller_len))
+            .ok_or_else(|| PluginError::BadState("state length overflows".into()))?;
+        if expected != bytes.len() {
+            return Err(PluginError::BadState(format!(
+                "state has {} bytes, expected {expected}",
+                bytes.len()
+            )));
+        }
+        if self.controller.is_none() && controller_len != 0 {
+            return Err(PluginError::BadState(
+                "state has controller data but the plugin has no controller".into(),
+            ));
+        }
+        let component = &bytes[20..20 + component_len];
+        let controller = &bytes[20 + component_len..];
+        let was_active = self.active;
+        if was_active {
+            self.processor.set_processing(false)?;
+            self.component.set_active(false)?;
+            self.active = false;
+        }
+        let result = self.apply_state(component, controller);
+        if was_active {
+            let reactivated = self.component.set_active(true).and_then(|()| {
+                self.processor.set_processing(true)?;
+                self.active = true;
+                Ok(())
+            });
+            reactivated?;
+            self.latency = self.processor.latency();
+            self.tail = self.processor.tail();
+        }
+        result
+    }
+
+    fn apply_state(&mut self, component: &[u8], controller: &[u8]) -> Result<(), PluginError> {
+        self.component.set_state(component)?;
+        if let Some(controller_object) = &self.controller {
+            controller_object.set_component_state(component)?;
+            if !controller.is_empty() {
+                controller_object.set_state(controller)?;
+            }
+        }
+        if let Some(controller_object) = &self.controller {
+            for param in &mut self.params {
+                param.value = controller_object.parameter(param.id);
+            }
+        }
+        Ok(())
     }
 
     /// True when the component is active and processing.
@@ -1154,6 +2261,44 @@ impl Vst3Instance {
     }
 }
 
+const STATE_MAGIC: &[u8; 8] = b"RDAW3ST1";
+const STATE_VERSION: u32 = 1;
+const STATE_LIMIT: usize = 16 * 1024 * 1024;
+
+fn collect_parameters(controller: &Controller) -> Vec<Vst3ParamInfo> {
+    let count = controller.parameter_count();
+    if !(0..=100_000).contains(&count) {
+        return Vec::new();
+    }
+    let mut params = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        let Ok(info) = controller.parameter_info(index) else {
+            continue;
+        };
+        if info.id == 0 && info.title[0] == 0 {
+            continue;
+        }
+        params.push(Vst3ParamInfo {
+            id: info.id,
+            name: fixed_utf16(&info.title),
+            units: fixed_utf16(&info.units),
+            default: info.default_normalized,
+            value: controller.parameter(info.id),
+            steps: info.step_count,
+            flags: info.flags,
+        });
+    }
+    params
+}
+
+fn fixed_utf16(text: &[u16]) -> String {
+    let end = text
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..end])
+}
+
 // SAFETY: a `Vst3Instance` owns its component, processor and module. Moving it
 // to another thread transfers the only handle; the type is not `Sync`, so no
 // two threads can call it at the same time. A plugin that must run on a
@@ -1162,6 +2307,7 @@ unsafe impl Send for Vst3Instance {}
 
 impl Drop for Vst3Instance {
     fn drop(&mut self) {
+        self.connection.take();
         if self.active {
             let _ = self.processor.set_processing(false);
             let _ = self.component.set_active(false);
