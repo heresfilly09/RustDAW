@@ -11,6 +11,7 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 | VST3 processing | `TBaseAudioPlugin` 1960 B / 119 slots, `TVST3Plugin` 2432 B / 119 slots / 55 overrides, `TVSTPlugin` 2528 B / 121 slots, `TCLAPPlugin` 2504 B / 119 slots; `IComponent` 14 slots, `IAudioPluginStream` 5 slots | `process.rs` | shared base and ABI slot counts confirmed; slot roles candidate |
 | CLAP support | `TCLAPPlugin` 2504 B / 119 slots / 32 overrides, `TCLAPPluginEditor` 128 B, `TCLAPPanel` 1432 B, `TCLAPPlugin.TEventList` 40 B, `TPluginFormatCLAP` 48 B; `clap_entry`; CLAP failure strings | `clap.rs` | classes and strings confirmed; id rules candidate |
 | Parameter automation | `TVST3ParameterChanges` 32 B / 6 slots, `TVST3ParamValueQueue` 40 B / 7 slots, `TVST3ParamValue` record, `IComponentHandler` 7 slots, `IAudioPluginHost` 28 slots, `TVST3ParamMenuInfo` 312 B | `param.rs` | interface slots confirmed; ramp shape candidate |
+| State save/restore | `TVST3BStream` 32 B / 7 slots (`IBStream`), read body 0x761CE0, `TExtractedPluginState` 64 B, `TVSTPresetFile` 2616 B, `TBStream` 56 B / 7 slots | `state.rs` | stream forwarding and interface confirmed; container layout is Rust's |
 
 The module imports `LoadLibraryA`, `LoadLibraryW`, `LoadLibraryExW`,
 `GetProcAddress` and `FreeLibrary` from `kernel32.dll`, so it opens plugin
@@ -192,6 +193,51 @@ The linear ramp is the host's choice. The reference may hand the plugin a step
 or a curve, so the ramp shape is candidate. The queue replacement rule follows
 `addPoint`; the exact duplicate-offset behavior is candidate.
 
+## 5. State save and restore
+
+VST3 saves and loads a plugin through `IComponent::setState` and `getState`.
+Both take an `IBStream` (7 slots: 3 `FUnknown` plus read, write, seek, tell).
+The reference implements it in `TVST3BStream` (32 B, unit
+`Plugin.Formats.VST3`). The `read` body at 0x761CE0 forwards the call:
+
+```text
+0x761CE0  mov rax, [rcx + 8]     ; inner stream object
+0x761CF2  call [rax + 0x30]      ; its seventh vtable slot
+0x761CF8  test rbx, rbx          ; out byte count
+0x761CFD  mov [rbx], eax
+0x761CFF  xor eax, eax           ; kResultOk
+```
+
+So the wrapper holds a second stream at `+8`, passes the buffer and the count
+through, and reports the count to the caller. The same class covers both save
+and load.
+
+Other state classes:
+
+| Class | Size | Slots | Unit | Role |
+|-------|------|-------|------|------|
+| `TExtractedPluginState` | 64 | 0 | `VSTPlug` | VST2 chunk holder |
+| `TVSTPresetFile` | 2616 | 0 | `VstPresetFile` | preset file |
+| `TBStream` | 56 | 7 | `VstPresetFile` | `IBStream` over a preset |
+| `TPluginPresetInfo` | 64 | 0 | `Plugin.Info` | one preset record |
+| `TPluginPresetList` | 88 | 0 | `Plugin.List` | preset list |
+
+The Rust model:
+
+- `ByteStream` is the `IBStream` shape: `write`, `read`, `seek` with start,
+  current and end modes, and `tell`. A seek past the end is allowed; a gap is
+  filled with zeros on the next write. A read at the end returns zero.
+- `PluginState` is one opaque chunk with the format that wrote it.
+- `StateEntry` names one chunk.
+- `StateContainer` is one project chunk. Its layout is `RDPS`, a `u16`
+  version, a `u32` count, then per entry the name, kind, data and a `u32`
+  FNV-1a checksum. Decode checks the magic, version, lengths, UTF-8 name, kind
+  code, checksum and trailing bytes. One chunk is limited to 1 MiB by default.
+
+The reference container layout is not recovered, so the `RDPS` layout is this
+project's format (candidate for the reference). The stream shape and the
+forwarding body are confirmed.
+
 ## 7. Rust tests
 
 `cargo test -p rustdaw-plugins` covers:
@@ -206,7 +252,10 @@ or a curve, so the ramp shape is candidate. The queue replacement rule follows
 - CLAP version compatibility, feature mapping, descriptor validation, duplicate
   ids and registry lookup;
 - normalized parameter ranges, range checks, unique ids and defaults;
-- queue order, replacement, block bounds and lane ramps.
+- queue order, replacement, block bounds and lane ramps;
+- stream read, write, seek and the zero gap;
+- state round-trip, replacement, size limit, bad magic/version, truncation,
+  checksum and trailing bytes.
 
 ## 8. Open questions
 

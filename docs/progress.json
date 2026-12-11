@@ -189,7 +189,7 @@
         },
         {
           "name": "State save/restore",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Sandboxing",
