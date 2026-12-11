@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..note
         },
     )?;
-    engine.set_note_sink(CountSink::default());
+    engine.set_note_sink(CountSink);
 
     let stream = engine.open_device()?;
     thread::sleep(Duration::from_millis(1_100));

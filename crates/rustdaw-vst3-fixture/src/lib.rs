@@ -10,7 +10,11 @@
 //! alive for the process lifetime and the module has no editor, parameters or
 //! state.
 
-#![allow(non_snake_case, clippy::missing_safety_doc)]
+#![allow(
+    non_snake_case,
+    clippy::missing_safety_doc,
+    clippy::redundant_field_names
+)]
 
 use std::ffi::c_void;
 

@@ -157,7 +157,8 @@ impl CpalDevice {
                     if data.is_empty() {
                         return;
                     }
-                    if data.len() % channels != 0 {
+                    let device_frames = data.len() / channels;
+                    if device_frames * channels != data.len() {
                         data.fill(0.0);
                         return;
                     }
