@@ -15,8 +15,10 @@
 //!
 //! See `docs/re-notes/11-transport-project.md`.
 
+pub mod metronome;
 pub mod transport;
 
+pub use metronome::{Click, ClickVoice, Metronome};
 pub use rustdaw_sequencer::{Tick, PPQ};
 pub use transport::{Transport, TransportBlock, TransportState};
 

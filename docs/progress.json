@@ -405,7 +405,8 @@
         },
         {
           "name": "Metronome",
-          "status": "not_started"
+          "status": "done",
+          "progress": "grid + accent + count-in"
         },
         {
           "name": "Loop points",

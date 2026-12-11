@@ -158,7 +158,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 |-----------|--------|----------|-------|
 | Play / Stop / Record | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `rustdaw-project::transport`: stopped/playing/recording state, fractional tick clock, tempo-aware advance, stop returns to the launch tick |
 | Tempo / time signature | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TTempoMap` 96 PPQ path; tempo and time-signature changes, bar/beat lookup, tick/ms/sample conversion in both directions |
-| Metronome | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Metronome | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Beat grid follows tempo and time signatures, bar accent, count-in bars, fixed-storage click voice with separate normal/accent levels |
 | Loop points | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Project save / load | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Custom binary + JSON |
 | Audio export (WAV/FLAC) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Offline render |
