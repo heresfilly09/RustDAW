@@ -57,9 +57,9 @@ flowchart LR
   handle["+0x14 bind handle"]
   entry["+0x2A8 selected entry<br/>table 0x12B1098"]
   rec["+0x2B0 record<br/>0x5774F0"]
-  sends["5 voice send records<br/>+0xA8 + i*0x24"]
+  envelopes["5 voice send-envelope states<br/>+0xA8 + i*0x24"]
   chan["+0x260 channel<br/>TChannel family"]
-  sample["+0x0C TChanWAVSample<br/>class ref 0x5CE550, 0x498 bytes<br/>5 x 0xA0 sources at +0x170"]
+  sample["+0x0C TChanWAVSample<br/>class ref 0x5CE550, 0x498 bytes<br/>5 x 0xA0 envelopes at +0x170"]
   buf["+0x2E8<br/>TResampler instance<br/>class ref 0x278980, 352 bytes"]
   cfg["0x27D360<br/>buffer config"]
   slot15h["Hybrid slot 15<br/>0x928700"]
@@ -94,9 +94,9 @@ flowchart LR
   bind --> handle
   hybrid --> entry
   entry --> rec
-  hybrid --> sends
+  hybrid --> envelopes
   chan -->|"0x9248AB / +0x330"| sample
-  sample -->|"0x5CE230 x5"| sends
+  sample -->|"0x5CE230 x5"| envelopes
   hybrid --> slot15h
   audio --> slot15a
   clsinit -->|"class ref"| slot15h
@@ -127,13 +127,17 @@ flowchart LR
   classDef confirmed fill:#d4edda,stroke:#2e7d32,color:#000
   classDef candidate fill:#fff3cd,stroke:#b26a00,color:#000
   classDef open fill:#f8d7da,stroke:#c62828,color:#000
-  class base,hybrid,gen,audio,auto,slot0,entry,rec,sends,sample,slots,slot15h,slot15a,inst,alloc,s16,s32,s64 confirmed
+  class base,hybrid,gen,audio,auto,slot0,entry,rec,envelopes,sample,slots,slot15h,slot15a,inst,alloc,s16,s32,s64 confirmed
   class bind,handle,chan,buf,cfg,builder,clsinit,kind,prep,shift,aux,fmt,render,bufmix candidate
 ```
 
-The five sends are the strongest link to the mixer: the `TChanWAVSample` at
-`+0x0C` owns five 0xA0-byte source records at `+0x170+i*0xA0`, and 0x5CE230
-copies each into the voice at `+0xA8+i*0x24`. The render path
+The five send-level envelopes are the strongest link to the mixer: the
+`TChanWAVSample` at `+0x0C` owns five 0xA0-byte envelope records at
+`+0x170+i*0xA0`, and 0x5CE230 copies each into the voice at `+0xA8+i*0x24`.
+Record 1 is the active/default envelope; the runtime trace saw its voice state
+at `(2, 1.0, 1.0)` and the other four at `(1, 0, 0)` in all 45 voices. The
+`+0x490` tail is zero at construction, init and destruction; no reader or
+writer was found. The render path
 is now proven through the first sample copy: AudioClip slot 13 passes the
 `+0x2E8` buffer to 0x27EB90, which dispatches on `[buffer+0x48]` to
 0x27DFE0/0x27E1F0/0x27E3F0. The API names and the `+0xF0`/`+0xF8` roles remain
@@ -205,9 +209,10 @@ flowchart LR
 | Base slots 4-16 | confirmed | `dumps/mixvoice-base-and-init.disasm.txt` |
 | Hybrid/GenPlug constructor order | confirmed | same dump |
 | `0x927100` bind/register | candidate | call order and `+0x14` success test |
-| `+0x0C` sample object | confirmed (static) | 0x9248AB sets it to `[[+0x260]+0x330]`; 0xBE4570 creates that object with class ref 0x5CE550 = `TChanWAVSample` (0x498 bytes, unit `Instruments`); 0x5CE5C0 fills five 0xA0 records at `+0x170`; 05 section 4.5.2 |
-| `TChanWAVSample` five sends | confirmed (static) | 0x170 + 5*0xA0 = 0x490, eight bytes before the instance end; 0x5CE0A0 initialises each record; 0x5CE230 copies six fields into the voice; `dumps/mixvoice-chan-sample.disasm.txt` |
-| `TChanWAVSample` live class ref | open | 4.8.1 read `[self+0x0C]` and the 0x290030 object, but not a class ref; the class identity comes from class ref 0x5CE550 in the static chain |
+| `+0x0C` sample object | confirmed (static and runtime) | 0x9248AB sets it to `[[+0x260]+0x330]`; 0xBE4570 creates that object with class ref 0x5CE550 = `TChanWAVSample` (0x498 bytes, unit `Instruments`); 0x5CE5C0 fills five 0xA0 records at `+0x170`; 05 section 4.5.2 |
+| `TChanWAVSample` live class ref | confirmed (runtime) | 45 AudioClip ctors over 8 samples: `[channel+0x330]` = `[voice+0x0C]`; VMT RVA 0x5CE550; class name `TChanWAVSample`; `[0x5CE488]` = the same VMT. `tools/trace-chan-sample.py`; 05 section 4.5.2.1 |
+| `TChanWAVSample` five envelopes | confirmed shape; working name; targets open | Five 0xA0 records at `+0x170..+0x48F` are send-level envelopes; 0x5CDE60 computes four stage coefficients and three points; 0x5CE230 copies each into a 0x24 voice state. Record `i` maps to voice send slot `i` (working name); record 1 is active `(2, 1.0)` and records 0/2/3/4 are idle `(1, 0.0)` in all 45 traced voices. 05 section 4.5.2.2 |
+| `+0x490` tail | candidate: alignment padding | Zero in all 45 ctors and in the first 30 logged channel inits/calls (cap 30); no sample-code access found; five records end at 0x490 and the instance is 0x498 bytes. 05 section 4.5.2.3 |
 | `+0x22C` voice kind | candidate | GenPlug sets 1; AutomationClip sets -1; Hybrid/AudioClip do not write it |
 | Slot 15 factory allocation | confirmed | classref -> 0x10320 -> VMT -0x30 (0xF960) -> 0x9410/0xFB40; 0x928728 replaces self |
 | `+0x2E8` store | instance write confirmed; object is `TResampler` | 0x92873F / 0x928C3F store the 0x27D070 result; the class ref 0x278980 comes from slot 0x2788B8 |
@@ -235,12 +240,12 @@ flowchart LR
 | AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
 | Audio sample copy path | confirmed | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. The 2-channel format-1 render ran 0x27E3F0 (4.8.2). `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record and the `TChanWAVSample` send-source decode done; voice state in progress | `crates/rustdaw-mixer`: 79 tests. The README progress table owns the badge status; this row only names the gaps |
+| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record and the `TChanWAVSample` send-envelope decode done; voice state in progress | `crates/rustdaw-mixer`: 79 tests. The README progress table owns the badge status; this row only names the gaps |
 | Rust crates | empty except `rustdaw-mixer` | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
-1. Read the live class ref at `[channel+0x330]` to close the static-only `TChanWAVSample` identity, then name the role of the five records beyond the send label and the eight-byte tail at `+0x490`.
+1. Name the target bus or parameter of each of the five `TChanWAVSample` send-level envelopes. The record shape and record 1 state are resolved; the `+0x490` tail is an alignment-padding candidate. No target names were found in the image.
 2. Then extend the Rust `MixVoice` boundary only for fields the note has resolved.
 3. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 
@@ -300,4 +305,5 @@ The output is unnamed `sub_*` nodes, so it is not the review graph above.
 | 2026-12-10 | Ran a command-line render of a project with a 2-channel format-1 AudioClip source: 0x2903C0 set 2/1, 0x27DDA0 wrote `+0x48 = 3`, 0x27EB90 returned to 0x926C2B and 0x27E3F0 ran 200 times (the hook cap). Promoted the loaded shift and first loaded body to confirmed; added the trace dump and the 79th test. |
 | 2026-12-10 | Promoted the empty/default `+0x48` shift to confirmed (runtime): the 4.8.1 trace read 2 for a 2-channel format-0 source. The 0x27E1F0 body stays candidate because no trace hooked it. |
 | 2026-12-10 | Traced the two bucket-3 helper slots: both are IPP exports from `dsp_ippv2_x64.dll`, `ippsSin_64f_A50` (ordinal 369) and `ippsThreshold_LT_64f_I` (ordinal 425). A 12 s render logged 2,332 calls to each, all returning to 0x27A330's call sites. Closed the helper-body queue item. |
+| 2026-12-10 | Read the live class ref at `[channel+0x330]`: 45 AudioClip ctors, 8 samples, VMT RVA 0x5CE550, class `TChanWAVSample`, `[0x5CE488]` equal to the same VMT. Named the five `+0x170` records send-level envelopes: 0x5CDE60 computes four stage coefficients and three points, record 1 is active `(2, 1.0)` and the other four idle `(1, 0.0)` in all 45 voices. The `+0x490` tail is zero at ctor/init/0x5CE860 with no reader or writer: alignment padding candidate. |
 | 2026-12-10 | Named the four `TResampler` constructor doubles: 0x27DAE0 caches the last stretch call in `+0x18`/`+0x20`/`+0x28`/`+0x30`, its single direct caller is 0x9278D0, and 0x27DDA0 resets the cache on a source change. Added note section 4.5.3 and the cache dump. |
