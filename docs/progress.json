@@ -103,53 +103,53 @@
       "components": [
         {
           "name": "Voice class inventory",
-          "status": "done",
-          "progress": "6/6"
+          "status": "in_progress",
+          "progress": "inventory only; no live voice path"
         },
         {
           "name": "Channel sample object",
-          "status": "done",
-          "progress": "1/1"
+          "status": "in_progress",
+          "progress": "layout proven; bus targets + live path missing"
         },
         {
           "name": "Voice layout & slot map",
-          "status": "done",
-          "progress": "102/102"
+          "status": "in_progress",
+          "progress": "map only; live mixer does not use it"
         },
         {
           "name": "Voice state",
-          "status": "done",
-          "progress": "typed state view"
+          "status": "in_progress",
+          "progress": "state view only; no live voice"
         },
         {
           "name": "Voice records",
-          "status": "done",
-          "progress": "6/6"
+          "status": "in_progress",
+          "progress": "record model; not wired to sends"
         },
         {
           "name": "Buffer geometry",
-          "status": "done",
-          "progress": "allocation + staging view"
+          "status": "in_progress",
+          "progress": "allocation model only; engine uses AudioBlock"
         },
         {
           "name": "Copy callback selection",
-          "status": "done",
-          "progress": "3/3"
+          "status": "in_progress",
+          "progress": "table map only; no callback path"
         },
         {
           "name": "Bucket-3 table contract",
-          "status": "done",
-          "progress": "8/8"
+          "status": "in_progress",
+          "progress": "contract model; no DSP binding"
         },
         {
           "name": "Copy selection",
-          "status": "done",
-          "progress": "3/3"
+          "status": "in_progress",
+          "progress": "body map only; no live mixer use"
         },
         {
           "name": "Sample copy primitive",
-          "status": "done",
-          "progress": "frames + stereo staging"
+          "status": "in_progress",
+          "progress": "copy model only; engine uses AudioBlock copies"
         },
         {
           "name": "Channel strip",
@@ -203,12 +203,13 @@
         },
         {
           "name": "CLAP support",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "entry probe + registry only; no CLAP processing"
         },
         {
           "name": "Parameter automation",
-          "status": "done",
-          "progress": "14 real Surge params"
+          "status": "in_progress",
+          "progress": "manual VST3 get/set; timeline automation not wired"
         },
         {
           "name": "State save/restore",
@@ -222,7 +223,8 @@
         },
         {
           "name": "GUI hosting",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "editor model only; no window"
         }
       ]
     },
@@ -239,16 +241,18 @@
         },
         {
           "name": "Piano roll rendering",
-          "status": "done",
-          "progress": "view model"
+          "status": "in_progress",
+          "progress": "view model only; no window"
         },
         {
           "name": "Note editing",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "operations model; no piano-roll window"
         },
         {
           "name": "Velocity / CC lanes",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "lane model; CC not routed to playback"
         },
         {
           "name": "Quantization",
@@ -260,8 +264,8 @@
         },
         {
           "name": "Step sequencer",
-          "status": "done",
-          "progress": "grid model"
+          "status": "in_progress",
+          "progress": "grid model only; no window"
         },
         {
           "name": "MIDI recording",
@@ -301,23 +305,28 @@
         },
         {
           "name": "Automation lanes",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "envelope model; playback not wired"
         },
         {
           "name": "Clip operations",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "edit model only; not wired to session"
         },
         {
           "name": "Markers / regions",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "navigation model; no transport/UI wiring"
         },
         {
           "name": "Song mode / pattern mode",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "mode model; live session plays one arrangement"
         },
         {
           "name": "Time sig changes",
-          "status": "done"
+          "status": "in_progress",
+          "progress": "model/map; session stays 4/4"
         }
       ]
     },
@@ -326,23 +335,23 @@
       "components": [
         {
           "name": "Input monitoring",
-          "status": "done",
-          "progress": "4 modes"
+          "status": "in_progress",
+          "progress": "monitor model; no CPAL input (issue #5)"
         },
         {
           "name": "Multi-track recording",
-          "status": "done",
-          "progress": "4 depths"
+          "status": "in_progress",
+          "progress": "take model/writer; records master mix, not input"
         },
         {
           "name": "Punch in/out",
-          "status": "done",
-          "progress": "sample-accurate"
+          "status": "in_progress",
+          "progress": "model only; not wired to session"
         },
         {
           "name": "Loop recording + comping",
-          "status": "done",
-          "progress": "passes + comping"
+          "status": "in_progress",
+          "progress": "model only; not wired to session"
         }
       ]
     },
@@ -426,8 +435,8 @@
         },
         {
           "name": "Tempo / time sig",
-          "status": "done",
-          "progress": "tempo map + signatures"
+          "status": "in_progress",
+          "progress": "tempo live; session ignores time-sig map"
         },
         {
           "name": "Metronome",
@@ -441,13 +450,13 @@
         },
         {
           "name": "Project save/load",
-          "status": "done",
-          "progress": "JSON v2 + bincode plugin state"
+          "status": "in_progress",
+          "progress": "patterns/plugins persist; audio clips + automation missing"
         },
         {
           "name": "Audio export",
-          "status": "done",
-          "progress": "WAV + FLAC"
+          "status": "in_progress",
+          "progress": "pattern render; imported audio clips omitted"
         },
         {
           "name": "MP3 export",
