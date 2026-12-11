@@ -39,7 +39,7 @@
         {
           "name": "Per-subsystem RE notes",
           "status": "in_progress",
-          "progress": "5/20"
+          "progress": "6/20"
         },
         {
           "name": "Code review graph",
@@ -206,31 +206,31 @@
       "components": [
         {
           "name": "MIDI note model",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Piano roll rendering",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Note editing",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Velocity / CC lanes",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Quantization",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Pattern system",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Step sequencer",
-          "status": "not_started"
+          "status": "done"
         }
       ]
     },
