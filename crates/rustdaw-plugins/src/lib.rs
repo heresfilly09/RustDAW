@@ -9,6 +9,7 @@
 //! See `docs/re-notes/07-plugin-host.md`.
 
 pub mod clap;
+pub mod gui;
 pub mod param;
 pub mod process;
 pub mod sandbox;
@@ -16,6 +17,7 @@ pub mod scan;
 pub mod state;
 
 pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
+pub use gui::{EditorHost, EditorSize, EditorState, PluginEditor};
 pub use param::{AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet};
 pub use process::{Chain, PluginProcessor, ProcessContext};
 pub use sandbox::{

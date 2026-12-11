@@ -13,6 +13,7 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 | Parameter automation | `TVST3ParameterChanges` 32 B / 6 slots, `TVST3ParamValueQueue` 40 B / 7 slots, `TVST3ParamValue` record, `IComponentHandler` 7 slots, `IAudioPluginHost` 28 slots, `TVST3ParamMenuInfo` 312 B | `param.rs` | interface slots confirmed; ramp shape candidate |
 | State save/restore | `TVST3BStream` 32 B / 7 slots (`IBStream`), read body 0x761CE0, `TExtractedPluginState` 64 B, `TVSTPresetFile` 2616 B, `TBStream` 56 B / 7 slots | `state.rs` | stream forwarding and interface confirmed; container layout is Rust's |
 | Sandboxing | `IPC.Bridge`: `TBridge` 216 B / 8 slots, `TBridgeMessageShare` 120 B / 14 slots, `TBridgePingThread` 96 B, `TBridgeProcessingThread` 120 B; `CreateProcessW`, `CreateFileMappingW`, `CreateEventW` | `sandbox.rs` | classes and imports confirmed; message layout candidate |
+| GUI hosting | `TBaseAudioPluginEditor` 88 B / 14 slots, `TVST3Editor` 136 B / 14 slots, `TCLAPPluginEditor` 128 B, `TVST3Panel` 1432 B / 82 slots; `IPlugView` 15 slots, `IPlugFrame` 4 slots, `TVST3EditorFrame` 32 B | `gui.rs` | editor classes confirmed; callback order follows the VST3 spec, candidate |
 
 The module imports `LoadLibraryA`, `LoadLibraryW`, `LoadLibraryExW`,
 `GetProcAddress` and `FreeLibrary` from `kernel32.dll`, so it opens plugin
@@ -285,6 +286,53 @@ The message field layout is not recovered from the image; the kind, request and
 payload fields are the host's contract, so they are candidate. The classes,
 threads, imports and wrapper strings are confirmed.
 
+## 7. Plugin GUI hosting
+
+Every format has an editor subclass of one base, and every editor is attached
+to a `TWPControl` panel:
+
+| Class | Size | Slots | Parent | Unit |
+|-------|------|-------|--------|------|
+| `TBaseAudioPluginEditor` | 88 | 14 | `TObject` | `AudioPlug` |
+| `TVST3Editor` | 136 | 14 | `TBaseAudioPluginEditor` | `VST3Plug` |
+| `TCLAPPluginEditor` | 128 | 14 | `TBaseAudioPluginEditor` | `CLAPPlug` |
+| `TVSTPluginEditor` | 104 | 14 | `TBaseAudioPluginEditor` | `VSTPlug` |
+| `TGenericPluginEditor` | 104 | 14 | `TBaseAudioPluginEditor` | `GenericPlug` |
+| `TVST3Panel` | 1432 | 82 | `TWPControl` | `VST3Plug` |
+| `TCLAPPanel` | 1432 | 82 | `TWPControl` | `CLAPPlug` |
+
+The 14-slot editor shape is shared, so the host opens and closes a window the
+same way for every format. `TVST3Editor` replaces slots 0-4, 6, 7, 9, 10 and
+13; the other editors replace a similar prefix.
+
+VST3 uses `IPlugView` (15 slots) and `IPlugFrame` (4 slots):
+
+| Class | Size | Slots | Interface |
+|-------|------|-------|-----------|
+| `TVST3EditorFrame` | 32 | 4 | `IPlugFrame` |
+| `TVST3AttributeList` | 32 | 11 | `IAttributeList` |
+
+The host side of the flow follows the published VST3 order: check
+`isPlatformTypeSupported` for `HWND`, call `attached` with the parent handle,
+read `getSize`, call `onSize` on a resize, set the frame with `setFrame`, and
+call `removed` on close. The reference runs on Windows, so `HWND` is the
+platform string. Attribute lists carry the view attributes.
+
+The Rust model:
+
+- `EditorSize` limits each side to 1..8192 pixels.
+- `EditorState` is `Closed`, `Attached` or `Focused`.
+- `EditorHost` receives `editor_opened`, `editor_resized`, `editor_focus` and
+  `editor_closed`.
+- `PluginEditor` attaches to a non-zero parent handle, refuses a second attach,
+  resizes only when open and resizable, focuses only when open, and applies a
+  content scale of 0.5 to 4.0 by scaling the current size.
+- Refusals are `PluginError::Editor`.
+
+The class shapes and slot counts are confirmed. The exact slot roles are not
+named in the image; the callback order is the VST3 specification, so it is
+candidate.
+
 ## 7. Rust tests
 
 `cargo test -p rustdaw-plugins` covers:
@@ -304,7 +352,9 @@ threads, imports and wrapper strings are confirmed.
 - state round-trip, replacement, size limit, bad magic/version, truncation,
   checksum and trailing bytes;
 - sandbox lifecycle, heartbeat timeout, restart limit and out-of-order calls;
-- message validation, ring overflow and refusal without a drop.
+- message validation, ring overflow and refusal without a drop;
+- editor attach, detach, double attach and a zero handle;
+- resize and focus guards, content scale changes and size limits.
 
 ## 8. Open questions
 
