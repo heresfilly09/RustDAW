@@ -157,7 +157,8 @@
         },
         {
           "name": "Send/return routing",
-          "status": "not_started"
+          "status": "done",
+          "progress": "5 sends + aux returns"
         },
         {
           "name": "Signal routing matrix",

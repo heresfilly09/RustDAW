@@ -1575,3 +1575,12 @@ or right removes the opposite channel. A strip is audible when it is not muted
 and either no strip is soloed or it is soloed. The mixer owns the `any_solo`
 flag. The tests cover center and hard pan, +6 dB gain, mute, solo, checked
 ranges, insert latency and a lane render.
+
+## 9. Sends and returns
+
+The five 0xA0 send-level envelopes in `TChanWAVSample` and the five 0x24-byte
+voice send states give the send count. The bus names are not recovered.
+`SendBank` keeps those five slots, chooses a pre- or post-fader tap, and adds
+the scaled block to an `AuxBus`. The return applies its own gain and mute.
+Tests cover both taps, return gain/mute, the send limit, bad levels, missing
+buses and a shape mismatch before any bus is changed.
