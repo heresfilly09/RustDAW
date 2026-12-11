@@ -11,12 +11,16 @@
 pub mod clap;
 pub mod param;
 pub mod process;
+pub mod sandbox;
 pub mod scan;
 pub mod state;
 
 pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
 pub use param::{AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet};
 pub use process::{Chain, PluginProcessor, ProcessContext};
+pub use sandbox::{
+    BridgeChannel, BridgeKind, BridgeMessage, Sandbox, SandboxMode, SandboxPolicy, SandboxState,
+};
 pub use scan::{identify, scan_dir, scan_dirs, PluginInfo, PluginKind, ScanOptions};
 pub use state::{ByteStream, PluginState, SeekMode, StateContainer, StateEntry};
 

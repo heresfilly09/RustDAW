@@ -12,6 +12,7 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 | CLAP support | `TCLAPPlugin` 2504 B / 119 slots / 32 overrides, `TCLAPPluginEditor` 128 B, `TCLAPPanel` 1432 B, `TCLAPPlugin.TEventList` 40 B, `TPluginFormatCLAP` 48 B; `clap_entry`; CLAP failure strings | `clap.rs` | classes and strings confirmed; id rules candidate |
 | Parameter automation | `TVST3ParameterChanges` 32 B / 6 slots, `TVST3ParamValueQueue` 40 B / 7 slots, `TVST3ParamValue` record, `IComponentHandler` 7 slots, `IAudioPluginHost` 28 slots, `TVST3ParamMenuInfo` 312 B | `param.rs` | interface slots confirmed; ramp shape candidate |
 | State save/restore | `TVST3BStream` 32 B / 7 slots (`IBStream`), read body 0x761CE0, `TExtractedPluginState` 64 B, `TVSTPresetFile` 2616 B, `TBStream` 56 B / 7 slots | `state.rs` | stream forwarding and interface confirmed; container layout is Rust's |
+| Sandboxing | `IPC.Bridge`: `TBridge` 216 B / 8 slots, `TBridgeMessageShare` 120 B / 14 slots, `TBridgePingThread` 96 B, `TBridgeProcessingThread` 120 B; `CreateProcessW`, `CreateFileMappingW`, `CreateEventW` | `sandbox.rs` | classes and imports confirmed; message layout candidate |
 
 The module imports `LoadLibraryA`, `LoadLibraryW`, `LoadLibraryExW`,
 `GetProcAddress` and `FreeLibrary` from `kernel32.dll`, so it opens plugin
@@ -238,6 +239,52 @@ The reference container layout is not recovered, so the `RDPS` layout is this
 project's format (candidate for the reference). The stream shape and the
 forwarding body are confirmed.
 
+## 6. Plugin sandboxing
+
+A bridged plugin runs in a second process. The import table confirms the
+mechanism: `kernel32.dll` provides `CreateProcessW`, `CreateFileMappingW`,
+`OpenFileMappingW` and `CreateEventW`. Shared memory carries the data, and
+named events wake the other side. Unit `IPC.Bridge` holds the classes:
+
+| Class | Size | Slots | Role |
+|-------|------|-------|------|
+| `TBridge` | 216 | 8 | owner and dispatcher |
+| `TBridgeShare` | 56 | 10 | one shared region |
+| `TBridgeMessageShare` | 120 | 14 | message ring |
+| `TBridgePingShare` | 120 | 14 | ping ring |
+| `TBridgeDataShare` | 64 | 10 | bulk data |
+| `TBridgeMessage` | 56 | 0 | message record |
+| `TBridgeShareThread` | 88 | 5 | base thread (`TThread`) |
+| `TBridgeReaderThread` | 96 | 5 | reader |
+| `TBridgePingThread` | 96 | 5 | heartbeat |
+| `TBridgeProcessingThread` | 120 | 5 | request worker |
+| `TBridgeProcessingJob` | 32 | 0 | queued job |
+| `TWaitingThreadInfo` | 64 | 0 | waiter record |
+
+The three threads separate reading, processing and liveness. `TBridge` slot 0
+at 0x893D40 is a dispatcher: it loads the callback at `[self + 0x18]`, keeps the
+context at `[self + 0x20]`, and calls the callback with the context plus three
+arguments. The message shape is fixed, so both sides agree on it. The unit
+`ILBridgeIntf` keeps `TBridgeLoaderQueueItem`, the queue that loads a plugin
+through the bridge. The strings `-wrapper` and `fruity wrapper` name the
+wrapper process.
+
+The Rust model keeps the policy and the lifecycle:
+
+- `SandboxMode` is `InProcess` or `SharedMemory`; `SandboxPolicy` sets the
+  heartbeat, the timeout and the restart limit.
+- `BridgeMessage` has a kind, a request number and a payload length of at most
+  1 MiB. A shutdown carries no payload.
+- `BridgeChannel` is a fixed ring. A full ring drops the oldest message and
+  counts the drop; a shared region cannot grow.
+- `Sandbox` moves `Stopped -> Starting -> Running`. A late heartbeat gives
+  `TimedOut`; `restart` counts up to the limit and then gives `Failed`.
+- Every refusal is `PluginError::Sandbox`.
+
+The message field layout is not recovered from the image; the kind, request and
+payload fields are the host's contract, so they are candidate. The classes,
+threads, imports and wrapper strings are confirmed.
+
 ## 7. Rust tests
 
 `cargo test -p rustdaw-plugins` covers:
@@ -255,7 +302,9 @@ forwarding body are confirmed.
 - queue order, replacement, block bounds and lane ramps;
 - stream read, write, seek and the zero gap;
 - state round-trip, replacement, size limit, bad magic/version, truncation,
-  checksum and trailing bytes.
+  checksum and trailing bytes;
+- sandbox lifecycle, heartbeat timeout, restart limit and out-of-order calls;
+- message validation, ring overflow and refusal without a drop.
 
 ## 8. Open questions
 
