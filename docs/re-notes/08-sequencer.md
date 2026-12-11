@@ -17,7 +17,7 @@ evidence labels. The Rust crate is `crates/rustdaw-sequencer`.
 | Pattern / clip system | `TPLArrangement` 138400 B, `TPatternObserver` 24 B, `TUndoEvent_PatternData` 64 B / 3 slots, `TPLClipPropForm` 2400 B / 115, pattern-length strings | `pattern.rs` | classes and operations confirmed; clip layout candidate |
 | Step sequencer | `TSSGrid` 8992 B / 59 slots, `TStepSeqForm` 2704 B / 110, `TChannelSelIndicator` 960 B / 59, shuffle and pattern-length controls | `step.rs` | grid classes and controls confirmed; swing formula candidate |
 | MIDI recording | `TMidiRecorder` 176 B, `TMidiLoopRecorder` 120 B, `TNoteRecChannel` 88 B / 11, `TLoopingNoteRecChannel` 104 B / 11, `TPLRecChannel` 88 B / 11, rec-quantize menus, `ensureValidNoteRecord` string | `record.rs` | classes and record scan confirmed; recorder policy candidate |
-| Playback to the engine | `rustdaw_engine::EventQueue` / `ScheduledEvent`, `TTempoMap` ms per tick, `TAudioRenderer` sample timing | `playback.rs` | queue ordering and tempo conversion confirmed; tick-to-sample rounding candidate |
+| Playback to the engine | `rustdaw_engine::EventQueue` / `ScheduledEvent`, `Engine::schedule_note` / note sink, `TTempoMap` ms per tick, `TAudioRenderer` sample timing | `playback.rs`, engine `notes.rs` | queue ordering, engine sink delivery and tempo conversion confirmed; tick-to-sample rounding candidate |
 
 ## 1. Tick resolution and the tempo map
 
@@ -358,19 +358,26 @@ sequence and the payload.
 - `PlaybackScheduler` keeps the sample rate and a `TempoMap`.
 - `sample_at` converts one tick to one sample: `TempoMap::ticks_to_ms` gives
   milliseconds, then `round(ms * rate / 1000)` gives the sample.
-- `schedule` asks `Arrangement::events` for every note that starts before the
+- `collect` asks `Arrangement::events` for every note that starts before the
   horizon. Each note becomes one `NoteEvent::On` at its start sample and one
   `NoteEvent::Off` at its end sample. Both carry the same `note_id`.
 - An off event is never cut at the horizon. A note that starts before the
   horizon and ends after it keeps its full length.
-- The queue is filled once. The engine drains it block by block, so the note
-  positions stay sample-accurate.
+- `schedule` returns a standalone `rustdaw_engine::EventQueue<NoteEvent>`.
+  `schedule_into` pushes the same events into `Engine::schedule_note`, so the
+  engine owns the queue and the render path.
+- `Engine::render_block_into` drains the note queue for the block and calls
+  the `NoteSink` with the block offset, before it renders the lanes. A real
+  sink runs on the render thread and must not allocate or lock.
+- `NoteEvent` and `NoteEventKind` live in `rustdaw-engine`; the sequencer
+  re-exports them.
 - The tick-to-sample rounding mode is candidate. The reference stores
   milliseconds per tick, but its device-boundary rounding is not read.
 
 At 120 BPM, 96 PPQ and 48 kHz, one tick is 250 samples. A note at tick 24
 starts at sample 6000. A tempo change to 60 BPM at tick 96 makes tick 192
-sample 72000.
+sample 72000. A clip note at tick 96 with length 48 crosses the change and
+ends at sample 48000.
 
 `NoteEvent` also carries the track, pattern, key, velocity, pan, pitch, slide
 and porta fields, so an instrument layer can route and play it.
@@ -430,9 +437,11 @@ The Rust model:
 - recorder pairing, retrigger, unmatched note-off, minimum length, stop,
   quantize on stop, blend and replace, and loop wrapping with takes;
 - playback tick-to-sample conversion, a tempo change and the sample-rate
-  range;
-- one pattern clip drained in three engine blocks, with events at samples 0,
+  range, including one clip that crosses the change;
+- one pattern clip drained in three queue blocks, with events at samples 0,
   6000, 12000 and 24000 and the matching note ids;
+- the same clip scheduled into a real `Engine`, rendered in 47 blocks of 512
+  frames, with the sink receiving samples 0, 6000, 12000 and 24000;
 - the note-off after the horizon, an empty queue and a negative range.
 
 ## 12. Open questions

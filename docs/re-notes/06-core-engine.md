@@ -14,10 +14,12 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 | Buffer management | `TAudioBuffer` 88 B (7 slots), `TLFSharedRingBuffer` 112 B, mixer buffer geometry `+0x108`/`+0x110`/`+0x140` | `buffer.rs` | class sizes/slots confirmed; ring methods open |
 | Latency compensation | `Mixer.PDC`, latency strings, `TBaseDelayLine` 56 B, `TBasicDelay_32FS` 88 B | `latency.rs` | names and delay classes confirmed; PDC algorithm candidate |
 
-`engine.rs` joins the six layers. `Engine` owns a `LaneSet`, an `EventQueue`,
-`BufferPool`, `SampleClock` and the PDC. It applies scheduled lane gains at the
-block start, renders the lanes, aligns them and returns one block.
-`Engine::open_device` puts the same path behind the CPAL callback.
+`engine.rs` joins the six layers. `Engine` owns a `LaneSet`, a control
+`EventQueue`, a note `EventQueue`, `BufferPool`, `SampleClock` and the PDC. It
+dispatches scheduled notes to its `NoteSink` at the block offset, applies
+scheduled lane gains at the block start, renders the lanes, aligns them and
+returns one block. `Engine::open_device` puts the same path behind the CPAL
+callback.
 
 ## 1. Audio device (CPAL)
 
@@ -116,6 +118,13 @@ compacted by a later `push`, outside the block path. An event on the block
 boundary waits for the next block. `SampleClock` advances by frames and keeps a
 64-bit position. The reference wraps at 32 bits; the Rust clock does not wrap,
 which is a deliberate safety choice.
+
+`Engine` uses one queue for control events (lane gains) and a second queue for
+`NoteEvent`. `render_block_into` drains the note queue first and calls the
+`NoteSink` with the frame offset before it renders the lanes. `schedule_note`
+rejects an event in the past, and a sink runs on the render thread, so a sink
+must not allocate or lock. The sink is a placeholder for the instrument host,
+not a reference-behaviour claim.
 
 ## 4. Multi-threaded rendering
 

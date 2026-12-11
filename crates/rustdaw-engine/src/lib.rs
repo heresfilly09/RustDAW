@@ -13,6 +13,7 @@ pub mod device;
 pub mod engine;
 pub mod graph;
 pub mod latency;
+pub mod notes;
 pub mod render;
 pub mod schedule;
 
@@ -21,6 +22,7 @@ pub use device::{CpalDevice, DeviceConfig, StreamHandle};
 pub use engine::{Engine, EngineEvent};
 pub use graph::{AudioGraph, GraphBuilder, Inputs, Processor};
 pub use latency::{plan_latency, DelayLine, LatencyCompensator, LatencyPlan};
+pub use notes::{NoteEvent, NoteEventKind, NoteSink};
 pub use render::{Lane, LaneSet};
 pub use schedule::{EventQueue, SampleClock, ScheduledEvent};
 

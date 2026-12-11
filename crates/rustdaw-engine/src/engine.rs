@@ -1,13 +1,15 @@
 //! One block engine that joins the six layers.
 //!
-//! `Engine` owns the lane set, the sample clock, the event queue, the block
-//! pool and the PDC. It applies scheduled lane gains at the block start, renders
+//! `Engine` owns the lane set, the sample clock, the control and note queues,
+//! the note sink, the block pool and the PDC. It dispatches scheduled notes at
+//! their block offset, applies scheduled lane gains at the block start, renders
 //! the lanes, aligns the lanes and returns one block. `open_device` connects
 //! the same path to the CPAL callback.
 
 use crate::buffer::{AudioBlock, BufferPool};
 use crate::device::{CpalDevice, DeviceConfig, StreamHandle};
 use crate::graph::BlockContext;
+use crate::notes::{NoteEvent, NoteSink, NullNoteSink};
 use crate::render::LaneSet;
 use crate::schedule::{EventQueue, SampleClock};
 use crate::EngineError;
@@ -29,6 +31,8 @@ pub struct Engine {
     config: DeviceConfig,
     lanes: LaneSet,
     schedule: EventQueue<EngineEvent>,
+    notes: EventQueue<NoteEvent>,
+    note_sink: Box<dyn NoteSink>,
     clock: SampleClock,
     workers: usize,
     pool: BufferPool,
@@ -57,6 +61,8 @@ impl Engine {
             config,
             lanes,
             schedule: EventQueue::new(),
+            notes: EventQueue::new(),
+            note_sink: Box::new(NullNoteSink),
             clock: SampleClock::new(config.sample_rate),
             workers,
             pool,
@@ -93,6 +99,16 @@ impl Engine {
         self.schedule.push(at, EngineEvent::LaneGain { lane, gain })
     }
 
+    /// Schedule a note event at an absolute sample.
+    pub fn schedule_note(&mut self, at: u64, note: NoteEvent) -> Result<u64, EngineError> {
+        self.notes.push(at, note)
+    }
+
+    /// Replace the note sink. The sink is called on the render thread.
+    pub fn set_note_sink(&mut self, sink: impl NoteSink + 'static) {
+        self.note_sink = Box::new(sink);
+    }
+
     /// Render one block at an explicit sample position.
     pub fn render_block_into(
         &mut self,
@@ -110,9 +126,17 @@ impl Engine {
         let Self {
             lanes,
             schedule,
+            notes,
+            note_sink,
             workers,
             ..
         } = self;
+        let note_events = notes.drain_block(context.start_sample, context.frames)?;
+        for event in note_events {
+            if let Some(offset) = event.offset_in(context.start_sample, context.frames) {
+                note_sink.handle(&event.data, offset);
+            }
+        }
         let events = schedule.drain_block(context.start_sample, context.frames)?;
         for event in events {
             match event.data {
@@ -156,6 +180,7 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::graph::{Constant, Inputs, Processor};
+    use crate::notes::NoteEventKind;
     use crate::render::Lane;
 
     struct Delayed;
@@ -208,6 +233,50 @@ mod tests {
             .render_block_into(&BlockContext::new(48_000, 4, 4), &mut second)
             .unwrap();
         assert_eq!(second.channel(0), &[0.5; 4]);
+    }
+
+    #[test]
+    fn engine_dispatches_notes_inside_the_block() {
+        use std::sync::{Arc, Mutex};
+
+        struct Collect(Arc<Mutex<Vec<(usize, u8, u64)>>>);
+        impl NoteSink for Collect {
+            fn handle(&mut self, event: &NoteEvent, offset: usize) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((offset, event.key, event.note_id));
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = engine(0.0, 1);
+        engine.set_note_sink(Collect(Arc::clone(&seen)));
+        let note = |kind, key, note_id| NoteEvent {
+            kind,
+            tick: 0,
+            track: 0,
+            pattern: 1,
+            key,
+            velocity: 100,
+            pan: 0,
+            pitch: 0.0,
+            slide: false,
+            porta: false,
+            note_id,
+        };
+        engine
+            .schedule_note(2, note(NoteEventKind::On, 60, 7))
+            .unwrap();
+        engine
+            .schedule_note(5, note(NoteEventKind::Off, 60, 7))
+            .unwrap();
+
+        let mut block = AudioBlock::new(1, 4).unwrap();
+        engine.render_next(&mut block).unwrap();
+        block.clear();
+        engine.render_next(&mut block).unwrap();
+        assert_eq!(*seen.lock().unwrap(), [(2, 60, 7), (1, 60, 7)]);
     }
 
     #[test]

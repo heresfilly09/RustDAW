@@ -1,13 +1,17 @@
-//! Sample-accurate playback into the engine event queue.
+//! Sample-accurate playback into the engine.
 //!
 //! The sequencer works in 96 PPQ ticks. The engine works in absolute samples
-//! and drains an `EventQueue` block by block. This layer joins the two:
+//! and drains an event queue block by block. This layer joins the two:
 //! `Arrangement::events` resolves the notes of every clip, `TempoMap` turns
 //! their ticks into milliseconds, and the sample rate turns those into sample
-//! positions. The result is one `rustdaw_engine::EventQueue<NoteEvent>`.
+//! positions.
 //!
-//! The queue is filled once, then drained by the engine at each block. Note-on
-//! and note-off have the same `note_id`, so a consumer can pair them. The
+//! `PlaybackScheduler::schedule` returns a standalone
+//! `EventQueue<NoteEvent>`. `PlaybackScheduler::schedule_into` pushes the same
+//! events into `Engine::schedule_note`, so the engine owns and dispatches them
+//! through its note sink during `render_block_into`.
+//!
+//! Note-on and note-off have the same `note_id`, so a sink can pair them. The
 //! queue keeps the engine ordering rule: sample first, then insertion.
 //!
 //! The sample position is `round(ms * rate / 1000)`. The reference tempo map
@@ -16,7 +20,9 @@
 //!
 //! See `08-sequencer.md` section 9.
 
-use rustdaw_engine::EventQueue;
+pub use rustdaw_engine::{NoteEvent, NoteEventKind};
+
+use rustdaw_engine::{Engine, EventQueue};
 
 use crate::{
     pattern::{Arrangement, PatternBank},
@@ -29,42 +35,6 @@ pub const MIN_SAMPLE_RATE: u32 = 8_000;
 
 /// Highest sample rate that the playback layer accepts.
 pub const MAX_SAMPLE_RATE: u32 = 384_000;
-
-/// Note-on or note-off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoteEventKind {
-    /// The note starts.
-    On,
-    /// The note ends.
-    Off,
-}
-
-/// One note event at an absolute sample.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NoteEvent {
-    /// On or off.
-    pub kind: NoteEventKind,
-    /// Musical position in ticks.
-    pub tick: Tick,
-    /// Track index.
-    pub track: u32,
-    /// Source pattern id.
-    pub pattern: u32,
-    /// MIDI key.
-    pub key: u8,
-    /// Attack velocity. It is zero on an off event.
-    pub velocity: u8,
-    /// Pan -64..=64.
-    pub pan: i8,
-    /// Pitch offset in cents.
-    pub pitch: f32,
-    /// Slide flag.
-    pub slide: bool,
-    /// Portamento flag.
-    pub porta: bool,
-    /// Pairs the on and the off of one note.
-    pub note_id: u64,
-}
 
 /// Turns arrangement notes into engine sample events.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,25 +71,56 @@ impl PlaybackScheduler {
         (milliseconds * f64::from(self.sample_rate) / 1_000.0).round() as u64
     }
 
-    /// Schedule every note that starts before `until_tick`.
+    /// Schedule every note that starts before `until_tick` into a new queue.
     ///
-    /// The queue starts at sample zero and holds the full note. A note that
+    /// The queue starts at sample zero and holds each full note. A note that
     /// starts before the end and ends after it keeps its off event; an event
-    /// is never cut at the horizon. Drain the queue block by block with
-    /// `EventQueue::drain_block`.
+    /// is never cut at the horizon.
     pub fn schedule(
         &self,
         bank: &PatternBank,
         arrangement: &Arrangement,
         until_tick: Tick,
     ) -> Result<EventQueue<NoteEvent>, SequencerError> {
+        let mut queue = EventQueue::new();
+        for (sample, event) in self.collect(bank, arrangement, until_tick)? {
+            queue.push(sample, event)?;
+        }
+        Ok(queue)
+    }
+
+    /// Schedule every note that starts before `until_tick` into the engine.
+    ///
+    /// The engine must not have rendered past the first event. Returns the
+    /// number of notes, not the number of events.
+    pub fn schedule_into(
+        &self,
+        engine: &mut Engine,
+        bank: &PatternBank,
+        arrangement: &Arrangement,
+        until_tick: Tick,
+    ) -> Result<usize, SequencerError> {
+        let events = self.collect(bank, arrangement, until_tick)?;
+        let notes = events.len() / 2;
+        for (sample, event) in events {
+            engine.schedule_note(sample, event)?;
+        }
+        Ok(notes)
+    }
+
+    fn collect(
+        &self,
+        bank: &PatternBank,
+        arrangement: &Arrangement,
+        until_tick: Tick,
+    ) -> Result<Vec<(u64, NoteEvent)>, SequencerError> {
         if until_tick < 0 {
             return Err(SequencerError::InvalidTick(until_tick));
         }
-        let mut queue = EventQueue::new();
         if until_tick == 0 {
-            return Ok(queue);
+            return Ok(Vec::new());
         }
+        let mut events = Vec::new();
         for (index, event) in arrangement
             .events(bank, 0, until_tick)?
             .into_iter()
@@ -129,40 +130,31 @@ impl PlaybackScheduler {
             let on_sample = self.sample_at(event.tick);
             let off_sample = self.sample_at(end).max(on_sample + 1);
             let note_id = index as u64 + 1;
-            queue.push(
-                on_sample,
-                NoteEvent {
-                    kind: NoteEventKind::On,
-                    tick: event.tick,
-                    track: event.track,
-                    pattern: event.pattern,
-                    key: event.key,
-                    velocity: event.velocity,
-                    pan: event.pan,
-                    pitch: event.pitch,
-                    slide: event.slide,
-                    porta: event.porta,
-                    note_id,
-                },
-            )?;
-            queue.push(
+            let note = NoteEvent {
+                kind: NoteEventKind::On,
+                tick: event.tick,
+                track: event.track,
+                pattern: event.pattern,
+                key: event.key,
+                velocity: event.velocity,
+                pan: event.pan,
+                pitch: event.pitch,
+                slide: event.slide,
+                porta: event.porta,
+                note_id,
+            };
+            events.push((on_sample, note));
+            events.push((
                 off_sample,
                 NoteEvent {
                     kind: NoteEventKind::Off,
                     tick: end,
-                    track: event.track,
-                    pattern: event.pattern,
-                    key: event.key,
                     velocity: 0,
-                    pan: event.pan,
-                    pitch: event.pitch,
-                    slide: event.slide,
-                    porta: event.porta,
-                    note_id,
+                    ..note
                 },
-            )?;
+            ));
         }
-        Ok(queue)
+        Ok(events)
     }
 }
 
@@ -174,6 +166,11 @@ mod tests {
         pattern::{Clip, Pattern, PatternBank},
         BAR_TICKS,
     };
+    use rustdaw_engine::graph::Constant;
+    use rustdaw_engine::{
+        AudioBlock, DeviceConfig, Lane, LaneSet, NoteEventKind as EngineNoteKind, NoteSink,
+    };
+    use std::sync::{Arc, Mutex};
 
     fn clip_fixture() -> (PatternBank, Arrangement) {
         let mut bank = PatternBank::new();
@@ -207,6 +204,39 @@ mod tests {
         let scheduler = PlaybackScheduler::new(48_000, tempo).unwrap();
         assert_eq!(scheduler.sample_at(96), 24_000);
         assert_eq!(scheduler.sample_at(192), 72_000);
+    }
+
+    #[test]
+    fn a_clip_across_a_tempo_change_keeps_block_offsets() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("tempo", 1).unwrap();
+        let pattern: &mut Pattern = bank.get_mut(id).unwrap();
+        pattern.notes.add(Note::new(60, 0, 48).unwrap()).unwrap();
+        pattern.notes.add(Note::new(64, 96, 48).unwrap()).unwrap();
+        let mut arrangement = Arrangement::new(1).unwrap();
+        arrangement
+            .add_clip(Clip::new(id, 0, 0, BAR_TICKS, 0).unwrap())
+            .unwrap();
+        let mut tempo = TempoMap::new(120.0).unwrap();
+        tempo.add(96, 60.0).unwrap();
+        let scheduler = PlaybackScheduler::new(48_000, tempo).unwrap();
+        let mut queue = scheduler.schedule(&bank, &arrangement, 192).unwrap();
+
+        let first = queue.drain_block(0, 8_192).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].at, 0);
+        let second = queue.drain_block(8_192, 8_192).unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].at, 12_000);
+        assert_eq!(second[0].offset_in(8_192, 8_192), Some(3_808));
+        let third = queue.drain_block(16_384, 8_192).unwrap();
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0].at, 24_000);
+        assert_eq!(third[0].offset_in(16_384, 8_192), Some(7_616));
+        let late = queue.drain_block(24_576, 49_152).unwrap();
+        assert_eq!(late.len(), 1);
+        assert_eq!(late[0].at, 48_000);
+        assert_eq!(late[0].offset_in(24_576, 49_152), Some(23_424));
     }
 
     #[test]
@@ -262,6 +292,64 @@ mod tests {
         assert_eq!(third[0].data.key, 67);
         assert!(queue.is_empty());
         assert_eq!(queue.read_sample(), 24_576);
+    }
+
+    #[test]
+    fn one_pattern_clip_plays_through_a_real_engine() {
+        let (bank, arrangement) = clip_fixture();
+        let scheduler = PlaybackScheduler::new(48_000, TempoMap::new(120.0).unwrap()).unwrap();
+        let mut lanes = LaneSet::new(1, 512).unwrap();
+        let mut lane = Lane::new("silent", 1, 512).unwrap();
+        lane.add(Constant::new(0.0)).unwrap();
+        lanes.add(lane).unwrap();
+        let config = DeviceConfig::new(48_000, 1, 512).unwrap();
+        let mut engine = Engine::new(config, lanes, 1).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        engine.set_note_sink(CollectNotes {
+            seen: Arc::clone(&seen),
+        });
+        assert_eq!(
+            scheduler
+                .schedule_into(&mut engine, &bank, &arrangement, BAR_TICKS)
+                .unwrap(),
+            3
+        );
+
+        let mut block = AudioBlock::new(1, 512).unwrap();
+        let mut absolute = Vec::new();
+        for index in 0..47_u64 {
+            engine.render_next(&mut block).unwrap();
+            let seen = seen.lock().unwrap();
+            while absolute.len() < seen.len() {
+                let (offset, event) = seen[absolute.len()];
+                absolute.push((index * 512 + offset as u64, event));
+            }
+        }
+        assert_eq!(absolute.len(), 6);
+        let samples: Vec<u64> = absolute.iter().map(|(sample, _)| *sample).collect();
+        assert_eq!(samples, [0, 6_000, 12_000, 12_000, 12_000, 24_000]);
+        assert_eq!(absolute[0].1.kind, EngineNoteKind::On);
+        assert_eq!(absolute[0].1.key, 60);
+        assert_eq!(absolute[1].1.key, 64);
+        assert_eq!(absolute[2].1.kind, EngineNoteKind::Off);
+        assert_eq!(absolute[2].1.key, 60);
+        assert_eq!(absolute[3].1.key, 64);
+        assert_eq!(absolute[4].1.kind, EngineNoteKind::On);
+        assert_eq!(absolute[4].1.key, 67);
+        assert_eq!(absolute[5].1.kind, EngineNoteKind::Off);
+        assert_eq!(absolute[5].1.key, 67);
+        assert_eq!(absolute[2].1.note_id, absolute[0].1.note_id);
+        assert_eq!(absolute[3].1.note_id, absolute[1].1.note_id);
+    }
+
+    struct CollectNotes {
+        seen: Arc<Mutex<Vec<(usize, NoteEvent)>>>,
+    }
+
+    impl NoteSink for CollectNotes {
+        fn handle(&mut self, event: &NoteEvent, offset: usize) {
+            self.seen.lock().unwrap().push((offset, *event));
+        }
     }
 
     #[test]
