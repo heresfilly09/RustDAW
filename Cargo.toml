@@ -11,6 +11,7 @@ members = [
     "crates/rustdaw-effects",
     "crates/rustdaw-dsp",
     "crates/rustdaw-ui",
+    "crates/rustdaw-project",
     "crates/rustdaw-app",
 ]
 
@@ -25,6 +26,7 @@ midir = "0.10"
 crossbeam = "0.8"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 bincode = "2"
 hound = "3.5"
 fundsp = "0.18"

@@ -156,7 +156,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
-| Play / Stop / Record | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Play / Stop / Record | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `rustdaw-project::transport`: stopped/playing/recording state, fractional tick clock, tempo-aware advance, stop returns to the launch tick |
 | Tempo / time signature | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Metronome | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Loop points | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |

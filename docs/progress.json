@@ -395,7 +395,8 @@
       "components": [
         {
           "name": "Play / Stop / Record",
-          "status": "not_started"
+          "status": "done",
+          "progress": "transport clock"
         },
         {
           "name": "Tempo / time sig",

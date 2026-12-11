@@ -1,0 +1,20 @@
+[package]
+name = "rustdaw-project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Transport, metronome, loop points, project files, audio export and MIDI I/O for RustDAW"
+
+[dependencies]
+rustdaw-engine = { path = "../rustdaw-engine" }
+rustdaw-playlist = { path = "../rustdaw-playlist" }
+rustdaw-sequencer = { path = "../rustdaw-sequencer" }
+serde = { workspace = true }
+serde_json = "1"
+hound = { workspace = true }
+flacenc = "0.5"
+shine-rs = "0.1.6"
+
+[dev-dependencies]
+claxon = "0.4"
+symphonia = { workspace = true }

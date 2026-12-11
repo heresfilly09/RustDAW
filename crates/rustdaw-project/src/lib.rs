@@ -1,0 +1,57 @@
+#![forbid(unsafe_code)]
+//! Transport and project services for RustDAW.
+//!
+//! The reference keeps tempo in `TTempoMap` (`LiveRecDefines`), time
+//! signatures in the playlist, and offline rendering in `gui.RenderWindow`
+//! (`TMixDownWorker`). The FLP loader exposes `FlpLoad.TFlpChannel`. This crate
+//! keeps the same boundaries in safe Rust:
+//!
+//! - `transport`: play, stop, record, position and sample-accurate advance.
+//! - `loop_points`: song loop range and wrap.
+//! - `metronome`: click grid and click voice.
+//! - `project`: a versioned project document with JSON save and load.
+//! - `export`: offline arrangement render to WAV, FLAC and MP3.
+//! - `midi`: Standard MIDI File import and export.
+//!
+//! See `docs/re-notes/11-transport-project.md`.
+
+pub mod transport;
+
+pub use rustdaw_sequencer::{Tick, PPQ};
+pub use transport::{Transport, TransportBlock, TransportState};
+
+use core::fmt;
+
+/// A transport or project error. It names the rejected value or stage.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProjectError {
+    /// The sample rate is outside `8_000..=384_000`.
+    InvalidSampleRate(u32),
+    /// A transport command or position is invalid.
+    Transport(String),
+    /// A project document is invalid or has an unsupported version.
+    InvalidProject(String),
+    /// A file could not be read or written.
+    Io(String),
+    /// An audio encoder failed.
+    Encode(String),
+    /// A MIDI file is malformed or outside the supported subset.
+    Midi(String),
+}
+
+impl fmt::Display for ProjectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSampleRate(rate) => {
+                write!(f, "sample rate {rate} is outside 8000..=384000")
+            }
+            Self::Transport(message) => write!(f, "transport error: {message}"),
+            Self::InvalidProject(message) => write!(f, "invalid project: {message}"),
+            Self::Io(message) => write!(f, "project I/O error: {message}"),
+            Self::Encode(message) => write!(f, "audio encode error: {message}"),
+            Self::Midi(message) => write!(f, "MIDI error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ProjectError {}
