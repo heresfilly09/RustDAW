@@ -140,6 +140,8 @@ later steps use that instance.
 `Buffer::geometry()` returns the allocation base, backward write ceiling, byte
 size, mode, frame shift, `2*mode` staging element count and cached range in one
 checked value. The tests cover the 32-byte rounding and the cached window.
+`Buffer::stage_block` is the full copy primitive: both passes, loop wrap, range
+clamp and a stereo qword test that keeps each channel pair together.
 
 ## 4. Constructors
 

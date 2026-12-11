@@ -142,7 +142,8 @@
         },
         {
           "name": "Sample copy primitive",
-          "status": "in_progress"
+          "status": "done",
+          "progress": "frames + stereo staging"
         },
         {
           "name": "Channel strip",

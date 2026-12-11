@@ -1164,6 +1164,23 @@ mod tests {
     }
 
     #[test]
+    fn staging_block_keeps_stereo_pairs_together() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::LOADED_STEREO);
+        buffer.set_allocation(0, 2).unwrap();
+        buffer.set_range(0, 10);
+        let mut source = Vec::new();
+        for frame in 0..10u32 {
+            source.extend_from_slice(&frame.to_le_bytes());
+            source.extend_from_slice(&(100 + frame).to_le_bytes());
+        }
+        let mut output = [0u8; 32];
+        buffer.stage_block(&source, 2, &mut output).unwrap();
+        let values = dwords(&output);
+        assert_eq!(values, [1, 101, 2, 102, 3, 103, 4, 104]);
+    }
+
+    #[test]
     fn staging_block_wraps_the_source_at_the_loop() {
         let mut buffer = Buffer::new();
         buffer.apply_source(SampleSource::EMPTY);
