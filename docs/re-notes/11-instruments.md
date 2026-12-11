@@ -1,0 +1,229 @@
+# Built-in Instruments — generators, editors and DSP blocks
+
+Scope: the Built-in Instruments components in the RustDAW plan. The evidence
+is from `reference-engine.dll` (MD5
+`60a4e5191250b2f4dbaf33c1bc11ca7b`, preferred base 0x400000). RVAs below are
+evidence labels. The Rust crate is `crates/rustdaw-instruments`.
+
+The reference does not keep the generators as one class tree. A generator is a
+channel plugin: the engine hosts it through the plugin rack, its editor is a
+form in the engine, and its DSP is either an engine unit (`TS404`,
+`DSP_MEnvelope`, `DSP_FFTFilter`) or a bundled Fruity plugin. The engine still
+owns the channel, the mixer voice and the parameter surface. The sections
+below separate what the binary confirms from what the model assumes.
+
+| Layer | Reference evidence | Rust module | Confidence |
+|-------|--------------------|-------------|------------|
+| Generator channel | `TChanPlugin` 336 B / 34 slots, `TExPlugin` 312 B / 34, `TPluginRack` 368 B / 34, `TDSPPlugin` 200 B / 30; `TChannel` 1944 B / 54, `TPublicChannel` 2216 B / 54 | engine channel boundary | class sizes and slot counts confirmed; field map open |
+| Shared modulation | `DSP_MEnvelope`: `TCustomMEnvelope` 160 B / 16 slots, `TMEnvelope` 208 B / 16, `TMLFO` 240 B / 16, `TMMap` 200 B / 17, `TArticulator` 56 B / 8; `TMEnvEditor` 5776 B / 92 with `EnvAttWheel`…`EnvRelWheel` and the LFO wheels | `common.rs` | classes and control names confirmed; curve math open |
+| Subtractive synth | `TTS404` 256 B / 0 slots, unit `TS404`; `TMixVoice404` 688 B / 17 slots; oscillator, filter, FM/RM, LFO and envelope controls at 0xB55Fxx | `synth.rs` | control set confirmed; DSP open |
+
+## 1. Shared generator architecture
+
+### Host path
+
+A generator is not a standalone engine class. The channel hierarchy is:
+
+| Class | Class ref | Size | Slots | Parent | Unit |
+|-------|-----------|------|-------|--------|------|
+| `TDSPPlugin` | 0xF2B5C0 | 200 | 30 | `TObject` | `DSP_Plugins` |
+| `TExPlugin` | 0xEAE798 | 312 | 34 | `TDSPPlugin` | `PluginRacks` |
+| `TChanPlugin` | 0xEAE9F0 | 336 | 34 | `TExPlugin` | `PluginRacks` |
+| `TPluginRack` | 0xEAEC20 | 368 | 34 | `TExPlugin` | `PluginRacks` |
+| `TChannel` | 0xBDDE58 | 1944 | 54 | `TChanPlugin` | `Channels` |
+| `TPublicChannel` | see class map | 2216 | 54 | `TChannel` | `Channels` |
+| `TPreviewChannel` | see class map | 2008 | 54 | `TChannel` | `Channels` |
+
+`TChannelModule` (80 B, 1 slot, unit `Mixer.Modules`) over `TPluginModule`
+(64 B, 1 slot) is the mixer-side module. The generator voice is a
+`TMixVoice` subclass: `TMixVoice404` is 688 B with 17 slots, and
+`TMixVoiceGenPlug` is also 688 B. The engine therefore holds a generator as a
+channel plus a mixer voice; it does not own the generator DSP directly.
+
+The editor side is `TWrapperSynthPanel` (class ref 0x898770, 1432 B, 82 slots,
+unit `Wrapper.Panel`). It is the wrapper editor, not the generator DSP. The
+form that edits envelopes and LFOs is `TMEnvEditor` (5776 B, 92 slots) in unit
+`MEnvEditorFrame`. Its published fields are the shared modulation surface:
+
+| Offset | Field | Role |
+|--------|-------|------|
+| 0x548 | `EnvAttWheel` | Attack |
+| 0x550 | `EnvDecWheel` | Decay |
+| 0x558 | `EnvSusWheel` | Sustain |
+| 0x560 | `EnvRelWheel` | Release |
+| 0x568 | `LFOPanel` | LFO panel |
+| 0x570 | `LFOSpeedWheel` | LFO rate |
+| 0x578 | `LFOTensionWheel` | LFO curve tension |
+| 0x580 | `LFOSkewWheel` | LFO skew |
+| 0x588 | `EnvTempoBtn` | Envelope tempo sync |
+| 0x590 | `LFOTempoBtn` | LFO tempo sync |
+| 0x598 | `LFOGlobalBtn` | Global LFO |
+| 0x5a0 | `LFOPWWheel` | LFO pulse width |
+| 0x5a8 | `LFOEnableBtn` | LFO on/off |
+| 0x5b0 | `EnvEnableBtn` | Envelope on/off |
+| 0x600 | `PtCurve0Menu` | Point curve 0 |
+| 0x608 | `PtCurve1Menu` | Point curve 1 |
+| 0x610 | `PtCurve2Menu` | Point curve 2 |
+
+The commands `EnvAttWheel`, `EnvDecWheel`, `EnvSusWheel` and `EnvRelWheel`
+confirm the ADSR control order. `LFOSpeedWheel`, `LFOTensionWheel`,
+`LFOSkewWheel` and `LFOPWWheel` confirm that the LFO has rate, tension, skew
+and pulse width. `LFOGlobalBtn` and `LFOTempoBtn` confirm global and tempo
+sync modes. The exact curve, skew and tempo-sync formulas are **open**.
+
+`TMLFO` is 240 bytes with 16 slots over `TCustomMEnvelope`. `TMEnvelope` is
+208 bytes with 16 slots. `TMMap` is 200 bytes with 17 slots, and its subclass
+`TVelMap` (720 B, 17 slots, unit `EnvMap`) is the velocity map. The extra
+32 bytes in `TMEnvelope` and 80 bytes in `TMLFO` over the 160-byte base are
+consistent with a point list plus LFO fields; the exact offsets are **open**.
+
+`TArticulator` (56 B, 8 slots) and `TACArticulator` (64 B, 8 slots, unit
+`Channels`) are the per-note articulator records. They are the hook for
+velocity and articulation, not a generator.
+
+### DSP helpers
+
+| Class | Size | Slots | Unit | Role |
+|-------|------|-------|------|------|
+| `TFFTFilter` | 96 | 0 | `DSP_FFTFilter` | FFT filter block |
+| `TResampler` | 352 | 1 | `DSP_Resample` | Sample-rate conversion |
+| `TDeclicker` | see class map | — | `DSP_Declicking` | Click removal |
+| `TDrumStretcher` | 128 | 0 | `DSP_DrumStretching` | Drum loop stretch |
+| `TPitchDetector` | 56 | 0 | `DSP_PitchDetection` | Pitch analysis |
+
+`TResampler` is the same 352-byte class used by the mixer voices. The
+declicker classes confirm the declick path that the sampler settings expose.
+
+### Rust shared layer
+
+`common.rs` holds the one waveform set (`Sine`, `Triangle`, `Saw`, `Square`),
+one linear ADSR state, equal-power pan and the MIDI-to-rate helpers. Every
+instrument uses this layer, so an envelope or pan change applies to all four.
+The `Adsr` ranges are a model, not a read reference range. The oscillator
+shapes are the usual four; the exact reference tables are **open**.
+
+## 2. Subtractive synthesizer
+
+### Evidence
+
+`TTS404` is 256 bytes with no virtual slots, class ref 0x791F48, unit `TS404`.
+The mixer voice `TMixVoice404` is 688 bytes with 17 slots, class ref 0x9212F0,
+unit `Mixer.Voices`. The pair is the generator-side record and the playback
+voice.
+
+The generator editor control block starts at 0xB55E00. The confirmed control
+names and RVAs are:
+
+| RVA | Control | Model field |
+|-----|---------|-------------|
+| 0xB55FF4 | `TS404Label` | Generator label |
+| 0xB56005 | `Osc1CoarseWheel` | `osc1_coarse` |
+| 0xB56202 | `Osc1FineWheel` | `osc1_fine` |
+| 0xB561F0 | `Osc1PWWheel` | `osc1_pw` |
+| 0xB56216 | `Osc1ShapeSelect` | `osc1_wave` |
+| 0xB5602F | `Osc2CoarseWheel` | `osc2_coarse` |
+| 0xB5601B | `Osc2FineWheel` | `osc2_fine` |
+| 0xB56147 | `Osc2PWWheel` | `osc2_pw` |
+| 0xB5622C | `Osc2ShapeSelect` | `osc2_wave` |
+| 0xB56059 | `OscMixWheel` | `osc_mix` |
+| 0xB56045 | `FMAmountWheel` | `fm_amount` |
+| 0xB5606B | `RMAmountWheel` | `rm_amount` |
+| 0xB56159 | `SelectOscSync` | `osc_sync` |
+| 0xB5616D | `FilterTypeSelect` | `filter` |
+| 0xB56091 | `TSFCutWheel` | `cutoff_hz` |
+| 0xB5607F | `TSFResWheel` | `resonance` |
+| 0xB560A3 | `TSFEnvWheel` | `filter_env` |
+| 0xB560B5 | `LFO1AmountWheel` | `lfo_amount` |
+| 0xB560CB | `LFO1FreqWheel` | `lfo_rate_hz` |
+| 0xB56184 | `LFO1ShapeSelect` | `lfo_wave` |
+| 0xB5619A | `LFO1TargetSelect` | `lfo_target` |
+| 0xB5610A | `TSAttackWheel` | `amp.attack` |
+| 0xB5611E | `TSDecayWheel` | `amp.decay` |
+| 0xB56131 | `TSSusLevelWheel` | `amp.sustain` |
+| 0xB561DB | `TSSustainWheel` | Sustain control |
+| 0xB561C6 | `TSReleaseWheel` | `amp.release` |
+
+The block also names `DistThresWheel`, `DistAmountWheel` and `DistTypeSelect`
+(0xB560DF, 0xB560F4, 0xB561B1). Those belong to the generator distortion, not
+to the oscillator or filter. The Rust synth does not model distortion; the
+open item is listed in section 7.
+
+Two sustain controls (`TSSusLevelWheel` and `TSSustainWheel`) exist. The
+model keeps one sustain value because one level is enough for the ADSR; the
+second control is a **candidate** duplicate or a different sustain mode.
+
+### Model
+
+`SubSynth` keeps 16 voices. A voice has two oscillator phases, two increments,
+one LFO phase, one ADSR state, two filter integrator states and the note pan.
+
+- **Tuning:** oscillator 1 uses the note key plus `osc1_coarse` semitones and
+  `osc1_fine` cents. Oscillator 2 uses the same key plus its own coarse and
+  fine values. The note `pitch` field is added as cents.
+- **Mix:** `osc1 * (1 - osc_mix) + osc2 * osc_mix`.
+- **FM:** oscillator 2 offsets the phase of oscillator 1 by
+  `osc2 * fm_amount * 0.5` cycles. This is a phase-modulation model, not a
+  recovered `TTS404` path.
+- **RM:** the mix is multiplied by `1 - rm_amount + rm_amount * osc2`.
+- **Sync:** when oscillator 2 wraps and `osc_sync` is set, oscillator 1 resets
+  to phase zero. The reference names the control; the exact reset point is
+  **candidate**.
+- **Filter:** a topology-preserving state-variable filter. The cutoff is
+  `cutoff_hz * 2^(filter_env * env * 4) * lfo_filter`, clamped to
+  `20..=0.45 * sample_rate`. `resonance` maps to damping `2 - 1.9 *
+  resonance`. The three outputs are low-pass, high-pass and band-pass.
+- **LFO:** free-running per voice. Pitch target is about one semitone at full
+  amount, filter target is two octaves, amplitude target is a linear gain.
+  `lfo_tension`, `lfo_skew` and tempo sync are not modeled.
+- **Envelope:** the one ADSR drives amplitude and the filter envelope amount.
+  The reference editor has both an envelope and a filter-envelope wheel; one
+  envelope is a model choice.
+- **Output:** velocity scales the signal, `gain` clamps the result, and
+  `add_panned` places the mono voice with equal-power pan.
+- **Voice limit:** 16. A 17th note steals the oldest voice.
+
+The exact `TTS404` DSP, its filter topology and its FM/RM depths are **open**.
+The control set is **confirmed** by the editor names and RVAs.
+
+### Tests
+
+`cargo test -p rustdaw-instruments synth::` covers:
+
+- A4 sine at 48 kHz has 440 rising zero crossings per second.
+- Coarse +12 doubles the crossing count.
+- A low cutoff lowers the RMS by more than half.
+- Note-off runs the release and frees the voice.
+- A bad cutoff, coarse tune and sample rate are rejected.
+- The 17th note steals the oldest voice and stays finite.
+- Oscillator sync changes the waveform.
+
+## 3. Rust mapping
+
+| Reference part | Rust type |
+|----------------|-----------|
+| `TChanPlugin` / `TChannel` | Not modeled; the engine `Instrument` boundary is the host |
+| `TEnvEditor` / `TMEnvelope` / `TMLFO` | `Adsr`, `AdsrState`, `Waveform` |
+| `TTS404` / `TMixVoice404` | `SubSynth`, `SynthParams` |
+
+## 4. Open questions
+
+1. The `TTS404` field offsets and the 256-byte record map.
+2. The `TTS404` oscillator, filter and FM/RM DSP; the Rust filter is a TPT
+   state-variable model.
+3. The envelope curve, LFO tension and skew formulas.
+4. The meaning of the second sustain control.
+5. The generator distortion path (`DistThresWheel`, `DistAmountWheel`,
+   `DistTypeSelect`).
+
+## 5. Verification
+
+```text
+reference: C:/Users/user/RustDAW/reference/reference-engine.dll
+MD5:       60a4e5191250b2f4dbaf33c1bc11ca7b
+class map: py -3 tools/rtti_map.py <dll> --class TTS404
+           py -3 tools/rtti_map.py <dll> --unit DSP_MEnvelope
+forms:     TMEnvEditor fields at 0x500..0x760
+strings:   control block 0xB55E00..0xB56800
+tests:     cargo test -p rustdaw-instruments
+lint:      cargo clippy -p rustdaw-instruments --all-targets -- -D warnings
+```

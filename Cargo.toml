@@ -7,6 +7,7 @@ members = [
     "crates/rustdaw-plugins",
     "crates/rustdaw-playlist",
     "crates/rustdaw-record",
+    "crates/rustdaw-instruments",
     "crates/rustdaw-dsp",
     "crates/rustdaw-ui",
     "crates/rustdaw-app",

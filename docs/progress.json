@@ -39,7 +39,7 @@
         {
           "name": "Per-subsystem RE notes",
           "status": "in_progress",
-          "progress": "8/20"
+          "progress": "9/20"
         },
         {
           "name": "Code review graph",
@@ -319,7 +319,8 @@
       "components": [
         {
           "name": "Subtractive synth",
-          "status": "not_started"
+          "status": "done",
+          "progress": "2 osc + SVF"
         },
         {
           "name": "Sampler",
