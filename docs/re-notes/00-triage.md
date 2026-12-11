@@ -4,9 +4,10 @@ Status: **Phase 1 triage, layers 1–5 complete.** The module is analysed; the s
 below is confirmed by evidence, not inference. Decompilation has started on the hosting
 surface: `01-module-shell.md` (engine packaging), `03-host-shell.md` (the `reference-host.exe`
 caller and the exact `CreateEngineInstance` contract), `04-engine-instance.md` (the
-returned `TEngineInstanceA` and its 20-slot interface) and `05-mixer-voices.md` (the
-first `Mixer.Voices` class inventory). The living review map is
-`code-review-graph.md`.
+returned `TEngineInstanceA` and its 20-slot interface), `05-mixer-voices.md` (the
+first `Mixer.Voices` class inventory) and `06-core-engine.md` (the six Core Engine
+layers: device, graph, scheduling, threads, buffers and latency). The living
+review map is `code-review-graph.md`.
 
 ## 1. Reference identification
 

@@ -2,7 +2,7 @@
 
 A digital audio workstation built from scratch in Rust — real-time audio engine, plugin hosting, sequencing, mixing, and arrangement.
 
-> **Status:** Phase 1 — RE triage and first Rust translation. The reference is analysed: **the reference DAW** engine (the original vendor, x64 Delphi) and its **reference-host.exe** host shell. Subsystem map and Delphi class model are mapped (3,504 classes, 529 units); the exact `CreateEngineInstance` contract and the returned `TEngineInstanceA`/20-slot interface are read. `rustdaw-mixer` has the five `Mixer.Voices` classes, the full 85-entry slot map, voice state, the `TChanWAVSample` class and its five send-level envelopes, send and route records, buffer allocation geometry and the format-shift copy selection, with 79 tests. See [docs/re-notes/00-triage.md](docs/re-notes/00-triage.md), [docs/re-notes/02-rtti-vmt.md](docs/re-notes/02-rtti-vmt.md), [docs/re-notes/03-host-shell.md](docs/re-notes/03-host-shell.md), [docs/re-notes/04-engine-instance.md](docs/re-notes/04-engine-instance.md), [docs/re-notes/05-mixer-voices.md](docs/re-notes/05-mixer-voices.md) and [docs/re-notes/code-review-graph.md](docs/re-notes/code-review-graph.md).
+> **Status:** Phase 1 — RE triage and first Rust translation. The reference is analysed: **the reference DAW** engine (the original vendor, x64 Delphi) and its **reference-host.exe** host shell. Subsystem map and Delphi class model are mapped (3,504 classes, 529 units); the exact `CreateEngineInstance` contract and the returned `TEngineInstanceA`/20-slot interface are read. `rustdaw-mixer` has the five `Mixer.Voices` classes, the full 85-entry slot map, voice state, the `TChanWAVSample` class and its five send-level envelopes, send and route records, buffer allocation geometry and the format-shift copy selection, with 79 tests. `rustdaw-engine` adds the six Core Engine layers (CPAL device, block graph, sample scheduling, parallel lanes, planar buffers and latency compensation) with 27 tests. See [docs/re-notes/00-triage.md](docs/re-notes/00-triage.md), [docs/re-notes/02-rtti-vmt.md](docs/re-notes/02-rtti-vmt.md), [docs/re-notes/03-host-shell.md](docs/re-notes/03-host-shell.md), [docs/re-notes/04-engine-instance.md](docs/re-notes/04-engine-instance.md), [docs/re-notes/05-mixer-voices.md](docs/re-notes/05-mixer-voices.md), [docs/re-notes/06-core-engine.md](docs/re-notes/06-core-engine.md) and [docs/re-notes/code-review-graph.md](docs/re-notes/code-review-graph.md).
 
 ---
 
@@ -51,12 +51,12 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
-| Audio device abstraction (CPAL) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | CPAL or raw WASAPI/CoreAudio |
-| Real-time audio graph | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Lock-free node graph, topological sort |
-| Sample-accurate scheduling | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Sub-buffer event dispatch |
-| Multi-threaded rendering | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Work-stealing across cores |
-| Buffer management | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Pre-allocated ring buffers, no RT alloc |
-| Latency compensation | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Plugin delay compensation (PDC) |
+| Audio device abstraction (CPAL) | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TMixerThread` 96 B, DS/ASIO/DWP subclasses, dsound/winmm imports and buffer-length strings. `CpalDevice` selects an F32 range and fills one fixed planar block; config and block tests |
+| Real-time audio graph | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Backward-only block DAG; `GraphBuilder` rejects unknown inputs, `AudioGraph` runs topological order and reports longest-path latency; `Constant`, `Gain`, `Sum` |
+| Sample-accurate scheduling | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TAudioRenderer` timing constants at `+0x18..+0x3C`; 32-bit counter wrap in `TMixerThread_DS`; absolute-sample queue and block-boundary drain |
+| Multi-threaded rendering | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TMixerThread`/`_ASIO`/`_DS`/`TDWPRenderThread`; `LaneSet` renders independent lanes with scoped OS threads and sums in lane order |
+| Buffer management | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TAudioBuffer` 88 B, `TLFSharedRingBuffer` 112 B, mixer `+0x108`/`+0x110`/`+0x140` geometry; planar `AudioBlock`, pool reserve and ring capacity |
+| Latency compensation | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `Mixer.PDC` and latency strings; `TBaseDelayLine` 56 B / `TBasicDelay_32FS` 88 B; `LatencyCompensator` delays each lane to the longest latency |
 
 ### Mixer
 

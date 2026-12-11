@@ -11,16 +11,16 @@
 pub mod buffer;
 pub mod device;
 pub mod graph;
-pub mod schedule;
+pub mod latency;
 pub mod render;
-// Step 6: pub mod latency;
+pub mod schedule;
 
 pub use buffer::{AudioBlock, BufferPool, RingBuffer};
 pub use device::{CpalDevice, DeviceConfig, StreamHandle};
 pub use graph::{AudioGraph, GraphBuilder, Processor};
-pub use schedule::{EventQueue, SampleClock, ScheduledEvent};
+pub use latency::{plan_latency, DelayLine, LatencyCompensator, LatencyPlan};
 pub use render::{Lane, LaneSet};
-// Step 6: pub use latency::{plan_latency, DelayLine, LatencyCompensator, LatencyPlan};
+pub use schedule::{EventQueue, SampleClock, ScheduledEvent};
 
 use core::fmt;
 
