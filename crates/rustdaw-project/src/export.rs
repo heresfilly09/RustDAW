@@ -71,7 +71,10 @@ impl ExportOptions {
     pub fn validate(&self) -> Result<(), ProjectError> {
         DeviceConfig::new(self.sample_rate, self.channels, self.block_frames)
             .map_err(|error| ProjectError::Encode(error.to_string()))?;
-        if self.start_tick < 0 || self.end_tick < 0 || self.end_tick <= self.start_tick {
+        if self.start_tick < 0
+            || self.end_tick < 0
+            || (self.end_tick > 0 && self.end_tick <= self.start_tick)
+        {
             return Err(ProjectError::Encode(format!(
                 "invalid export range {}..{}",
                 self.start_tick, self.end_tick
@@ -197,9 +200,7 @@ pub fn render_project(
     let latency = u64::from(engine.latency());
     let target = end_sample.saturating_add(tail).saturating_add(latency);
 
-    scheduler
-        .schedule_into(&mut engine, project.bank(), project.arrangement(), end_tick)
-        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    schedule_audible(&mut engine, &scheduler, project, end_tick)?;
 
     let frames = usize::try_from(target)
         .map_err(|_| ProjectError::Encode("render is too long".to_string()))?;
@@ -245,6 +246,66 @@ pub fn render_project(
         rendered.normalize(0.99);
     }
     Ok(rendered)
+}
+
+/// Schedule every note on an audible track, with the track gain and pan.
+///
+/// The reference mixer applies track mute, solo, fader and pan before the
+/// render. The engine has no per-channel fader yet, so the gain scales the
+/// note velocity and the pan adds to the note pan. Mute and solo remove the
+/// track from the schedule.
+fn schedule_audible(
+    engine: &mut Engine,
+    scheduler: &PlaybackScheduler,
+    project: &Project,
+    end_tick: Tick,
+) -> Result<(), ProjectError> {
+    let any_solo = project.tracks().iter().any(|track| track.solo);
+    let events = project
+        .arrangement()
+        .events(project.bank(), 0, end_tick)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    for (index, event) in events.into_iter().enumerate() {
+        let Some(track) = project.tracks().get(event.track as usize) else {
+            continue;
+        };
+        if track.mute || (any_solo && !track.solo) {
+            continue;
+        }
+        let gain = 10.0_f32.powf(track.gain_db / 20.0);
+        let velocity = ((f32::from(event.velocity) * gain).round()).clamp(1.0, 127.0) as u8;
+        let pan = (i16::from(event.pan) + i16::from(track.pan)).clamp(-64, 64) as i8;
+        let on_sample = scheduler.sample_at(event.tick);
+        let end = event.tick.saturating_add(event.length);
+        let off_sample = scheduler.sample_at(end).max(on_sample + 1);
+        let note = rustdaw_engine::NoteEvent {
+            kind: rustdaw_engine::NoteEventKind::On,
+            tick: event.tick,
+            track: event.track,
+            pattern: event.pattern,
+            key: event.key,
+            velocity,
+            pan,
+            pitch: event.pitch,
+            slide: event.slide,
+            porta: event.porta,
+            note_id: index as u64 + 1,
+        };
+        engine
+            .schedule_note(on_sample, note)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        engine
+            .schedule_note(
+                off_sample,
+                rustdaw_engine::NoteEvent {
+                    kind: rustdaw_engine::NoteEventKind::Off,
+                    velocity: 0,
+                    ..note
+                },
+            )
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Last clip end, or one bar when the arrangement is empty.
@@ -440,6 +501,53 @@ mod tests {
         assert!((audio.seconds() - 0.5).abs() < 1e-9);
         assert!(audio.peak() > 0.1);
         assert!(audio.samples.iter().all(|sample| sample.is_finite()));
+        assert!(ExportOptions::default().validate().is_ok());
+    }
+
+    #[test]
+    fn mute_solo_and_gain_reach_the_render() {
+        let mut project = project();
+        let full = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                end_tick: 96,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .peak();
+        project.track_mut(0).unwrap().mute = true;
+        let muted = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                end_tick: 96,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .peak();
+        assert_eq!(muted, 0.0);
+        let track = project.track_mut(0).unwrap();
+        track.mute = false;
+        track.solo = true;
+        track.gain_db = -6.0;
+        let quiet = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                end_tick: 96,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .peak();
+        assert!(quiet > 0.0);
+        assert!(quiet < full);
     }
 
     #[test]

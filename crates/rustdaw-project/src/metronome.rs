@@ -232,8 +232,7 @@ impl ClickVoice {
             if let Some((offset, click, gain)) = self.pending.take() {
                 if offset <= frame {
                     self.phase = 0.0;
-                    self.step = std::f32::consts::TAU
-                        * if click.accent { 1_760.0 } else { 880.0 }
+                    self.step = std::f32::consts::TAU * if click.accent { 1_760.0 } else { 880.0 }
                         / self.sample_rate as f32;
                     self.remaining = self.total;
                     self.gain = gain;
@@ -368,7 +367,9 @@ mod tests {
         let mut block = AudioBlock::new(1, 512).unwrap();
         voice.render(&mut block).unwrap();
         assert!(block.channel(0)[..4].iter().all(|sample| *sample == 0.0));
-        assert!(block.channel(0)[4..].iter().any(|sample| sample.abs() > 0.0));
+        assert!(block.channel(0)[4..]
+            .iter()
+            .any(|sample| sample.abs() > 0.0));
         let peak = |samples: &[f32]| {
             samples
                 .iter()

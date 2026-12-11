@@ -398,13 +398,20 @@ fn write_track(track: &MidiTrack) -> Result<Vec<u8>, ProjectError> {
             kind: MidiEventKind::EndOfTrack,
         });
     }
-    events.sort_by_key(|event| event.tick);
+    // A note-off at a tick comes before a note-on at the same tick, so a
+    // repeated key is released before it starts again.
+    events.sort_by_key(|event| {
+        (
+            event.tick,
+            u8::from(matches!(event.kind, MidiEventKind::NoteOn { .. })),
+        )
+    });
     let mut out = Vec::new();
     let mut last_tick = 0_u64;
     for event in events {
         let delta = event.tick.saturating_sub(last_tick);
         let delta = u32::try_from(delta).map_err(|_| midi_error("delta is too large"))?;
-        write_vlq(&mut out, delta);
+        write_vlq(&mut out, delta)?;
         last_tick = event.tick;
         match event.kind {
             MidiEventKind::NoteOn {
@@ -455,7 +462,7 @@ fn write_track(track: &MidiTrack) -> Result<Vec<u8>, ProjectError> {
                 let bytes = name.as_bytes();
                 let length = u32::try_from(bytes.len()).map_err(|_| midi_error("name too long"))?;
                 out.extend_from_slice(&[0xff, META_TRACK_NAME]);
-                write_vlq(&mut out, length);
+                write_vlq(&mut out, length)?;
                 out.extend_from_slice(bytes);
             }
             MidiEventKind::EndOfTrack => {
@@ -477,7 +484,12 @@ fn write_track(track: &MidiTrack) -> Result<Vec<u8>, ProjectError> {
     Ok(out)
 }
 
-fn write_vlq(out: &mut Vec<u8>, value: u32) {
+fn write_vlq(out: &mut Vec<u8>, value: u32) -> Result<(), ProjectError> {
+    if value > 0x0fff_ffff {
+        return Err(midi_error(
+            "variable-length quantity is larger than 28 bits",
+        ));
+    }
     let mut buffer = [0_u8; 4];
     let mut index = 3;
     buffer[3] = (value & 0x7f) as u8;
@@ -488,6 +500,7 @@ fn write_vlq(out: &mut Vec<u8>, value: u32) {
         rest >>= 7;
     }
     out.extend_from_slice(&buffer[index..]);
+    Ok(())
 }
 
 struct Reader<'a> {
@@ -606,6 +619,7 @@ pub fn import_midi(file: &MidiFile) -> Result<MidiImport, ProjectError> {
     for (index, track) in file.tracks.iter().enumerate() {
         let mut active: BTreeMap<(u8, u8), Vec<(Tick, u8)>> = BTreeMap::new();
         let mut notes = Vec::new();
+        let mut controls = Vec::new();
         for event in &track.events {
             match event.kind {
                 MidiEventKind::NoteOn {
@@ -632,6 +646,13 @@ pub fn import_midi(file: &MidiFile) -> Result<MidiImport, ProjectError> {
                         end_tick = end_tick.max(tick);
                     }
                 }
+                MidiEventKind::Control {
+                    controller, value, ..
+                } => {
+                    let tick = scale(event.tick);
+                    controls.push((tick, controller, value));
+                    end_tick = end_tick.max(tick + 1);
+                }
                 _ => {}
             }
         }
@@ -641,7 +662,7 @@ pub fn import_midi(file: &MidiFile) -> Result<MidiImport, ProjectError> {
                 end_tick = end_tick.max(start + 1);
             }
         }
-        if notes.is_empty() {
+        if notes.is_empty() && controls.is_empty() {
             continue;
         }
         notes.sort_by_key(|(tick, _, key, _)| (*tick, *key));
@@ -659,6 +680,7 @@ pub fn import_midi(file: &MidiFile) -> Result<MidiImport, ProjectError> {
         let last = notes
             .iter()
             .map(|(tick, length, _, _)| tick + length)
+            .chain(controls.iter().map(|(tick, _, _)| tick + 1))
             .max()
             .unwrap_or(0);
         for (start, length, key, velocity) in &notes {
@@ -668,6 +690,13 @@ pub fn import_midi(file: &MidiFile) -> Result<MidiImport, ProjectError> {
             pattern
                 .notes
                 .add(note)
+                .map_err(|error| midi_error(error.to_string()))?;
+        }
+        for (tick, controller, value) in &controls {
+            pattern
+                .lane_mut(*controller)
+                .map_err(|error| midi_error(error.to_string()))?
+                .add(*tick, *value)
                 .map_err(|error| midi_error(error.to_string()))?;
         }
         pattern.length = last.max(1);
@@ -811,7 +840,38 @@ pub fn export_project_midi(project: &Project) -> Result<MidiFile, ProjectError> 
                 },
             });
         }
-        events.sort_by_key(|event| event.tick);
+        for clip in project
+            .arrangement()
+            .clips()
+            .iter()
+            .filter(|clip| clip.track as usize == index)
+        {
+            let Some(pattern) = project.bank().get(clip.pattern) else {
+                continue;
+            };
+            for lane in &pattern.lanes {
+                for (tick, value) in lane.points() {
+                    let timeline = clip.start - clip.offset + *tick;
+                    if timeline < clip.start || timeline >= clip.end() {
+                        continue;
+                    }
+                    events.push(MidiEvent {
+                        tick: to_file_tick(timeline),
+                        kind: MidiEventKind::Control {
+                            channel: (index % 16) as u8,
+                            controller: lane.controller(),
+                            value: *value,
+                        },
+                    });
+                }
+            }
+        }
+        events.sort_by_key(|event| {
+            (
+                event.tick,
+                u8::from(matches!(event.kind, MidiEventKind::NoteOn { .. })),
+            )
+        });
         tracks.push(MidiTrack {
             name: track.name.clone(),
             events,
@@ -950,13 +1010,29 @@ mod tests {
             .unwrap();
         project.set_time_signature(384, 3, 4).unwrap();
         project
+            .bank_mut()
+            .get_mut(1)
+            .unwrap()
+            .lane_mut(1)
+            .unwrap()
+            .add(24, 64)
+            .unwrap();
+        project
             .arrangement_mut()
             .add_clip(Clip::new(1, 0, 0, BAR_TICKS, 0).unwrap())
             .unwrap();
         let file = export_project_midi(&project).unwrap();
         assert_eq!(file.format, 1);
         assert_eq!(file.tracks.len(), 2);
-        assert_eq!(file.tracks[1].events.len(), 3);
+        assert_eq!(file.tracks[1].events.len(), 4);
+        assert!(file.tracks[1].events.iter().any(|event| matches!(
+            event.kind,
+            MidiEventKind::Control {
+                controller: 1,
+                value: 64,
+                ..
+            }
+        )));
         let bytes = file.to_bytes().unwrap();
         let parsed = MidiFile::from_bytes(&bytes).unwrap();
         assert_eq!(parsed.tempos()[0].1, 500_000);
@@ -968,6 +1044,42 @@ mod tests {
         assert_eq!(note.key, 60);
         assert_eq!(note.start, 24);
         assert_eq!(note.length, 48);
+        assert_eq!(
+            imported
+                .patterns
+                .get(1)
+                .unwrap()
+                .lane(1)
+                .unwrap()
+                .value_at(24),
+            Some(64)
+        );
+    }
+
+    #[test]
+    fn a_control_change_imports_into_a_lane() {
+        let mut file = simple_file();
+        file.tracks[0].events.insert(
+            3,
+            MidiEvent {
+                tick: 48,
+                kind: MidiEventKind::Control {
+                    channel: 0,
+                    controller: 1,
+                    value: 96,
+                },
+            },
+        );
+        let imported = import_midi(&file).unwrap();
+        let lane = imported.patterns.get(1).unwrap().lane(1).unwrap();
+        assert_eq!(lane.value_at(47), None);
+        assert_eq!(lane.value_at(48), Some(96));
+    }
+
+    #[test]
+    fn a_variable_length_quantity_beyond_28_bits_is_refused() {
+        assert!(write_vlq(&mut Vec::new(), 0x0fff_ffff).is_ok());
+        assert!(write_vlq(&mut Vec::new(), 0x1000_0000).is_err());
     }
 
     #[test]

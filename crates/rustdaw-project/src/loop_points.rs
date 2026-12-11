@@ -47,9 +47,7 @@ impl LoopPoints {
     /// Turn wrapping on or off. A loop with an empty range stays disabled.
     pub fn set_enabled(&mut self, enabled: bool) -> Result<(), ProjectError> {
         if enabled && self.end <= self.start {
-            return Err(ProjectError::Transport(
-                "loop range is empty".to_string(),
-            ));
+            return Err(ProjectError::Transport("loop range is empty".to_string()));
         }
         self.enabled = enabled;
         Ok(())

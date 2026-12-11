@@ -396,7 +396,7 @@
         {
           "name": "Play / Stop / Record",
           "status": "done",
-          "progress": "transport clock"
+          "progress": "clock model; app wiring pending"
         },
         {
           "name": "Tempo / time sig",
@@ -406,12 +406,12 @@
         {
           "name": "Metronome",
           "status": "done",
-          "progress": "grid + accent + count-in"
+          "progress": "grid + click; live mix pending"
         },
         {
           "name": "Loop points",
           "status": "done",
-          "progress": "sample-offset wrap"
+          "progress": "wrap model; re-arm pending"
         },
         {
           "name": "Project save/load",

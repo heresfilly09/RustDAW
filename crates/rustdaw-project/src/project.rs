@@ -157,6 +157,16 @@ impl NoteData {
     }
 }
 
+/// One saved controller lane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaneData {
+    /// MIDI controller number.
+    pub controller: u8,
+    /// Points in tick order.
+    #[serde(default)]
+    pub points: Vec<(Tick, u8)>,
+}
+
 /// One saved pattern.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PatternData {
@@ -172,6 +182,9 @@ pub struct PatternData {
     /// Notes in start order.
     #[serde(default)]
     pub notes: Vec<NoteData>,
+    /// Controller lanes.
+    #[serde(default)]
+    pub lanes: Vec<LaneData>,
 }
 
 /// One saved clip placement.
@@ -598,6 +611,14 @@ impl Project {
                 color: pattern.color,
                 length: pattern.length,
                 notes: pattern.notes.iter().map(NoteData::from).collect(),
+                lanes: pattern
+                    .lanes
+                    .iter()
+                    .map(|lane| LaneData {
+                        controller: lane.controller(),
+                        points: lane.points().to_vec(),
+                    })
+                    .collect(),
             })
             .collect();
         let clips = self
@@ -732,13 +753,24 @@ impl Project {
                     .add(note.to_note()?)
                     .map_err(|error| invalid(error.to_string()))?;
             }
+            let mut lanes = Vec::new();
+            for lane in &data.lanes {
+                let mut controller = rustdaw_sequencer::ControllerLane::new(lane.controller)
+                    .map_err(|error| invalid(error.to_string()))?;
+                for (tick, value) in &lane.points {
+                    controller
+                        .add(*tick, *value)
+                        .map_err(|error| invalid(error.to_string()))?;
+                }
+                lanes.push(controller);
+            }
             let pattern = Pattern {
                 id: data.id,
                 name: data.name.clone(),
                 color: data.color,
                 length: data.length,
                 notes,
-                lanes: Vec::new(),
+                lanes,
             };
             bank.insert(pattern)
                 .map_err(|error| invalid(error.to_string()))?;
@@ -892,6 +924,14 @@ mod tests {
         project.metronome_mut().set_count_in_bars(1).unwrap();
         project.loop_points_mut().set(48, 336).unwrap();
         project.loop_points_mut().set_enabled(true).unwrap();
+        project
+            .bank_mut()
+            .get_mut(1)
+            .unwrap()
+            .lane_mut(1)
+            .unwrap()
+            .add(12, 64)
+            .unwrap();
         let json = project.to_json().unwrap();
         assert!(json.contains("\"format\": \"rustdaw-project\""));
         assert!(json.contains("\"version\": 1"));
@@ -903,6 +943,10 @@ mod tests {
         assert_eq!(loaded.tracks(), project.tracks());
         assert_eq!(loaded.bank().len(), 1);
         assert_eq!(loaded.bank().get(1).unwrap().notes.len(), 2);
+        assert_eq!(
+            loaded.bank().get(1).unwrap().lane(1).unwrap().value_at(12),
+            Some(64)
+        );
         assert_eq!(loaded.arrangement().clips().len(), 1);
         assert_eq!(loaded.markers(), project.markers());
         assert_eq!(loaded.regions(), project.regions());

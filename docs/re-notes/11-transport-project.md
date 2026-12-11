@@ -144,13 +144,16 @@ guess, so RustDAW writes a documented JSON document instead:
 - full tempo map and time-signature list;
 - loop range and metronome settings;
 - tracks with id, name, gain, pan, mute, solo, arm and instrument;
-- patterns with notes and pattern length;
-- clips, markers and regions;
+- patterns with notes, controller lanes and pattern length;
+- pattern clips, markers and regions;
 - unknown format or version is refused;
 - track ids, notes, clips, markers and regions are validated on load.
 
 The model deliberately keeps the musical content, not the FLP binary. FLP
 compatibility remains an open item and is named in the README and final report.
+The current document does not carry audio clips, automation clips or insert
+effect state; the project model has no audio clips yet, and those parts of the
+playlist and mixer are not in the saved document.
 
 ## 6. WAV and FLAC export
 
@@ -172,7 +175,10 @@ offline WAV render switch.
 
 The Rust renderer uses the same engine path as playback: it builds the lane
 set, installs channel instruments, starts routing, schedules the arrangement,
-renders blocks and trims the aligned latency. It supports a tick range, a tail
+renders blocks and trims the aligned latency. The schedule drops muted tracks
+and, when any track is soloed, the tracks that are not soloed. Track gain scales
+the note velocity and track pan adds to the note pan, because the engine has no
+per-channel fader in this pass. It supports a tick range, a tail
 in milliseconds and optional normalization. WAV writes 16-bit, 24-bit and
 float; FLAC writes 16-bit through `flacenc`.
 
@@ -213,10 +219,13 @@ The Rust reader supports:
 - SysEx is skipped and clears running status.
 
 Import converts file ticks to 96 PPQ by rounding, builds a tempo map and a
-time-signature map, pairs note-on and note-off per channel and key, and makes
-one pattern and one clip at tick zero per track that has notes. Export writes a
-conductor track (name, tempo and signature) and one track per project track,
-with note on/off from the arrangement events.
+time-signature map, pairs note-on and note-off per channel and key, puts control
+changes into pattern controller lanes, and makes one pattern and one clip at
+tick zero per track that has notes or controls. Export writes a conductor track
+(name, tempo and signature) and one track per project track, with note on/off
+from the arrangement events and controller points from the pattern lanes.
+Program changes are read but are not mapped to an instrument, because the
+project has no reference program-to-instrument table.
 
 The reference may import MIDI channels into separate patterns or use the MIDI
 form's mapping options. That mapping is not recovered; this model maps one MIDI
@@ -239,7 +248,7 @@ track to one project track.
 
 ## 10. Tests
 
-`cargo test -p rustdaw-project` runs 42 tests:
+`cargo test -p rustdaw-project` runs 45 tests:
 
 - transport state, launch tick, tempo-aware advance, tick/ms/sample conversion,
   signature changes, loop wrap and overshoot;
@@ -248,10 +257,13 @@ track to one project track.
 - loop range validation, containment and wrap;
 - project JSON round-trip, file save/load, version/format refusal, clip and
   note validation, transport restoration;
-- offline render, range, tail-independent frames, normalization, WAV read-back,
-  FLAC header and `claxon` decode, MP3 frame sync and Symphonia decode;
-- MIDI byte round-trip, running status, velocity-zero note-off, import maps,
-  project export/import and project import, truncated and SMPTE refusal.
+- offline render, range, tail-independent frames, normalization, mute, solo
+  and gain, WAV read-back, FLAC header and `claxon` decode, MP3 frame sync and
+  Symphonia decode;
+- MIDI byte round-trip, running status, velocity-zero note-off, control-lane
+  import and export, VLQ bounds, import maps, project export/import and project
+  import, truncated and SMPTE refusal;
+- project controller-lane save and load.
 
 The engine alignment tests from the routing change add four tests:
 `rustdaw-engine` has 48 unit tests plus the block-allocation integration test,
@@ -269,3 +281,6 @@ and `rustdaw-mixer` has the limiter-versus-bare-channel test.
 7. The MIDI import mapping options in `TMIDIForm` and the reference channel to
    pattern rule.
 8. Whether the render window uses the loop range when it renders.
+9. The live host wiring: the demo app still starts a fixed four-bar schedule
+   and has no transport buttons, live metronome mix or loop re-arm. The state,
+   grid, click voice and wrap calculations are tested as library components.
