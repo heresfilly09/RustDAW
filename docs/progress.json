@@ -195,6 +195,11 @@
           "status": "done"
         },
         {
+          "name": "VST3 instrument hosting",
+          "status": "done",
+          "progress": "event list + Surge XT live MIDI"
+        },
+        {
           "name": "CLAP support",
           "status": "done"
         },
@@ -460,12 +465,12 @@
         {
           "name": "Real VST3 module",
           "status": "done",
-          "progress": "Surge XT Effects live insert + fixture"
+          "progress": "Surge XT live effect + instrument"
         },
         {
           "name": "MIDI device input",
           "status": "done",
-          "progress": "loopMIDI RustDAW Test note"
+          "progress": "loopMIDI note + VST3 instrument"
         },
         {
           "name": "Take WAV writer",

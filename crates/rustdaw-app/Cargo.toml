@@ -17,6 +17,7 @@ rustdaw-sequencer = { path = "../rustdaw-sequencer" }
 rustdaw-plugins = { path = "../rustdaw-plugins" }
 rustdaw-dsp = { path = "../rustdaw-dsp" }
 rustdaw-ui = { path = "../rustdaw-ui" }
+midir = { workspace = true }
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true

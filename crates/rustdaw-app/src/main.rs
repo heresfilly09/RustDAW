@@ -23,7 +23,7 @@ use rustdaw_instruments::{
     Waveform,
 };
 use rustdaw_mixer::{InsertChain, InsertEffect as Effect, InsertedInstrument};
-use rustdaw_plugins::Vst3Instance;
+use rustdaw_plugins::{Vst3Instance, Vst3Instrument};
 use rustdaw_project::{LiveMidiKind, MidiInputDevice, PlaybackSession, SessionHandle};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
@@ -40,7 +40,7 @@ const DEFAULT_SECONDS: f32 = 12.0;
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;
 
-const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --vst3-effect <path>, --no-loop, --no-click, --list or --list-midi";
+const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --vst3-effect <path>, --vst3-instrument <path>, --no-loop, --no-click, --list or --list-midi";
 
 /// What the demo does for this run.
 #[derive(Debug)]
@@ -62,6 +62,7 @@ struct Options {
     click: bool,
     midi_port: Option<usize>,
     vst3_effect: Option<String>,
+    vst3_instrument: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -92,6 +93,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut click = true;
     let mut midi_port = None;
     let mut vst3_effect = None;
+    let mut vst3_instrument = None;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -135,6 +137,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
                     bail!("--vst3-effect needs a path");
                 }
             }
+            "--vst3-instrument" => {
+                vst3_instrument = Some(
+                    args.next()
+                        .context("--vst3-instrument needs a VST3 bundle or module path")?,
+                );
+                if vst3_instrument.as_deref() == Some("") {
+                    bail!("--vst3-instrument needs a path");
+                }
+            }
             other => bail!("unknown argument {other}; {USAGE}"),
         }
     }
@@ -145,6 +156,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
         click,
         midi_port,
         vst3_effect,
+        vst3_instrument,
     }))
 }
 
@@ -157,7 +169,13 @@ fn play(options: Options) -> Result<()> {
     lanes.add(lane)?;
     let mut engine = Engine::new(config, lanes, 1)?;
 
-    install(&mut engine, &name, &config, options.vst3_effect.as_deref())?;
+    install(
+        &mut engine,
+        &name,
+        &config,
+        options.vst3_effect.as_deref(),
+        options.vst3_instrument.as_deref(),
+    )?;
     let (bank, arrangement) = song()?;
     let mut session = PlaybackSession::new(engine, bank, arrangement, TempoMap::new(120.0)?)?;
     if options.loop_enabled {
@@ -251,8 +269,17 @@ fn install(
     name: &str,
     config: &DeviceConfig,
     vst3_effect: Option<&str>,
+    vst3_instrument: Option<&str>,
 ) -> Result<()> {
     let rate = config.sample_rate;
+    if let Some(path) = vst3_instrument {
+        let instrument =
+            Vst3Instrument::load(Path::new(path), rate, config.block_frames, config.channels)
+                .with_context(|| format!("cannot load VST3 instrument {path}"))?;
+        let channel = channel_instrument(rate, config, instrument, vst3_effect)?;
+        engine.set_channel_instrument(0, channel)?;
+        return Ok(());
+    }
     match name {
         "sine" => {
             let mut instrument = SineInstrument::new(rate)?;

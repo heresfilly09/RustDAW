@@ -26,7 +26,7 @@ pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion
 pub use gui::{EditorHost, EditorSize, EditorState, PluginEditor};
 pub use host::HostedPlugin;
 pub use param::{AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet};
-pub use process::{Chain, PluginProcessor, ProcessContext};
+pub use process::{Chain, PluginProcessor, ProcessContext, Vst3Instrument};
 pub use sandbox::{
     BridgeChannel, BridgeKind, BridgeMessage, Sandbox, SandboxMode, SandboxPolicy, SandboxState,
 };
@@ -35,7 +35,7 @@ pub use scan::{
     PluginInfo, PluginKind, ScanOptions,
 };
 pub use state::{ByteStream, PluginState, SeekMode, StateContainer, StateEntry};
-pub use vst3::Vst3Instance;
+pub use vst3::{Vst3Instance, Vst3MidiNote};
 
 use core::fmt;
 

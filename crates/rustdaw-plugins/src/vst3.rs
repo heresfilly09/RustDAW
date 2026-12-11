@@ -77,6 +77,211 @@ const IID_HOST_APPLICATION: [u8; 16] = [
 const IID_FUNKNOWN: [u8; 16] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
 ];
+#[cfg(windows)]
+const IID_EVENT_LIST: [u8; 16] = [
+    0x14, 0x42, 0x2C, 0x3A, 0x63, 0x34, 0xFE, 0x49, 0xB2, 0xC4, 0xF3, 0x97, 0xB9, 0x69, 0x5A, 0x44,
+];
+#[cfg(not(windows))]
+const IID_EVENT_LIST: [u8; 16] = [
+    0x3A, 0x2C, 0x42, 0x14, 0x34, 0x63, 0x49, 0xFE, 0xB2, 0xC4, 0xF3, 0x97, 0xB9, 0x69, 0x5A, 0x44,
+];
+
+/// One MIDI note for a VST3 instrument. The offset is in block frames.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vst3MidiNote {
+    /// Frame offset inside the block.
+    pub offset: i32,
+    /// MIDI channel, 0..=15.
+    pub channel: i16,
+    /// MIDI key, 0..=127.
+    pub pitch: i16,
+    /// Velocity, 0..=1.
+    pub velocity: f32,
+    /// True for note-on, false for note-off.
+    pub on: bool,
+    /// Note id shared by the on and off events. Zero means no id.
+    pub note_id: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NoteOnEvent {
+    channel: i16,
+    pitch: i16,
+    tuning: f32,
+    velocity: f32,
+    length: i32,
+    note_id: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NoteOffEvent {
+    channel: i16,
+    pitch: i16,
+    velocity: f32,
+    note_id: i32,
+    tuning: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+union EventPayload {
+    note_on: NoteOnEvent,
+    note_off: NoteOffEvent,
+    _align: u64,
+}
+
+impl Default for EventPayload {
+    fn default() -> Self {
+        Self { _align: 0 }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Vst3Event {
+    bus_index: i32,
+    sample_offset: i32,
+    ppq_position: f64,
+    flags: u16,
+    event_type: u16,
+    payload: EventPayload,
+}
+
+const _: () = assert!(std::mem::size_of::<Vst3Event>() == 48);
+
+#[repr(C)]
+struct EventList {
+    vtbl: *const EventListVtbl,
+    count: usize,
+    events: [Vst3Event; MAX_EVENTS],
+}
+
+const MAX_EVENTS: usize = 256;
+
+impl EventList {
+    fn new() -> Self {
+        Self {
+            vtbl: &EVENT_LIST_VTBL,
+            count: 0,
+            events: [Vst3Event::default(); MAX_EVENTS],
+        }
+    }
+
+    fn push(&mut self, note: Vst3MidiNote) {
+        if self.count == MAX_EVENTS {
+            return;
+        }
+        let mut event = Vst3Event {
+            bus_index: 0,
+            sample_offset: note.offset,
+            ppq_position: 0.0,
+            flags: 1,
+            event_type: if note.on { 0 } else { 1 },
+            ..Vst3Event::default()
+        };
+        if note.on {
+            event.payload.note_on = NoteOnEvent {
+                channel: note.channel,
+                pitch: note.pitch,
+                tuning: 0.0,
+                velocity: note.velocity,
+                length: 0,
+                note_id: note.note_id,
+            };
+        } else {
+            event.payload.note_off = NoteOffEvent {
+                channel: note.channel,
+                pitch: note.pitch,
+                velocity: note.velocity,
+                note_id: note.note_id,
+                tuning: 0.0,
+            };
+        }
+        self.events[self.count] = event;
+        self.count += 1;
+    }
+
+    fn sort(&mut self) {
+        self.events[..self.count].sort_by_key(|event| event.sample_offset);
+    }
+}
+
+#[repr(C)]
+struct EventListVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    get_event_count: unsafe extern "system" fn(*mut c_void) -> i32,
+    get_event: unsafe extern "system" fn(*mut c_void, i32, *mut Vst3Event) -> TResult,
+    add_event: unsafe extern "system" fn(*mut c_void, *mut Vst3Event) -> TResult,
+}
+
+static EVENT_LIST_VTBL: EventListVtbl = EventListVtbl {
+    query_interface: event_list_query_interface,
+    add_ref: host_add_ref,
+    release: host_release,
+    get_event_count: event_list_count,
+    get_event: event_list_get,
+    add_event: event_list_add,
+};
+
+unsafe extern "system" fn event_list_query_interface(
+    object: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> TResult {
+    if iid.is_null() || out.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let iid = unsafe { std::slice::from_raw_parts(iid, 16) };
+    if iid == IID_EVENT_LIST || iid == IID_FUNKNOWN {
+        unsafe { *out = object };
+        K_RESULT_OK
+    } else {
+        unsafe { *out = std::ptr::null_mut() };
+        -1
+    }
+}
+
+unsafe extern "system" fn event_list_count(object: *mut c_void) -> i32 {
+    if object.is_null() {
+        return 0;
+    }
+    let list = unsafe { &*(object.cast::<EventList>()) };
+    list.count as i32
+}
+
+unsafe extern "system" fn event_list_get(
+    object: *mut c_void,
+    index: i32,
+    event: *mut Vst3Event,
+) -> TResult {
+    if object.is_null() || event.is_null() || index < 0 {
+        return K_INVALID_ARGUMENT;
+    }
+    let list = unsafe { &*(object.cast::<EventList>()) };
+    let index = index as usize;
+    if index >= list.count {
+        return K_INVALID_ARGUMENT;
+    }
+    unsafe { *event = list.events[index] };
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn event_list_add(object: *mut c_void, event: *mut Vst3Event) -> TResult {
+    if object.is_null() || event.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let list = unsafe { &mut *(object.cast::<EventList>()) };
+    if list.count == MAX_EVENTS {
+        return K_RESULT_FALSE;
+    }
+    list.events[list.count] = unsafe { *event };
+    list.count += 1;
+    K_RESULT_OK
+}
 
 /// One class of a module factory.
 #[repr(C)]
@@ -855,6 +1060,32 @@ impl Vst3Instance {
         input: &rustdaw_engine::AudioBlock,
         output: &mut rustdaw_engine::AudioBlock,
     ) -> Result<(), PluginError> {
+        self.process_with_events(context, input, output, None)
+    }
+
+    /// Run one block and pass MIDI note events to the processor.
+    pub fn process_block_with_midi(
+        &mut self,
+        context: &ProcessContext,
+        input: &rustdaw_engine::AudioBlock,
+        output: &mut rustdaw_engine::AudioBlock,
+        notes: &[Vst3MidiNote],
+    ) -> Result<(), PluginError> {
+        let mut events = EventList::new();
+        for note in notes {
+            events.push(*note);
+        }
+        events.sort();
+        self.process_with_events(context, input, output, Some(&mut events))
+    }
+
+    fn process_with_events(
+        &mut self,
+        context: &ProcessContext,
+        input: &rustdaw_engine::AudioBlock,
+        output: &mut rustdaw_engine::AudioBlock,
+        events: Option<&mut EventList>,
+    ) -> Result<(), PluginError> {
         if !self.active {
             return Err(PluginError::NotActive);
         }
@@ -916,6 +1147,9 @@ impl Vst3Instance {
         let inputs = self.input_buses.as_mut_ptr();
         let outputs = self.output_buses.as_mut_ptr();
         let mut data = ProcessData::new(inputs, outputs, input_buses, output_buses, frames);
+        data.input_events = events.map_or(std::ptr::null_mut(), |list| {
+            (list as *mut EventList).cast::<c_void>()
+        });
         self.processor.process(&mut data)
     }
 }

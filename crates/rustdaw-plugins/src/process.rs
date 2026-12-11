@@ -15,10 +15,12 @@
 //! `IComponent` and `IAudioProcessor`. The trait impl below joins it to the
 //! chain, so a loaded module and a safe test stage look the same to the host.
 
-use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
-use rustdaw_engine::{AudioBlock, EngineError};
+use std::path::Path;
 
-use crate::vst3::Vst3Instance;
+use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
+use rustdaw_engine::{AudioBlock, EngineError, Instrument, NoteEvent, NoteEventKind};
+
+use crate::vst3::{Vst3Instance, Vst3MidiNote};
 use crate::PluginError;
 
 /// Timing and transport for one block.
@@ -141,6 +143,118 @@ impl PluginProcessor for Vst3Instance {
 
     fn tail(&self) -> u32 {
         self.tail_samples()
+    }
+}
+
+/// A VST3 instrument driven by the engine note path.
+///
+/// The plugin receives note events at their block offsets and writes into a
+/// fixed output block. The engine adds that block to the channel output, so a
+/// VST3 instrument sits behind the same mixer and transport as a built-in.
+pub struct Vst3Instrument {
+    plugin: Vst3Instance,
+    input: AudioBlock,
+    wet: AudioBlock,
+    notes: [Vst3MidiNote; MAX_INSTRUMENT_EVENTS],
+    note_count: usize,
+    sample_rate: u32,
+}
+
+const MAX_INSTRUMENT_EVENTS: usize = 256;
+
+impl Vst3Instrument {
+    /// Load a VST3 instrument for one block shape.
+    pub fn load(
+        path: &Path,
+        sample_rate: u32,
+        max_frames: usize,
+        channels: usize,
+    ) -> Result<Self, PluginError> {
+        let plugin = Vst3Instance::load_with(path, f64::from(sample_rate), max_frames)?;
+        if plugin.channels() != channels {
+            return Err(PluginError::ShapeMismatch {
+                expected_channels: channels,
+                expected_frames: max_frames,
+                actual_channels: plugin.channels(),
+                actual_frames: max_frames,
+            });
+        }
+        Ok(Self {
+            input: AudioBlock::new(channels, max_frames)
+                .map_err(|error| PluginError::Block(error.to_string()))?,
+            wet: AudioBlock::new(channels, max_frames)
+                .map_err(|error| PluginError::Block(error.to_string()))?,
+            plugin,
+            notes: [Vst3MidiNote::default(); MAX_INSTRUMENT_EVENTS],
+            note_count: 0,
+            sample_rate,
+        })
+    }
+
+    /// The loaded plugin.
+    pub const fn plugin(&self) -> &Vst3Instance {
+        &self.plugin
+    }
+
+    /// The loaded plugin, for state or parameter changes.
+    pub fn plugin_mut(&mut self) -> &mut Vst3Instance {
+        &mut self.plugin
+    }
+}
+
+impl Instrument for Vst3Instrument {
+    fn note(&mut self, event: &NoteEvent, offset: usize) {
+        if self.note_count == MAX_INSTRUMENT_EVENTS || event.key >= 128 {
+            return;
+        }
+        let note_id = if event.note_id == 0 {
+            -1
+        } else {
+            i32::try_from(event.note_id).unwrap_or(-1)
+        };
+        self.notes[self.note_count] = Vst3MidiNote {
+            offset: offset.min(i32::MAX as usize) as i32,
+            channel: 0,
+            pitch: i16::from(event.key),
+            velocity: f32::from(event.velocity) / 127.0,
+            on: event.kind == NoteEventKind::On,
+            note_id,
+        };
+        self.note_count += 1;
+    }
+
+    fn render(&mut self, output: &mut AudioBlock) -> Result<(), EngineError> {
+        if output.channels() != self.wet.channels() || output.frames() != self.wet.frames() {
+            return Err(EngineError::ShapeMismatch {
+                expected_channels: self.wet.channels(),
+                expected_frames: self.wet.frames(),
+                actual_channels: output.channels(),
+                actual_frames: output.frames(),
+            });
+        }
+        self.input.clear();
+        self.wet.clear();
+        let context = ProcessContext::new(self.sample_rate, self.wet.frames(), 0);
+        self.plugin
+            .process_block_with_midi(
+                &context,
+                &self.input,
+                &mut self.wet,
+                &self.notes[..self.note_count],
+            )
+            .map_err(|error| EngineError::Processor(error.to_string()))?;
+        self.note_count = 0;
+        output.add_from(&self.wet)
+    }
+
+    fn latency(&self) -> u32 {
+        self.plugin.latency_samples()
+    }
+
+    fn reset(&mut self) {
+        self.note_count = 0;
+        self.input.clear();
+        self.wet.clear();
     }
 }
 
