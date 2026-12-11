@@ -181,7 +181,7 @@
         },
         {
           "name": "CLAP support",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Parameter automation",

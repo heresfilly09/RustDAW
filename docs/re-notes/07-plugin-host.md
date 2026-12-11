@@ -9,6 +9,7 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 |-------|--------------------|-------------|------------|
 | VST3 scanning | `TPluginFormat` 40 B / 15 slots, `TPluginFormatVST3` 48 B, `TPluginFormatList` 96 B, `TPluginFileInfo` 120 B, `TPluginLocator` 56 B, `TPluginSearchPathList` 40 B; `LoadLibraryW` / `GetProcAddress` imports | `scan.rs` | format classes and loader imports confirmed; walk order candidate |
 | VST3 processing | `TBaseAudioPlugin` 1960 B / 119 slots, `TVST3Plugin` 2432 B / 119 slots / 55 overrides, `TVSTPlugin` 2528 B / 121 slots, `TCLAPPlugin` 2504 B / 119 slots; `IComponent` 14 slots, `IAudioPluginStream` 5 slots | `process.rs` | shared base and ABI slot counts confirmed; slot roles candidate |
+| CLAP support | `TCLAPPlugin` 2504 B / 119 slots / 32 overrides, `TCLAPPluginEditor` 128 B, `TCLAPPanel` 1432 B, `TCLAPPlugin.TEventList` 40 B, `TPluginFormatCLAP` 48 B; `clap_entry`; CLAP failure strings | `clap.rs` | classes and strings confirmed; id rules candidate |
 
 The module imports `LoadLibraryA`, `LoadLibraryW`, `LoadLibraryExW`,
 `GetProcAddress` and `FreeLibrary` from `kernel32.dll`, so it opens plugin
@@ -111,6 +112,43 @@ Which base slot runs `process` is not named in the image, so the mapping is
 candidate. The 55 VST3 overrides are counted from the vtable, which is
 confirmed.
 
+## 3. CLAP support
+
+CLAP is a C ABI, not COM. A module exports `clap_entry`; the host reads the
+version and the factory table from it. The engine imports
+`kernel32.dll!GetProcAddress`, so the symbol is resolved at run time. The CLAP
+classes are a second `TBaseAudioPlugin` subclass, not a separate path:
+
+| Class | Size | Slots | Parent | Unit |
+|-------|------|-------|--------|------|
+| `TCLAPPlugin` | 2504 | 119 | `TBaseAudioPlugin` | `CLAPPlug` |
+| `TCLAPPluginEditor` | 128 | 14 | `TBaseAudioPluginEditor` | `CLAPPlug` |
+| `TCLAPPanel` | 1432 | 82 | `TWPControl` | `CLAPPlug` |
+| `TCLAPPlugin.TEventList` | 40 | 0 | `TObject` | `CLAPPlug` |
+| `TPluginFormatCLAP` | 48 | 15 | `TPluginFormat` | `Plugin.Formats.CLAP` |
+
+`TCLAPPlugin` overrides 32 base slots: 25, 32-34, 38, 39, 44, 45, 53, 55,
+58-62, 65, 70, 84, 106, 108, 110 and 118, plus the nine older indices. The
+overrides are fewer than VST3's 55, so more of the base class is reused.
+
+The failure strings name two stages: `CLAP plugin failed loading: ` and
+`CLAP plugin failed init function: `. The role strings `CLAP (fx)` and
+`CLAP (gen)` separate effects from generators. The event list class holds the
+host's event queue for the plugin.
+
+The Rust model covers the host side:
+
+- `ClapEntry` keeps the ABI version; `check` requires the same major number.
+- `ClapPluginInfo` holds id, name, vendor, version and features, and validates
+  the id (1 to 64 bytes of ASCII letters, digits, `-`, `_`, `.`).
+- `ClapRegistry` rejects a duplicate id, finds by id or name, and lists
+  instruments.
+- `ClapFeature` maps the role strings and keeps an unknown feature as
+  `Other`.
+
+The id charset is a host rule, not an observed reference rule, so it is
+candidate. The class table, override indices and strings are confirmed.
+
 ## 7. Rust tests
 
 `cargo test -p rustdaw-plugins` covers:
@@ -121,7 +159,9 @@ confirmed.
 - duplicate roots and nameless paths;
 - chain order, empty pass-through, bypass and its index check;
 - block shape checks, context delivery, inactive refusal, latency/tail sums and
-  reset.
+  reset;
+- CLAP version compatibility, feature mapping, descriptor validation, duplicate
+  ids and registry lookup.
 
 ## 8. Open questions
 

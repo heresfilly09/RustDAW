@@ -8,9 +8,11 @@
 //!
 //! See `docs/re-notes/07-plugin-host.md`.
 
+pub mod clap;
 pub mod process;
 pub mod scan;
 
+pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
 pub use process::{Chain, PluginProcessor, ProcessContext};
 pub use scan::{identify, scan_dir, scan_dirs, PluginInfo, PluginKind, ScanOptions};
 
