@@ -17,8 +17,8 @@ pub mod resampler;
 pub mod voice;
 
 pub use buffer::{
-    callback_bucket, callback_index, Buffer, CallbackBucket, CopyBody, FrameCopy, FramePick,
-    SampleSource, TailAction, BUFFER_MIN_BYTES, FORMAT_TABLE, MAX_ALLOCATION_MODE,
+    callback_bucket, callback_index, Buffer, BufferGeometry, CallbackBucket, CopyBody, FrameCopy,
+    FramePick, SampleSource, TailAction, BUFFER_MIN_BYTES, FORMAT_TABLE, MAX_ALLOCATION_MODE,
 };
 pub use callback_tables::{
     bucket3_callback, table_layout, Bucket3Callback, CallbackFrame, CallbackTables, TableLayout,

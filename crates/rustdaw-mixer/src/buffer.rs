@@ -483,6 +483,20 @@ impl Buffer {
         (self.mode().max(0) as usize).saturating_mul(2)
     }
 
+    /// Resolve the allocation, staging and cached-range fields together.
+    pub fn geometry(&self) -> BufferGeometry {
+        BufferGeometry {
+            allocation: self.allocation(),
+            write_ceiling: self.write_ceiling(),
+            allocation_bytes: self.allocation_size(),
+            mode: self.mode(),
+            frame_shift: self.frame_shift(),
+            staging_elements: self.staging_len(),
+            cached_start: self.cached_start(),
+            cached_end: self.cached_end(),
+        }
+    }
+
     /// Selected copy body.
     pub fn copy_body(&self) -> CopyBody {
         CopyBody::from_shift(self.frame_shift())
@@ -741,6 +755,27 @@ impl Buffer {
     fn put_i64(&mut self, offset: usize, value: i64) {
         self.put_u64(offset, value as u64);
     }
+}
+
+/// One resolved view of the buffer allocation and staging window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BufferGeometry {
+    /// Allocation base at `+0x108`.
+    pub allocation: u64,
+    /// Backward write ceiling at `+0x110`.
+    pub write_ceiling: u64,
+    /// Bytes in the staging allocation.
+    pub allocation_bytes: u32,
+    /// Frame count `mode` at `+0xE4`.
+    pub mode: i32,
+    /// Frame shift at `+0x48`.
+    pub frame_shift: i32,
+    /// Staging elements, `2 * mode`.
+    pub staging_elements: usize,
+    /// Cached range start at `+0xC0`.
+    pub cached_start: i64,
+    /// Cached range end at `+0xC8`.
+    pub cached_end: i64,
 }
 
 /// What the render loop does at the end of a non-looping source.
@@ -1009,6 +1044,25 @@ mod tests {
             buffer.set_allocation(0, 2),
             Err(MixerError::InvalidFrameShift(32))
         );
+    }
+
+    #[test]
+    fn geometry_resolves_the_allocated_staging_window() {
+        let mut buffer = Buffer::new();
+        buffer.apply_source(SampleSource::LOADED_STEREO);
+        buffer.set_allocation(0x2_0000, 4).unwrap();
+        buffer.set_range(0, 100);
+        buffer.set_loop(40, 60);
+        buffer.set_cached_range();
+        let geometry = buffer.geometry();
+        assert_eq!(geometry.allocation, 0x2_0000);
+        assert_eq!(geometry.write_ceiling, 0x2_0018);
+        assert_eq!(geometry.allocation_bytes, 64);
+        assert_eq!(geometry.mode, 4);
+        assert_eq!(geometry.frame_shift, 3);
+        assert_eq!(geometry.staging_elements, 8);
+        assert_eq!(geometry.cached_start, 3);
+        assert_eq!(geometry.cached_end, 56);
     }
 
     #[test]

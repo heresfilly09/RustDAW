@@ -122,7 +122,8 @@
         },
         {
           "name": "Buffer geometry",
-          "status": "in_progress"
+          "status": "done",
+          "progress": "allocation + staging view"
         },
         {
           "name": "Copy callback selection",

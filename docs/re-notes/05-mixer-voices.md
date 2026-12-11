@@ -137,6 +137,10 @@ The base body is a setup/cleanup sequence, not a render call. With `dl != 0`,
 step 1 replaces `self` with a new instance (`0x10320` calls `[self-0x30]`); the
 later steps use that instance.
 
+`Buffer::geometry()` returns the allocation base, backward write ceiling, byte
+size, mode, frame shift, `2*mode` staging element count and cached range in one
+checked value. The tests cover the 32-byte rounding and the cached window.
+
 ## 4. Constructors
 
 ### 4.1 `TMixVoiceGenPlug` slot 0 (0x9285F0)
