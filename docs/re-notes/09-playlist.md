@@ -12,6 +12,7 @@ evidence labels. The Rust crate is `crates/rustdaw-playlist`.
 | Automation clips | `TPLMEnvEditor` 240 B / 0, class ref 0x9D5408; `TAutomationControlPoint` 24 B; `TAutomationControlPoints` 24 B; `TCreateAutoClipInfo` 20 B; undo classes | `automation.rs` | point size and commands confirmed; field map and curve math candidate |
 | Time markers and regions | `TUndoEvent_PLMarker` 48 B / 3, class ref 0xC0E5B0; `TAddMarkerSettingsForm` 2000 B / 110, class ref 0xD56BD8; marker/region commands | `marker.rs`, `playlist.rs` | undo class and form fields confirmed; record layout open |
 | Song mode vs pattern mode | `Toolbar: Song mode`, `Toolbar: Playback mode`, `SONG` and tutorial strings | `mode.rs`, `playlist.rs` | UX rule confirmed by strings; mode state machine candidate |
+| Time-signature changes | `add time signature change` 0x1087B44, `edit time signature change` 0x1088791; playlist conflict string 0x108256D; `TPRTimeSigForm` 2000 B / 110; marker time-sig menus 0xD6712F and 0xD66ED5 | `time_sig.rs`, `playlist.rs` | command and field names confirmed; record layout open |
 
 ## 1. Playlist track lanes
 
@@ -143,9 +144,9 @@ Editing is modeled by `move_clip`, `trim_clip`, `slip_clip`, `split_clip`,
 refused. Split keeps the source offset of the right part. Merge requires the
 same source and adjacent ends; the reference merge form has selectable modes,
 so the exact merge policy is **candidate**. Fades are a linear model, not a
-reference fade curve. Clip gain, pan, pitch, reverse and stretch are stored and
-copied by the edit operations, but Song mode note events do not apply them yet;
-that render path is **open**.
+reference fade curve. Clip gain, pan, pitch, reverse and stretch are stored,
+copied by the edit operations, and applied to Song mode note events (section
+5). The exact reference render of those properties is still **open**.
 
 Audio clips carry no sample data in this crate. Their placement, timing and
 fade tests are real; audio decoding and playback are **open**.
@@ -304,13 +305,77 @@ the mode:
   applied. A clip's source offset shifts the pattern notes, and the clip end
   trims note lengths. Audio and automation clips produce no note events in
   this path.
+- **Clip properties in Song mode** are applied to each note event. The event
+  gain is the clip gain times the fade gain at the note tick. The clip pan is
+  added to the note pan and clamped to -64..=64. The clip pitch in cents is
+  added to the note pitch. A reversed clip mirrors its source window, and a
+  stretched clip maps source ticks to timeline ticks by the stretch ratio.
+  The event keeps `reversed` and `stretch` so a renderer can reverse and
+  resample audio in the same way. `gain` already includes the fade; do not
+  multiply by `fade` again. Pattern mode uses unchanged values.
+- **Limits:** audio clips still produce no events, so the clip properties are
+  stored for audio but not rendered. The time-signature map is a queryable
+  model; event resolution and pattern length do not read it yet.
 
 The pattern-mode tiling is a model. The reference tutorial says the same
 pattern can repeat, but the exact repeat ownership (clip length or pattern
 length) is not read. The Rust code repeats on the pattern length and does not
 loop a pattern inside one clip.
 
-## 6. Rust mapping and tests
+## 6. Time-signature changes
+
+The reference has no playlist time-signature RTTI class, so the record layout
+is **open**. The command and message strings pin the feature:
+
+| RVA | Text |
+|-----|------|
+| 0x1087B44 | `add time signature change` |
+| 0x1088791 | `edit time signature change` |
+| 0x108256D | `Time signature conflict\|The playlist already has defined time signatures in that section, do you want to clear them first ?` |
+| 0x10824E8 | `Time signature change` |
+| 0x108265B | `Time signature denominator` |
+| 0x1093325 | `Time signature numerator` |
+| 0x1067553 | `Beats per bar (time signature numerator)` |
+| 0x10923E2 | `\|Sets the current playlist time signature to this pattern's time signature` |
+| 0x108E09E | `\|Imports time signatures into the piano roll` |
+
+The conflict string states that the playlist keeps a change list and that a
+change applies to a timeline section. The numerator, denominator and beats-per-
+bar strings name the two fields. `TPRTimeSigForm` is the time-signature form:
+class ref 0xCD2FC8, 2000 bytes, 110 slots, parent `TFLBaseVectorForm`, unit
+`PRTimeSig`, type info 0xCD3448. Its resources name `okbtn`, `resetbtn`,
+`vectorpanel1.numselect`, `numlabel`, `denselect` and `denlabel`, so the form
+edits a numerator and a denominator. The field offsets are **open**.
+
+The marker menus `EEMarkerAddTimeSigMenu` (0xD6712F) and
+`EEMarkerEditTimeSigMenu` (0xD66ED5) put add and edit on the timeline marker
+menu, and `TMidTimeSigList` (48 B, 6 slots, unit `MIDIFileParser`) is the MIDI
+import list for the same values. `TMidTimeSigListXF` is its extended variant.
+
+A `TPRTimeSigForm` published-property dump gives 129 properties; the resource
+names above are the controls used here.
+
+### Model
+
+The Rust `TimeSignature` holds `numerator` 1..=64 and `denominator`, a power
+of two up to 64. Both limits are **candidate**: the form has two numeric
+selects, but the recovered ranges are not read. The 96 PPQ grid gives
+`ticks_per_beat = 384 / denominator` and `bar_ticks = ticks_per_beat *
+numerator`, so 4/4 is 384 ticks and 6/8 is 288 ticks.
+
+`TimeSigMap` keeps changes sorted by tick with a required change at tick zero.
+`set` replaces a change at the same tick, and `remove` refuses tick zero
+because the project always has a signature. A change starts a new bar: a
+partial bar before a change counts as one bar, so a change off the bar line
+still increments the bar number. The fields are private, so an invalid
+signature cannot be built and the bar math cannot divide by zero.
+
+`Playlist` wraps the map with `time_signatures`, `time_signature_at`,
+`set_time_signature`, `remove_time_signature`, `bar_beat` and `bar_tick`.
+The bar and beat functions walk each change segment, so a 4/4 section followed
+by a 3/4 section keeps correct bar numbering.
+
+## 7. Rust mapping and tests
 
 | Reference part | Rust type |
 |----------------|-----------|
@@ -319,10 +384,11 @@ loop a pattern inside one clip.
 | Clip property form | `PlaylistClip` |
 | `TPLMEnvEditor` / 24-byte point | `AutomationClip`, `AutomationPoint` |
 | `TUndoEvent_PLMarker` / marker form | `Marker`, `Region` |
+| `TPRTimeSigForm` / time-signature commands | `TimeSignature`, `TimeSigMap`, `TimeSigChange` |
 | Playback mode toolbar | `PlayMode` |
 | Pattern and clip note resolution | `PlaylistEvent` |
 
-`cargo test -p rustdaw-playlist` covers 21 tests:
+`cargo test -p rustdaw-playlist` covers 30 tests:
 
 - track ids, remove, reorder, mute and solo;
 - clip defaults, property checks, overlap refusal and move;
@@ -334,9 +400,13 @@ loop a pattern inside one clip.
   point boundaries;
 - marker sorting, next/previous jump, duplicate ticks, marker series and
   region conversion;
+- clip gain, pan, pitch and fade values on Song mode events;
+- reversed and stretched clip time mapping;
+- time-signature math, bar/beat conversion, change replacement and removal,
+  off-bar changes and a later section's beat range;
 - song end from clips.
 
-## 7. Open questions
+## 8. Open questions
 
 1. `TPLTrackInfo` field offsets and the 276-byte field map.
 2. The clip record layout inside `TPLArrangement`; the form confirms the
@@ -346,16 +416,19 @@ loop a pattern inside one clip.
 5. The exact Song/Pattern state machine, pattern-change rule and loop rule.
 6. Audio clip storage, decoding and playback.
 7. Automation rendering into an engine parameter lane.
-8. Time-signature changes, which are a separate playlist row and are not
-   implemented here.
+8. The playlist time-signature record layout and the accepted numerator and
+   denominator ranges.
+9. The exact reference render of clip gain, pan, pitch, reverse, stretch and
+   fades; the Rust event values are a model.
 
-## 8. Verification
+## 9. Verification
 
 ```text
 reference: C:/Users/user/RustDAW/reference/reference-engine.dll
 MD5:       60a4e5191250b2f4dbaf33c1bc11ca7b
 class map: py -3 tools/rtti_map.py <dll> --class TPLArrangement
-forms:     py -3 tools/rtti_map.py <dll> --class TPLClipPropForm
+forms:     py -3 tools/rtti_map.py <dll> --class TPRTimeSigForm
+           py -3 tools/rtti_map.py <dll> --class TPLClipPropForm
            py -3 tools/rtti_map.py <dll> --class TPLMergeArrangementForm
            py -3 tools/rtti_map.py <dll> --class TAddMarkerSettingsForm
 type info: TPLTrackInfo 0xC0446A, TAutomationControlPoint 0xEDDC5A

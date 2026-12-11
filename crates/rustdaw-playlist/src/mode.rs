@@ -46,6 +46,10 @@ impl PlayMode {
 }
 
 /// One note resolved from Pattern mode or Song mode.
+///
+/// In Song mode the clip properties are already applied: `gain` includes the
+/// clip gain and the fade, `pan` includes the clip pan, `pitch` includes the
+/// clip pitch, and `reversed` and `stretch` describe the clip time mapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaylistEvent {
     /// Absolute start tick.
@@ -56,10 +60,18 @@ pub struct PlaylistEvent {
     pub velocity: u8,
     /// Played length, trimmed at the pattern or clip end.
     pub length: Tick,
-    /// Pan -64..=64.
+    /// Pan -64..=64, with the clip pan added in Song mode.
     pub pan: i8,
-    /// Pitch offset in cents.
+    /// Pitch offset in cents, with the clip pitch added in Song mode.
     pub pitch: f32,
+    /// Linear gain, with the clip gain and fade applied in Song mode.
+    pub gain: f32,
+    /// Fade gain alone. One means no fade.
+    pub fade: f32,
+    /// True when the clip plays its source backwards.
+    pub reversed: bool,
+    /// Clip time stretch. One is unchanged.
+    pub stretch: f32,
     /// Slide flag.
     pub slide: bool,
     /// Portamento flag.

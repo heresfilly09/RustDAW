@@ -14,6 +14,7 @@
 //! - `automation`: automation clips, points and values.
 //! - `marker`: time markers and regions.
 //! - `mode`: Song mode and Pattern mode event resolution.
+//! - `time_sig`: time-signature changes and bar/beat conversion.
 //! - `playlist`: the aggregate playlist and its operations.
 //!
 //! The crate is safe: it has no FFI and no raw pointer.
@@ -25,6 +26,7 @@ pub mod clip;
 pub mod marker;
 pub mod mode;
 pub mod playlist;
+pub mod time_sig;
 pub mod track;
 
 pub use automation::{
@@ -34,7 +36,8 @@ pub use clip::{ClipKind, Fades, PlaylistClip};
 pub use marker::{Marker, Region};
 pub use mode::{PlayMode, PlaylistEvent};
 pub use playlist::Playlist;
-pub use rustdaw_sequencer::{PatternBank, Tick, BAR_TICKS};
+pub use rustdaw_sequencer::{PatternBank, Tick, BAR_TICKS, PPQ};
+pub use time_sig::{TimeSigChange, TimeSigMap, TimeSignature, WHOLE_TICKS};
 pub use track::Track;
 
 use core::fmt;
@@ -95,6 +98,23 @@ pub enum PlaylistError {
     EmptyName,
     /// An automation point already uses the tick.
     DuplicatePoint(Tick),
+    /// A time signature is outside its range or has a beat value that is not a
+    /// power of two up to 64.
+    InvalidTimeSignature {
+        /// Beats per bar.
+        numerator: u8,
+        /// Beat note value.
+        denominator: u8,
+    },
+    /// There is no time-signature change at the tick.
+    MissingTimeSignature(Tick),
+    /// A bar or beat index is outside the signature.
+    InvalidBar {
+        /// Zero-based bar.
+        bar: u64,
+        /// Zero-based beat in the bar.
+        beat: u8,
+    },
 }
 
 impl fmt::Display for PlaylistError {
@@ -126,6 +146,14 @@ impl fmt::Display for PlaylistError {
             Self::InvalidRegion(index) => write!(f, "invalid region {index}"),
             Self::EmptyName => f.write_str("name must not be empty"),
             Self::DuplicatePoint(tick) => write!(f, "automation point at tick {tick} exists"),
+            Self::InvalidTimeSignature {
+                numerator,
+                denominator,
+            } => write!(f, "invalid time signature {numerator}/{denominator}"),
+            Self::MissingTimeSignature(tick) => {
+                write!(f, "no time signature change at tick {tick}")
+            }
+            Self::InvalidBar { bar, beat } => write!(f, "invalid bar {bar} beat {beat}"),
         }
     }
 }

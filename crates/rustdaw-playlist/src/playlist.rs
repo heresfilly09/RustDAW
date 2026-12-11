@@ -15,6 +15,7 @@ use crate::{
     clip::PlaylistClip,
     marker::{Marker, Region},
     mode::{PlayMode, PlaylistEvent},
+    time_sig::{TimeSigChange, TimeSigMap, TimeSignature},
     track::Track,
     PlaylistError,
 };
@@ -27,6 +28,7 @@ pub struct Playlist {
     automations: Vec<AutomationClip>,
     markers: Vec<Marker>,
     regions: Vec<Region>,
+    time_sigs: TimeSigMap,
     mode: PlayMode,
     pattern: u32,
     next_clip_id: u64,
@@ -40,14 +42,16 @@ impl Default for Playlist {
 }
 
 impl Playlist {
-    /// Start with no tracks or clips. Pattern mode uses pattern 1 by default.
-    pub const fn new() -> Self {
+    /// Start with no tracks or clips. Pattern mode uses pattern 1 and 4/4 by
+    /// default.
+    pub fn new() -> Self {
         Self {
             tracks: Vec::new(),
             clips: Vec::new(),
             automations: Vec::new(),
             markers: Vec::new(),
             regions: Vec::new(),
+            time_sigs: TimeSigMap::default(),
             mode: PlayMode::Pattern,
             pattern: 1,
             next_clip_id: 1,
@@ -490,6 +494,43 @@ impl Playlist {
         Ok(marker_index)
     }
 
+    /// Time-signature changes in tick order. The first change is at tick zero.
+    pub fn time_signatures(&self) -> &[TimeSigChange] {
+        self.time_sigs.changes()
+    }
+
+    /// Time signature in force at a tick.
+    pub fn time_signature_at(&self, tick: Tick) -> TimeSignature {
+        self.time_sigs.signature_at(tick)
+    }
+
+    /// Add a time-signature change, or replace the change at the same tick.
+    pub fn set_time_signature(
+        &mut self,
+        tick: Tick,
+        numerator: u8,
+        denominator: u8,
+    ) -> Result<TimeSignature, PlaylistError> {
+        let signature = TimeSignature::new(numerator, denominator)?;
+        self.time_sigs.set(tick, signature)?;
+        Ok(signature)
+    }
+
+    /// Remove a time-signature change. The tick-zero change stays.
+    pub fn remove_time_signature(&mut self, tick: Tick) -> Result<TimeSigChange, PlaylistError> {
+        self.time_sigs.remove(tick)
+    }
+
+    /// Zero-based bar and beat of a tick, across every change.
+    pub fn bar_beat(&self, tick: Tick) -> Result<(u64, u8), PlaylistError> {
+        self.time_sigs.bar_beat(tick)
+    }
+
+    /// First tick of a zero-based bar and beat.
+    pub fn bar_tick(&self, bar: u64, beat: u8) -> Result<Tick, PlaylistError> {
+        self.time_sigs.bar_tick(bar, beat)
+    }
+
     /// Playback mode.
     pub const fn mode(&self) -> PlayMode {
         self.mode
@@ -583,6 +624,10 @@ impl Playlist {
                     length,
                     pan: note.pan,
                     pitch: note.pitch,
+                    gain: 1.0,
+                    fade: 1.0,
+                    reversed: false,
+                    stretch: 1.0,
                     slide: note.slide,
                     porta: note.porta,
                     track: 0,
@@ -597,6 +642,10 @@ impl Playlist {
     }
 
     /// Resolve pattern clips on audible tracks.
+    ///
+    /// Clip gain, pan, pitch, reverse, stretch and fades are applied to each
+    /// note event. A reversed clip mirrors its source window; a stretched clip
+    /// maps source ticks to timeline ticks by the stretch ratio.
     pub fn song_events(
         &self,
         bank: &PatternBank,
@@ -629,26 +678,59 @@ impl Playlist {
                 continue;
             }
             let clip_end = clip.end();
+            let stretch = if clip.stretch.is_finite() && clip.stretch > 0.0 {
+                clip.stretch
+            } else {
+                1.0
+            };
+            let source_span = (clip.length as f32 * stretch).round() as Tick;
             for note in pattern.notes.iter() {
                 if note.start >= pattern.length {
                     continue;
                 }
+                let rel = note.start - clip.offset;
+                if rel < 0 || rel >= source_span {
+                    continue;
+                }
+                let note_length = (note.end().min(pattern.length) - note.start).max(1);
+                let (local, source_length) = if clip.reversed {
+                    let mirrored = source_span - rel - note_length;
+                    if mirrored < 0 {
+                        // The note crosses the window edge. Keep the part of it
+                        // that is inside the clip.
+                        let inside = note_length + mirrored;
+                        if inside <= 0 {
+                            continue;
+                        }
+                        (0, inside)
+                    } else {
+                        (mirrored, note_length)
+                    }
+                } else {
+                    (rel, note_length)
+                };
                 let tick = clip
                     .start
-                    .saturating_sub(clip.offset)
-                    .saturating_add(note.start);
+                    .saturating_add((local as f32 / stretch).round() as Tick);
                 if tick < clip.start || tick >= clip_end || tick < from || tick >= to {
                     continue;
                 }
-                let note_end = note.end().min(pattern.length);
-                let length = (note_end - note.start).min(clip_end - tick).max(1);
+                let length = ((source_length as f32 / stretch).round() as Tick)
+                    .max(1)
+                    .min(clip_end - tick);
+                let fade = clip.fade_gain(tick);
+                let pan = (i16::from(note.pan) + i16::from(clip.pan)).clamp(-64, 64) as i8;
                 out.push(PlaylistEvent {
                     tick,
                     key: note.key,
                     velocity: note.velocity,
                     length,
-                    pan: note.pan,
-                    pitch: note.pitch,
+                    pan,
+                    pitch: note.pitch + clip.pitch,
+                    gain: clip.gain * fade,
+                    fade,
+                    reversed: clip.reversed,
+                    stretch,
                     slide: note.slide,
                     porta: note.porta,
                     track: clip.track,
@@ -821,6 +903,88 @@ mod tests {
         assert_eq!(events[0].clip, id);
         bank.get_mut(1).unwrap().notes.clear();
         assert!(playlist.song_events(&bank, 0, 1000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn song_mode_applies_clip_gain_pan_pitch_and_fades() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 1).unwrap();
+        let pattern = bank.get_mut(id).unwrap();
+        pattern.length = 96;
+        let mut first = Note::new(60, 0, 24).unwrap();
+        first.pan = 10;
+        first.pitch = 50.0;
+        pattern.notes.add(first).unwrap();
+        pattern.notes.add(Note::new(64, 48, 24).unwrap()).unwrap();
+
+        let mut playlist = playlist();
+        let mut clip = PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 0, 96, 0).unwrap();
+        clip.gain = 0.5;
+        clip.pan = 20;
+        clip.pitch = 100.0;
+        clip.fades.fade_in = 48;
+        clip.fades.fade_out = 48;
+        playlist.add_clip(clip).unwrap();
+
+        let events = playlist.song_events(&bank, 0, 96).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].tick, 0);
+        assert_eq!(events[0].fade, 0.0);
+        assert_eq!(events[0].gain, 0.0);
+        assert_eq!(events[0].pan, 30);
+        assert!((events[0].pitch - 150.0).abs() < 1e-6);
+        assert_eq!(events[1].tick, 48);
+        assert_eq!(events[1].fade, 1.0);
+        assert_eq!(events[1].gain, 0.5);
+        assert_eq!(events[1].pan, 20);
+    }
+
+    #[test]
+    fn song_mode_reverses_and_stretches_clip_time() {
+        let bank = bank_with_note(60, 0, 24);
+        let mut playlist = playlist();
+        let mut clip = PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 96, 96, 0).unwrap();
+        clip.stretch = 2.0;
+        let id = playlist.add_clip(clip).unwrap();
+
+        let events = playlist.song_events(&bank, 0, 1000).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].tick, 96);
+        assert_eq!(events[0].length, 12);
+        assert!((events[0].stretch - 2.0).abs() < 1e-6);
+        assert!(!events[0].reversed);
+
+        playlist.clip_mut(id).unwrap().reversed = true;
+        let events = playlist.song_events(&bank, 0, 1000).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].tick, 96 + 84);
+        assert_eq!(events[0].length, 12);
+        assert!(events[0].reversed);
+
+        // A note that crosses the window edge is trimmed, not dropped.
+        playlist.clip_mut(id).unwrap().stretch = 1.0;
+        playlist.clip_mut(id).unwrap().length = 12;
+        playlist.trim_clip(id, 96, 12, 0).unwrap();
+        playlist.clip_mut(id).unwrap().reversed = true;
+        let events = playlist.song_events(&bank, 0, 1000).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].tick, 96);
+        assert_eq!(events[0].length, 12);
+    }
+
+    #[test]
+    fn playlist_time_signatures_place_bars() {
+        let mut playlist = playlist();
+        assert_eq!(playlist.time_signature_at(0).name(), "4/4");
+        playlist.set_time_signature(768, 3, 4).unwrap();
+        assert_eq!(playlist.time_signatures().len(), 2);
+        assert_eq!(playlist.time_signature_at(1056).name(), "3/4");
+        assert_eq!(playlist.bar_beat(1152).unwrap(), (3, 1));
+        assert_eq!(playlist.bar_tick(3, 0).unwrap(), 1056);
+        assert!(playlist.set_time_signature(0, 5, 0).is_err());
+        assert!(playlist.remove_time_signature(0).is_err());
+        playlist.remove_time_signature(768).unwrap();
+        assert_eq!(playlist.bar_tick(1, 0).unwrap(), 384);
     }
 
     #[test]
