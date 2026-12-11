@@ -210,6 +210,14 @@ impl BufferPool {
         self.free.len()
     }
 
+    /// Preallocate `blocks` silent free blocks.
+    pub fn reserve(&mut self, blocks: usize) -> Result<(), EngineError> {
+        while self.free.len() < blocks {
+            self.free.push(AudioBlock::new(self.channels, self.frames)?);
+        }
+        Ok(())
+    }
+
     /// Take a silent block, or allocate one when the free list is empty.
     pub fn acquire(&mut self) -> Result<AudioBlock, EngineError> {
         match self.free.pop() {
@@ -283,6 +291,11 @@ impl RingBuffer {
     /// Frames ready to read.
     pub const fn len(&self) -> usize {
         self.len
+    }
+
+    /// Free frames before the ring is full.
+    pub const fn available(&self) -> usize {
+        self.capacity - self.len
     }
 
     /// True when no frame is ready.
@@ -390,6 +403,26 @@ mod tests {
                 actual_frames: 4,
             })
         );
+    }
+
+    #[test]
+    fn buffer_pool_reserve_preallocates() {
+        let mut pool = BufferPool::new(2, 4).unwrap();
+        pool.reserve(2).unwrap();
+        assert_eq!(pool.available(), 2);
+        let _one = pool.acquire().unwrap();
+        let _two = pool.acquire().unwrap();
+        assert_eq!(pool.available(), 0);
+    }
+
+    #[test]
+    fn ring_buffer_reports_available_frames() {
+        let mut ring = RingBuffer::new(1, 4).unwrap();
+        assert_eq!(ring.available(), 4);
+        ring.push_frame(&[1.0]).unwrap();
+        assert_eq!(ring.available(), 3);
+        ring.pop_frame(&mut [0.0]).unwrap();
+        assert_eq!(ring.available(), 4);
     }
 
     #[test]

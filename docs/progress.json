@@ -84,7 +84,7 @@
         },
         {
           "name": "Buffer management",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Latency compensation",
