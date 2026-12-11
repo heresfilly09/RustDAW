@@ -54,7 +54,8 @@
         },
         {
           "name": "Engine instance",
-          "status": "in_progress"
+          "status": "done",
+          "progress": "20/20 slots + host contract"
         },
         {
           "name": "Data structures",

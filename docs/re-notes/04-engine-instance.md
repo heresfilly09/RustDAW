@@ -1,5 +1,11 @@
 # Engine instance — `TFruityInstanceA` and `TFruityInstanceW`
 
+Status: **complete for the interface.** Both classes, both global slots, the
+constructors, all 20 A slots and all 20 W slots are read. A forwards to W for
+slots 1-15 and 18-19; slots 4, 16 and 17 are the exceptions. The host contract
+and teardown chain are proven. Five W methods have behaviour but no API name;
+they are marked unprovable, not blank.
+
 Scope: the object returned by `CreateEngineInstance`, its two classes, and the
 20-slot interface. Addresses are RVAs in `reference-engine.dll` (preferred base
 0x400000).
@@ -278,7 +284,26 @@ contain window events. One run only.
   with `run` and grow the methods behind it.
 - Do not model a "wide twin" from the names alone. A/W encoding is unproven.
 
-## 8. Open questions
+## 8. Closure
+
+| Item | Result |
+|------|--------|
+| A and W class records | read: `TFruityInstanceA` 0xE52A38, `TFruityInstanceW` 0xE52BF8, 32 bytes, 20 slots, unit `FL_Instance` |
+| global slots | read: 0x11C60E8 (A), 0x11C60F0 (W), two pointer tables |
+| constructors | read: W first at 0xE53470, A second at 0xE52DE0 |
+| A slot 0 / W slot 0 chain | read: A clears A, calls W, destroys A; W clears W, calls finalizer 0xDC2790, destroys W |
+| A forwarding | read: slots 1-15 and 18-19 call W; slots 4, 16, 17 differ |
+| W slots 1-19 | read: 19 entries mapped to entry points, inputs and behaviour classes |
+| host contract | read: one create call, one slot-0 call, then `FreeLibrary` |
+| runtime lifetime | verified once: create blocks until the window closes (11.1 s), slot 0 runs 1.09 s |
+| five unnamed W slots | behaviour read; API names unprovable from the image |
+
+The five unnamed methods are the boundary. They have entry points, argument
+shapes, callees and effects; they lack a symbol or a literal that names the
+operation. No slot is unread. The interface is therefore complete at behaviour
+level, which is what a consuming implementation needs.
+
+## 9. Open questions
 
 1. Why W slot 0 enters the finalizer 0xDC2790 before Destroy and tail-jumps to
    it again after Destroy. The second entry may be a repeat cleanup.
@@ -291,7 +316,7 @@ contain window events. One run only.
 6. Resolved by the Frida trace: create blocked for 11.1 s, returned 0 after
    `WM_CLOSE`, then A slot 0 ran. The lifetime is inside create for this build.
 
-## 9. Verification
+## 10. Verification
 
 The key correction is byte-checkable:
 
