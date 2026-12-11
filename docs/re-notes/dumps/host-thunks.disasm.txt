@@ -1,0 +1,24 @@
+=== 0x7520 ===
+; function rva 0x7520
+  0x00007520  48 8b 01             mov rax, qword ptr [rcx]
+  0x00007523  4d 63 c9             movsxd r9, r9d
+  0x00007526  4d 63 c0             movsxd r8, r8d
+  0x00007529  48 63 d2             movsxd rdx, edx
+  0x0000752c  48 ff 60 10          jmp qword ptr [rax + 0x10]
+  0x00007530  c2 00 00             ret 0
+
+=== 0x7530 ===
+; function rva 0x7530
+  0x00007530  c2 00 00             ret 0
+
+=== 0x7540 ===
+; function rva 0x7540
+  0x00007540  48 83 ea 02          sub rdx, 2
+  0x00007544  74 0f                je 0x140007555
+  0x00007546  48 83 fa 01          cmp rdx, 1
+  0x0000754a  75 09                jne 0x140007555
+  0x0000754c  4c 3b c2             cmp r8, rdx
+  0x0000754f  77 04                ja 0x140007555
+  0x00007551  48 8b c2             mov rax, rdx
+  0x00007554  c3                   ret
+

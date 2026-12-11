@@ -1,5 +1,10 @@
 # Host shell — `reference-host.exe` and the engine contract
 
+Status: **complete for the launcher surface.** Startup, the Media Foundation gate, the
+host descriptor, engine selection and verification, the export call, the one virtual
+call and the teardown are all read. The three host thunks are decoded to their exact
+shape; their interface name is not in the host.
+
 Scope: the caller side of `CreateEngineInstance`. This is the launcher that ships next to
 `reference-engine.dll`; it contains the startup checks, the host descriptor, and the exact
 argument values the engine receives. All addresses are RVAs from `reference-host.exe` unless stated.
@@ -100,11 +105,15 @@ The three thunks at 0x69cf0:
 
 | Slot | Address | Shape |
 |------|---------|-------|
-| 0 | 0x7520 | `mov rax,[rcx]; jmp [rax+0x10]` (forwards to a virtual method) |
+| 0 | 0x7520 | sign-extends `rdx`/`r8`/`r9`, then `jmp [rcx + 0x10]`; forwards to interface slot 2 of the object in `rcx` |
 | 1 | 0x7530 | `ret 0` |
-| 2 | 0x7540 | compares `rdx` with 2/1 and returns 0 or 1 based on `r8` |
+| 2 | 0x7540 | selector `rdx`: 2 returns 0; 3 returns 1 when `r8 <= 1`, else 0; every other value returns 0 |
 
-Their meaning is not yet known. What matters is that the *engine* stores this descriptor
+Dump: `dumps/host-thunks.disasm.txt`. The thunks are a host callback interface, not code
+the host calls. Slot 0 is a forwarding wrapper around an object virtual method; slot 1 is
+a no-op; slot 2 is a capability query with a version selector and a bound. The interface
+name is not present in the host, and the engine's calls through the descriptor are not
+statically bindable, so the shape is closed and the name stays open. What matters is that the *engine* stores this descriptor
 pointer in a global (rva 0x11d7fb0) and reads the dwords at +8 and +0xC as a 1/0 tag, likely
 a version or format pair (not proven). The 0x38-byte block is freed with `operator delete`
 after the engine call returns.
@@ -306,21 +315,40 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
   own engine will choose its decoders, so the check belongs to the compatibility launcher,
   not to the DAW core.
 
-## 10. Open questions
+## 10. Closure
 
-1. The three host thunks at 0x7520/0x7530/0x7540: what interface do they implement, and
-   when does the engine call them?
-2. `ShowEngineChoice`: is the returned string a path, a file name, or a build variant?
-   The `"Builds\"` directory is checked before the probe; how it relates to the returned
-   choice is open.
+| Item | Result |
+|------|--------|
+| PE identity, imports, sections | read (`host.triage.txt`) |
+| startup chain entry -> 0x7560 -> 0x62a0 | read |
+| Media Foundation gate | read: `MFStartup(0x20070, 1)`, only `E_NOTIMPL` fails |
+| host descriptor 0x38 bytes | read: 3 thunks, 1/0 tag, product name, 32 KB path buffer |
+| engine path selection and signature check | read: `ShowEngineChoice`, `WinVerifyTrust`, Crypt32 chain, nested-signature OID |
+| export call | read: `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)` |
+| returned object and slot 0 | read: `TFruityInstanceA`; slot 0 is the teardown chain |
+| three thunks | shape read; interface name not in the host |
+| status 2 | accepted by the host; no producer in the export |
+| finalizer entered twice | confirmed in W slot 0; repeat cleanup is the remaining reading |
+
+The launcher is fully mapped at the level RustDAW needs. The open items below are
+boundaries, not missing work in this subsystem: they need the engine's runtime interface
+names, a second host build or a runtime trace, none of which the static host provides.
+
+## 11. Open questions
+
+1. The three host thunks at 0x7520/0x7530/0x7540 have a known shape, but the interface
+   name is not in the host. A runtime trace of the engine's calls through the descriptor
+   is the only way to name it.
+2. `ShowEngineChoice`: the returned string is copied into the verified engine path. Whether
+   it is a path, a file name or a build variant needs a run of that export.
 3. The instance classes are resolved: `TFruityInstanceA`/`W`, 20 slots
    (`04-engine-instance.md`). 0x11C60F0 holds W; 0xDC2790 is a finalizer. The semantics of
-   W slots 1-19 are still open.
+   W slots 1-19 are still open in `04`.
 4. Why the host accepts status 2 as well as 0, and what produces 2.
 5. Slot 0 is the teardown chain and destroys both wrappers. Why 0xDC2790 is entered twice
-   is open.
+   is open; the second entry is a repeat cleanup candidate.
 
-## 11. Reproduction
+## 12. Reproduction
 
 ```bash
 reference-host=/c/Users/user/RustDAW/reference/reference-host.exe
@@ -339,3 +367,4 @@ Dumps:
 | `dumps/host-launch.disasm.txt` | 0x7560, Media Foundation check, descriptor, instance call |
 | `dumps/host-loader.disasm.txt` | 0x62a0, path build, signature check, `CreateEngineInstance` call |
 | `dumps/host-engine-probe.disasm.txt` | 0x5d80, candidate load and `ShowEngineChoice` |
+| `dumps/host-thunks.disasm.txt` | 0x7520/0x7530/0x7540 exact bodies |
