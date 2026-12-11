@@ -157,7 +157,7 @@ impl PunchRecorder {
                 }
                 let offset = (window_start - position) as usize;
                 let frames = (window_stop - window_start) as usize;
-                windows.push((*track, window(block, offset, frames)?));
+                windows.push((*track, crate::copy_window(block, offset, frames)?));
             }
             let sources: Vec<(u32, &AudioBlock)> = windows
                 .iter()
@@ -174,23 +174,6 @@ impl PunchRecorder {
         }
         Ok(action)
     }
-}
-
-fn window(block: &AudioBlock, offset: usize, frames: usize) -> Result<AudioBlock, RecordError> {
-    if offset + frames > block.frames() {
-        return Err(RecordError::WindowOutsideBlock {
-            offset,
-            frames,
-            block_frames: block.frames(),
-        });
-    }
-    let mut output = AudioBlock::new(block.channels(), frames)?;
-    for channel in 0..block.channels() {
-        output
-            .channel_mut(channel)
-            .copy_from_slice(&block.channel(channel)[offset..offset + frames]);
-    }
-    Ok(output)
 }
 
 #[cfg(test)]

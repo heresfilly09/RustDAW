@@ -33,6 +33,30 @@ pub use recorder::{
 };
 
 use core::fmt;
+use rustdaw_engine::AudioBlock;
+
+/// Copy a sample window out of a block. The punch and loop layers use it to
+/// record only the frames inside a range.
+pub(crate) fn copy_window(
+    block: &AudioBlock,
+    offset: usize,
+    frames: usize,
+) -> Result<AudioBlock, RecordError> {
+    if offset + frames > block.frames() {
+        return Err(RecordError::WindowOutsideBlock {
+            offset,
+            frames,
+            block_frames: block.frames(),
+        });
+    }
+    let mut output = AudioBlock::new(block.channels(), frames)?;
+    for channel in 0..block.channels() {
+        output
+            .channel_mut(channel)
+            .copy_from_slice(&block.channel(channel)[offset..offset + frames]);
+    }
+    Ok(output)
+}
 
 /// An audio recording error. It names the rejected value.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +119,8 @@ pub enum RecordError {
     },
     /// A sample rate is zero.
     InvalidSampleRate(u32),
+    /// A tempo is zero, negative or not finite.
+    InvalidTempo(f64),
     /// A track is already armed.
     AlreadyArmed(u32),
     /// A track or take name is empty.
@@ -153,6 +179,7 @@ impl fmt::Display for RecordError {
                 write!(f, "block has {actual} channels, expected {expected}")
             }
             Self::InvalidSampleRate(rate) => write!(f, "invalid sample rate {rate}"),
+            Self::InvalidTempo(bpm) => write!(f, "invalid tempo {bpm}"),
             Self::AlreadyArmed(track) => write!(f, "track {track} is already armed"),
             Self::EmptyName => f.write_str("name must not be empty"),
             Self::PathTooLong(length) => write!(f, "take path has {length} characters"),

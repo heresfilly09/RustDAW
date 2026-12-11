@@ -104,7 +104,7 @@ pub struct Take {
     start_sample: i64,
     end_sample: Option<i64>,
     capacity: usize,
-    samples: Vec<f32>,
+    planes: Vec<Vec<f32>>,
     peak: f32,
 }
 
@@ -157,7 +157,7 @@ impl Take {
 
     /// Recorded frames.
     pub fn frames(&self) -> usize {
-        self.samples.len() / self.format.channels
+        self.planes.first().map_or(0, Vec::len)
     }
 
     /// Channel count.
@@ -165,15 +165,9 @@ impl Take {
         self.format.channels
     }
 
-    /// Planar sample data.
-    pub fn samples(&self) -> &[f32] {
-        &self.samples
-    }
-
     /// One channel plane.
     pub fn channel(&self, channel: usize) -> &[f32] {
-        let frames = self.frames();
-        &self.samples[channel * frames..(channel + 1) * frames]
+        &self.planes[channel]
     }
 
     /// Peak sample seen so far.
@@ -210,7 +204,7 @@ impl Take {
             start_sample,
             end_sample: None,
             capacity: TAKE_INITIAL_CAPACITY,
-            samples: Vec::new(),
+            planes: vec![Vec::new(); format.channels],
             peak: 0.0,
         })
     }
@@ -229,16 +223,15 @@ impl Take {
         let frames = self.frames();
         let mut peak = self.peak;
         for channel in 0..self.format.channels {
+            let plane = &mut self.planes[channel];
             for sample in block.channel(channel) {
                 let value = *sample * gain;
                 peak = peak.max(value.abs());
-                self.samples.push(value);
+                plane.push(value);
             }
         }
-        debug_assert_eq!(
-            self.samples.len(),
-            self.format.channels * (frames + block.frames())
-        );
+        debug_assert_eq!(self.frames(), frames + block.frames());
+        debug_assert!(self.planes.iter().all(|plane| plane.len() == self.frames()));
         self.peak = peak;
         Ok(())
     }
@@ -440,6 +433,15 @@ impl Recorder {
         self.started_playback
     }
 
+    /// Count-in length in samples for `precount_bars` 4/4 bars at `bpm`.
+    pub fn precount_samples(&self, bpm: f64) -> Result<u64, RecordError> {
+        if !bpm.is_finite() || bpm <= 0.0 {
+            return Err(RecordError::InvalidTempo(bpm));
+        }
+        let seconds = self.options.precount_bars as f64 * 4.0 * 60.0 / bpm;
+        Ok((seconds * self.format.sample_rate as f64).round() as u64)
+    }
+
     /// Start recording at a timeline sample. One take opens per armed track.
     pub fn start(&mut self, start_sample: i64) -> Result<(), RecordError> {
         if self.state() == RecorderState::Recording {
@@ -459,7 +461,7 @@ impl Recorder {
                 + 1;
             let name = format!("{} (Take {})", armed.name, index);
             let path = if self.options.disk_recording {
-                Some(format!("{}.wav", armed.name))
+                Some(format!("{name}.wav"))
             } else {
                 None
             };
@@ -596,6 +598,39 @@ mod tests {
     }
 
     #[test]
+    fn stereo_takes_stay_planar_across_blocks() {
+        let format = RecordFormat::new(2, 48_000, BitDepth::F32).unwrap();
+        let mut recorder = Recorder::new(format, RecordOptions::default());
+        recorder.arm(1, "Keys").unwrap();
+        recorder.start(0).unwrap();
+        let mut first = AudioBlock::new(2, 2).unwrap();
+        first.channel_mut(0).fill(1.0);
+        first.channel_mut(1).fill(2.0);
+        let mut second = AudioBlock::new(2, 2).unwrap();
+        second.channel_mut(0).fill(3.0);
+        second.channel_mut(1).fill(4.0);
+        recorder.process(&[(1, &first)]).unwrap();
+        recorder.process(&[(1, &second)]).unwrap();
+        recorder.stop(4).unwrap();
+        let take = recorder.takes().first().unwrap();
+        assert_eq!(take.frames(), 4);
+        assert_eq!(take.channel(0), &[1.0, 1.0, 3.0, 3.0]);
+        assert_eq!(take.channel(1), &[2.0, 2.0, 4.0, 4.0]);
+    }
+
+    #[test]
+    fn precount_uses_four_four_bars() {
+        let format = RecordFormat::new(1, 48_000, BitDepth::F32).unwrap();
+        let options = RecordOptions {
+            precount_bars: 2,
+            ..RecordOptions::default()
+        };
+        let recorder = Recorder::new(format, options);
+        assert_eq!(recorder.precount_samples(120.0).unwrap(), 192_000);
+        assert!(recorder.precount_samples(0.0).is_err());
+    }
+
+    #[test]
     fn take_capacity_grows_like_the_reference() {
         let format = RecordFormat::new(1, 48_000, BitDepth::I24).unwrap();
         let mut recorder = Recorder::new(format, RecordOptions::default());
@@ -692,7 +727,7 @@ mod tests {
         recorder.start(0).unwrap();
         recorder.stop(1).unwrap();
         let take = recorder.takes().first().unwrap();
-        assert_eq!(take.path(), Some("Piano.wav"));
+        assert_eq!(take.path(), Some("Piano (Take 1).wav"));
         assert_eq!(take.format().bit_depth, BitDepth::F32);
         assert_eq!(BitDepth::from_mode(3), BitDepth::I32);
         assert_eq!(BitDepth::from_mode(2).bytes(), 4);

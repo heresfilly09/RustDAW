@@ -164,7 +164,7 @@ impl LoopRecorder {
                 }
                 let offset = (window_start - position) as usize;
                 let frames = (window_stop - window_start) as usize;
-                windows.push((*track, window(block, offset, frames)?));
+                windows.push((*track, crate::copy_window(block, offset, frames)?));
             }
             let sources: Vec<(u32, &AudioBlock)> = windows
                 .iter()
@@ -176,29 +176,19 @@ impl LoopRecorder {
             let ids = self.recorder.stop(range.end_sample)?;
             action.finished = true;
             if !ids.is_empty() {
-                self.passes.push(ids);
-                action.pass = Some(self.passes.len() - 1);
+                if self.group_takes {
+                    self.passes.push(ids);
+                    action.pass = Some(self.passes.len() - 1);
+                } else {
+                    action.pass = Some(self.passes.len());
+                    for id in ids {
+                        self.passes.push(vec![id]);
+                    }
+                }
             }
         }
         Ok(action)
     }
-}
-
-fn window(block: &AudioBlock, offset: usize, frames: usize) -> Result<AudioBlock, RecordError> {
-    if offset + frames > block.frames() {
-        return Err(RecordError::WindowOutsideBlock {
-            offset,
-            frames,
-            block_frames: block.frames(),
-        });
-    }
-    let mut output = AudioBlock::new(block.channels(), frames)?;
-    for channel in 0..block.channels() {
-        output
-            .channel_mut(channel)
-            .copy_from_slice(&block.channel(channel)[offset..offset + frames]);
-    }
-    Ok(output)
 }
 
 /// One comp segment: a half-open range on one track that plays one take.
@@ -459,6 +449,23 @@ mod tests {
         assert_eq!(action.pass, None);
         assert!(looper.recorder().takes().is_empty());
         assert!(looper.passes().is_empty());
+    }
+
+    #[test]
+    fn ungrouped_passes_keep_one_entry_per_take() {
+        let format = RecordFormat::new(1, 48_000, BitDepth::F32).unwrap();
+        let mut recorder = Recorder::new(format, RecordOptions::default());
+        recorder.arm(1, "A").unwrap();
+        recorder.arm(2, "B").unwrap();
+        let mut looper = LoopRecorder::new(recorder);
+        looper.set_range(Some(LoopRange::new(0, 2).unwrap()));
+        looper.set_enabled(true);
+        looper.set_group_takes(false);
+        let block = mono(1.0, 2);
+        let action = looper.process(0, &[(1, &block), (2, &block)]).unwrap();
+        assert_eq!(action.pass, Some(0));
+        assert_eq!(looper.passes().len(), 2);
+        assert!(looper.passes().iter().all(|pass| pass.len() == 1));
     }
 
     #[test]

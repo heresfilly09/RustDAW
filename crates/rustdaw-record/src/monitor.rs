@@ -280,7 +280,8 @@ impl MonitorBus {
         }
         let mut mix = AudioBlock::new(self.channels, self.frames)?;
         let mut has_input = false;
-        let monitoring = self.monitoring(armed, transport_running);
+        let monitoring =
+            self.mode.monitors(!armed.is_empty(), transport_running) && !self.direct_monitoring;
 
         for (track, block) in sources {
             let Some(input) = self.inputs.iter().find(|item| item.track == *track) else {
@@ -298,16 +299,18 @@ impl MonitorBus {
                 continue;
             }
             has_input = true;
+            let mut contribution = AudioBlock::new(self.channels, self.frames)?;
             for channel in 0..self.channels {
                 let source = block.channel(channel);
-                let target = mix.channel_mut(channel);
+                let target = contribution.channel_mut(channel);
                 for (dst, sample) in target.iter_mut().zip(source) {
-                    *dst += *sample * input.gain;
+                    *dst = *sample * input.gain;
                 }
             }
             if self.channels == 2 && input.separation != 1.0 {
-                separate(&mut mix, input.separation);
+                separate(&mut contribution, input.separation);
             }
+            mix.add_from(&contribution)?;
         }
 
         if has_input {
@@ -323,18 +326,6 @@ impl MonitorBus {
             }
         }
         Ok(output)
-    }
-
-    fn monitoring(&self, armed: &[u32], transport_running: bool) -> bool {
-        if self.direct_monitoring {
-            return false;
-        }
-        match self.mode {
-            MonitorMode::Off => false,
-            MonitorMode::Auto => transport_running && !armed.is_empty(),
-            MonitorMode::On => true,
-            MonitorMode::WhenArmed => !armed.is_empty(),
-        }
     }
 
     fn delay_block(&mut self, input: &mut AudioBlock, output: &mut AudioBlock) {
@@ -411,6 +402,27 @@ mod tests {
         let out = bus.process(&[], false, &[(4, &block)]).unwrap();
         assert_eq!(out.data(), &[0.0, 0.0]);
         assert_eq!(bus.level(4), Some(0.5));
+    }
+
+    #[test]
+    fn separation_is_applied_per_input() {
+        let mut bus = MonitorBus::new(2, 1, 0).unwrap();
+        bus.set_mode(MonitorMode::On);
+        let mut wide = MonitorInput::new(1);
+        wide.set_separation(2.0).unwrap();
+        bus.add_input(wide).unwrap();
+        let mut mono = MonitorInput::new(2);
+        mono.set_separation(0.0).unwrap();
+        bus.add_input(mono).unwrap();
+        let mut first = AudioBlock::new(2, 1).unwrap();
+        first.channel_mut(0)[0] = 1.0;
+        first.channel_mut(1)[0] = -1.0;
+        let second = AudioBlock::filled(2, 1, 0.5).unwrap();
+        let out = bus
+            .process(&[], false, &[(1, &first), (2, &second)])
+            .unwrap();
+        assert_eq!(out.channel(0), &[2.5]);
+        assert_eq!(out.channel(1), &[-1.5]);
     }
 
     #[test]

@@ -8,7 +8,7 @@ evidence labels. The Rust crate is `crates/rustdaw-record`.
 | Component | Reference evidence | Rust module | Confidence |
 |-----------|--------------------|-------------|------------|
 | Input monitoring | `TWAVMonitor` 112 B / 0 slots, unit `DSP_Monitor`; four external-input monitor menu entries; input level, volume and stereo separation strings | `monitor.rs` | class name, size and mode names confirmed; mode semantics candidate |
-| Multi-track recording | `TAudioRecorder` 248 B / 4 slots, `TAudioRecorderTake` 200 B, `TRecChannel` 56 B / 10 slots with three subclasses; take buffer growth at `0x40000` samples; take name `%s (Take %d)` | `recorder.rs` | class sizes, take buffer fields and growth step confirmed; take header and file policy candidate |
+| Multi-track recording | `TAudioRecorder` 248 B / 4 slots, `TAudioRecorderTake` 200 B, `TRecChannel` 56 B / 10 slots with three subclasses; take buffer growth at `frames + 0x40000`; take name `%s (Take %d)` | `recorder.rs` | class sizes, take buffer fields and growth step confirmed; take header and file policy candidate |
 | Punch in/out | `PunchIn`, `PunchOut`, `EEMarkerPunchRecMenu`; punch marker command strings and "Background punches" | `punch.rs` | names confirmed; marker record link candidate; model sample-accurate |
 | Loop recording + comping | `TMidiLoopRecorder` 120 B, `TUndoEvent_AudioRecBatch` 40 B / 3, `TAudioRecorder` take list, `Group loop recorded takes`, `Ignore silent takes`, empty-pass status | `looprec.rs` | loop and take-group names confirmed; comp is a take-stack workflow; comp record open |
 
@@ -81,13 +81,13 @@ offset is `+0x64`, so the rest is take/format state.
 | Offset | Type | Role |
 |--------|------|------|
 | `+0x40` | pointer | sample buffer |
-| `+0x48` | i64 | capacity in samples |
-| `+0x50` | i64 | written samples |
+| `+0x48` | i64 | capacity in frames |
+| `+0x50` | i64 | written frames |
 | `+0x80` | lock | take lock |
 
-When `written + frames > capacity`, capacity grows by `0x40000` (262,144)
-samples and the buffer is reallocated. The copy uses a function pointer from a
-global table. This is **confirmed** by the body.
+When `written + frames > capacity`, capacity grows by `frames + 0x40000`
+(262,144) frames and the buffer is reallocated. The copy uses a function
+pointer from a global table. This is **confirmed** by the body.
 
 `0xE65F20` builds the take file name. It checks a 0x104 (260) character path
 limit, splits a path on `/` and `\`, and writes flags at `+0xAC` and `+0xAD`.
@@ -97,7 +97,7 @@ fields; the exact header layout is **open**.
 
 ### 0.5 Recording strings
 
-The custom string region sits in `.text` and is addressed by form data, not
+The custom string region sits in `.data` and is addressed by form data, not
 by direct code references. These names are **confirmed** evidence of features:
 
 | RVA | String |
@@ -130,7 +130,6 @@ by direct code references. These names are **confirmed** evidence of features:
 | 0x107A76D | `PunchIn` / `PunchOut` / `Punches` |
 | 0x107AEED | `Recording options dialog` |
 | 0x107AF06 | `Recording precount` |
-| 0x107A325 | `Recording|What would you like to |record|?` |
 
 The same region holds `ExtInputMonitorOffMenu`, `ExtInputMonitorAutoMenu`,
 `ExtInputMonitorOnMenu`, `ExtInputMonitorWhenArmedMenu`,
@@ -278,8 +277,9 @@ recording`, `Recording starts playback`, `Countdown before recording` and
 
 `cargo test -p rustdaw-record` covers one take per armed track, the exact
 `0x40000` growth and the `frames + 0x40000` step, track level and mute,
-silent-take removal, bad recorder state, continued take numbering, disk paths
-and the four depth branches.
+silent-take removal, bad recorder state, continued take numbering, disk paths,
+stereo plane integrity across two blocks, the precount and the four depth
+branches.
 
 ## 3. Punch in/out
 
@@ -354,7 +354,8 @@ manual recording with punch off, and rejected ranges.
   range, and closes the pass at the loop end.
 - Each finished pass stores its kept take ids in `passes`. The take ids come
   from `Recorder::stop`, so an ignored silent pass produces an empty list and
-  no group, matching the empty-pass status string.
+  no group, matching the empty-pass status string. With `group_takes` off, the
+  pass stores one entry per take instead of one group entry.
 - `CompSet` keeps one `CompTrack` per playlist track. A `CompSegment` makes
   one take play over a half-open sample range. The default take is the latest
   take on the track until `set_default_take` selects another one.
@@ -375,5 +376,5 @@ manual recording with punch off, and rejected ranges.
 ### 4.4 Tests
 
 `cargo test -p rustdaw-record` covers one pass per repeat, loop trimming,
-an empty silent pass with no group, blocks outside the loop, latest-take
-comping, segment selection and the comp reject rules.
+an empty silent pass with no group, ungrouped passes, blocks outside the loop,
+latest-take comping, segment selection and the comp reject rules.
