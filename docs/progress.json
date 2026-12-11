@@ -185,7 +185,7 @@
         },
         {
           "name": "Parameter automation",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "State save/restore",

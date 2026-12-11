@@ -10,6 +10,7 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 | VST3 scanning | `TPluginFormat` 40 B / 15 slots, `TPluginFormatVST3` 48 B, `TPluginFormatList` 96 B, `TPluginFileInfo` 120 B, `TPluginLocator` 56 B, `TPluginSearchPathList` 40 B; `LoadLibraryW` / `GetProcAddress` imports | `scan.rs` | format classes and loader imports confirmed; walk order candidate |
 | VST3 processing | `TBaseAudioPlugin` 1960 B / 119 slots, `TVST3Plugin` 2432 B / 119 slots / 55 overrides, `TVSTPlugin` 2528 B / 121 slots, `TCLAPPlugin` 2504 B / 119 slots; `IComponent` 14 slots, `IAudioPluginStream` 5 slots | `process.rs` | shared base and ABI slot counts confirmed; slot roles candidate |
 | CLAP support | `TCLAPPlugin` 2504 B / 119 slots / 32 overrides, `TCLAPPluginEditor` 128 B, `TCLAPPanel` 1432 B, `TCLAPPlugin.TEventList` 40 B, `TPluginFormatCLAP` 48 B; `clap_entry`; CLAP failure strings | `clap.rs` | classes and strings confirmed; id rules candidate |
+| Parameter automation | `TVST3ParameterChanges` 32 B / 6 slots, `TVST3ParamValueQueue` 40 B / 7 slots, `TVST3ParamValue` record, `IComponentHandler` 7 slots, `IAudioPluginHost` 28 slots, `TVST3ParamMenuInfo` 312 B | `param.rs` | interface slots confirmed; ramp shape candidate |
 
 The module imports `LoadLibraryA`, `LoadLibraryW`, `LoadLibraryExW`,
 `GetProcAddress` and `FreeLibrary` from `kernel32.dll`, so it opens plugin
@@ -149,6 +150,48 @@ The Rust model covers the host side:
 The id charset is a host rule, not an observed reference rule, so it is
 candidate. The class table, override indices and strings are confirmed.
 
+## 4. Plugin parameter automation
+
+Automation has two directions, and the reference implements both sides of the
+VST3 contract:
+
+| Direction | Reference class | Size | Slots | VST3 interface |
+|-----------|-----------------|------|-------|----------------|
+| host to plugin | `TVST3ParameterChanges` | 32 | 6 | `IParameterChanges` |
+| host to plugin | `TVST3ParamValueQueue` | 40 | 7 | `IParamValueQueue` |
+| plugin to host | `TVST3ComponentHandler` | 32 | 7 | `IComponentHandler` |
+| plugin to host | `TVST3ComponentHandler2` | 32 | 7 | `IComponentHandler2` |
+| plugin to host | `TVST3ComponentHandler3` | 40 | 4 | `IComponentHandler3` |
+| plugin to host | `TVST3HostInstance` | 32 | 5 | `IHostApplication` |
+
+The slot counts match the published vtables: `IParameterChanges` is 3
+`FUnknown` slots plus `getParameterCount`, `getParameterData` and
+`addParameterData`; `IParamValueQueue` adds `getParameterId`, `getPointCount`,
+`getPoint` and `addPoint`; `IComponentHandler` adds `beginEdit`,
+`performEdit`, `endEdit` and `restartComponent`. Parameters are passed as
+normalized 0..1 values, and a queue belongs to one block, so every point has a
+sample offset. `TVST3ParamValue` is held in a `TArray`.
+
+Menu and display data are separate records: `TParamMenuInfo` (40 B),
+`TVST3ParamMenuInfo` (312 B), `TPresonusParamMenuInfo` (304 B),
+`TMenuItemList` (24 B) and `TVST3MenuItemList` (48 B). `IAudioPluginHost`
+(28 slots, unit `AudioPlugIntf`) is the host side that receives edits.
+
+The Rust model:
+
+- `ParamInfo` keeps plain units and maps to and from normalized values, with a
+  checked range and default.
+- `ParamSet` refuses a duplicate id and normalizes by id.
+- `ParamQueue` holds one block of points ordered by `(offset, id)`. A second
+  point at the same offset and id replaces the first, and an offset outside the
+  block is `PluginError::InvalidOffset`.
+- `AutomationLane` holds absolute-sample points and ramps linearly between
+  them; outside the points it holds the end value.
+
+The linear ramp is the host's choice. The reference may hand the plugin a step
+or a curve, so the ramp shape is candidate. The queue replacement rule follows
+`addPoint`; the exact duplicate-offset behavior is candidate.
+
 ## 7. Rust tests
 
 `cargo test -p rustdaw-plugins` covers:
@@ -161,7 +204,9 @@ candidate. The class table, override indices and strings are confirmed.
 - block shape checks, context delivery, inactive refusal, latency/tail sums and
   reset;
 - CLAP version compatibility, feature mapping, descriptor validation, duplicate
-  ids and registry lookup.
+  ids and registry lookup;
+- normalized parameter ranges, range checks, unique ids and defaults;
+- queue order, replacement, block bounds and lane ramps.
 
 ## 8. Open questions
 

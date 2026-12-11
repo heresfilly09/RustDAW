@@ -9,10 +9,12 @@
 //! See `docs/re-notes/07-plugin-host.md`.
 
 pub mod clap;
+pub mod param;
 pub mod process;
 pub mod scan;
 
 pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
+pub use param::{AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet};
 pub use process::{Chain, PluginProcessor, ProcessContext};
 pub use scan::{identify, scan_dir, scan_dirs, PluginInfo, PluginKind, ScanOptions};
 
@@ -41,6 +43,18 @@ pub enum PluginError {
     },
     /// A chain stage index is not in the chain.
     InvalidStage(usize),
+    /// A parameter id is already in the set.
+    DuplicateParam {
+        /// Repeated id.
+        id: u32,
+    },
+    /// An automation offset is outside the block.
+    InvalidOffset {
+        /// Requested offset.
+        offset: usize,
+        /// Block length.
+        frames: usize,
+    },
     /// A parameter range is empty or not finite.
     InvalidRange {
         /// Lower bound.
@@ -88,6 +102,10 @@ impl fmt::Display for PluginError {
             ),
             Self::InvalidParam { id } => write!(f, "parameter {id} is not in the set"),
             Self::InvalidStage(index) => write!(f, "chain stage {index} is not in the chain"),
+            Self::DuplicateParam { id } => write!(f, "parameter {id} is already in the set"),
+            Self::InvalidOffset { offset, frames } => {
+                write!(f, "offset {offset} is outside {frames} frames")
+            }
             Self::InvalidRange { min, max } => write!(f, "invalid parameter range {min}..{max}"),
             Self::NotFound(path) => write!(f, "not found: {path}"),
             Self::NotActive => f.write_str("plugin instance is not active"),
