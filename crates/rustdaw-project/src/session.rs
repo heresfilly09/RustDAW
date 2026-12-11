@@ -21,7 +21,7 @@ use crossbeam_channel::{Receiver, Sender};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind};
 use rustdaw_mixer::ChannelStrip;
-use rustdaw_playlist::TimeSigMap;
+use rustdaw_playlist::{Marker, Region, TimeSigMap};
 use rustdaw_record::{BitDepth, RecordFormat, RecordOptions, Recorder, Take};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, PatternBank};
@@ -210,6 +210,8 @@ pub struct PlaybackSession {
     live_events: Vec<RecordedMidiEvent>,
     live_takes: Vec<LiveMidiTake>,
     audio_clips: Vec<TimelineAudioClip>,
+    markers: Vec<Marker>,
+    regions: Vec<Region>,
     next_audio_clip_id: u64,
     channel_strips: Vec<Option<ChannelStrip>>,
     track_blocks: Vec<Option<AudioBlock>>,
@@ -301,6 +303,8 @@ impl PlaybackSession {
             live_events: Vec::new(),
             live_takes: Vec::new(),
             audio_clips: Vec::new(),
+            markers: Vec::new(),
+            regions: Vec::new(),
             next_audio_clip_id: 1,
             channel_strips: Vec::new(),
             track_blocks: Vec::new(),
@@ -406,6 +410,68 @@ impl PlaybackSession {
     /// Audio clips on the playlist timeline, in placement order.
     pub fn timeline_audio_clips(&self) -> &[TimelineAudioClip] {
         &self.audio_clips
+    }
+
+    /// Install the project markers and regions for transport navigation.
+    pub fn set_navigation(&mut self, mut markers: Vec<Marker>, regions: Vec<Region>) {
+        markers.sort_by_key(|marker| marker.tick);
+        self.markers = markers;
+        self.regions = regions;
+    }
+
+    /// Move to a tick while stopped. The engine queue is rebuilt from there.
+    pub fn seek_tick(&mut self, tick: Tick) -> Result<(), ProjectError> {
+        if self.running {
+            return Err(ProjectError::Transport("stop before seeking".to_string()));
+        }
+        if tick < 0 {
+            return Err(ProjectError::Transport("seek tick is negative".to_string()));
+        }
+        self.transport.set_position(tick)?;
+        self.reset_engine();
+        Ok(())
+    }
+
+    /// Move to the next marker after the playhead.
+    pub fn goto_next_marker(&mut self) -> Result<Option<Tick>, ProjectError> {
+        let current = self.transport.position_tick();
+        let Some(tick) = self
+            .markers
+            .iter()
+            .find(|marker| marker.tick > current)
+            .map(|marker| marker.tick)
+        else {
+            return Ok(None);
+        };
+        self.seek_tick(tick)?;
+        Ok(Some(tick))
+    }
+
+    /// Move to the previous marker before the playhead.
+    pub fn goto_previous_marker(&mut self) -> Result<Option<Tick>, ProjectError> {
+        let current = self.transport.position_tick();
+        let Some(tick) = self
+            .markers
+            .iter()
+            .rev()
+            .find(|marker| marker.tick < current)
+            .map(|marker| marker.tick)
+        else {
+            return Ok(None);
+        };
+        self.seek_tick(tick)?;
+        Ok(Some(tick))
+    }
+
+    /// Move to a region start by sorted index.
+    pub fn goto_region(&mut self, index: usize) -> Result<Tick, ProjectError> {
+        let start = self
+            .regions
+            .get(index)
+            .map(|region| region.start)
+            .ok_or_else(|| ProjectError::Transport(format!("region {index} is missing")))?;
+        self.seek_tick(start)?;
+        Ok(start)
     }
 
     /// Set the fader, pan, mute and solo of one track. The mixer strip is
@@ -1315,6 +1381,29 @@ mod tests {
         project.apply_to_session(&mut session).unwrap();
         assert_eq!(session.transport().bar_ticks_at(0), 336);
         assert_eq!(session.transport().bar_ticks_at(384), 288);
+    }
+
+    #[test]
+    fn markers_and_regions_move_the_session_playhead() {
+        let mut project = Project::new("nav", 120.0).unwrap();
+        project.add_marker(rustdaw_playlist::Marker::new(96, "Verse", 1).unwrap());
+        project.add_marker(rustdaw_playlist::Marker::new(384, "Chorus", 2).unwrap());
+        project.add_region(rustdaw_playlist::Region::new(192, 288, "Break", 3).unwrap());
+        let mut session = make_session(false);
+        project.apply_to_session(&mut session).unwrap();
+
+        assert_eq!(session.goto_next_marker().unwrap(), Some(96));
+        assert_eq!(session.transport().position_tick(), 96);
+        assert_eq!(session.goto_next_marker().unwrap(), Some(384));
+        assert_eq!(session.goto_previous_marker().unwrap(), Some(96));
+        assert_eq!(session.goto_region(0).unwrap(), 192);
+        assert_eq!(session.transport().position_tick(), 192);
+        assert!(session.goto_region(9).is_err());
+
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        assert!(session.seek_tick(0).is_err());
     }
 
     #[test]

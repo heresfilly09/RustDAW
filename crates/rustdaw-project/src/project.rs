@@ -932,6 +932,7 @@ impl Project {
             session.set_loop_enabled(false)?;
         }
         *session.metronome_mut() = self.metronome;
+        session.set_navigation(self.markers.clone(), self.regions.clone());
         for (index, track) in self.tracks.iter().enumerate() {
             session.set_track_strip(
                 index as u32,

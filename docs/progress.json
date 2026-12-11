@@ -315,8 +315,8 @@
         },
         {
           "name": "Markers / regions",
-          "status": "in_progress",
-          "progress": "navigation model; no transport/UI wiring"
+          "status": "done",
+          "progress": "project map + live next/previous/region seek"
         },
         {
           "name": "Song mode / pattern mode",
