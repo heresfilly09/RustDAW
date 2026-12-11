@@ -475,12 +475,12 @@
         {
           "name": "Project bincode save/load",
           "status": "done",
-          "progress": "full mixer + plugin state round trip"
+          "progress": "v2 document + sends, master, plugins"
         },
         {
           "name": "Full pipeline integration",
           "status": "done",
-          "progress": "115 real callbacks, peak 0.099"
+          "progress": "real callbacks + final-buffer peak"
         }
       ]
     },

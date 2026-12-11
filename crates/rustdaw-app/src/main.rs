@@ -156,7 +156,10 @@ fn play(options: Options) -> Result<()> {
         Some(index) => {
             let midi_handle = handle.clone();
             let device = MidiInputDevice::open_with(index, move |event| {
-                if event.kind == LiveMidiKind::NoteOn {
+                if event.kind == LiveMidiKind::NoteOn
+                    && !midi_handle.is_playing()
+                    && !midi_handle.is_recording()
+                {
                     midi_handle.play();
                 }
                 let _ = midi_sender.try_send(event);

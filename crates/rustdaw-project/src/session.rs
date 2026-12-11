@@ -115,7 +115,8 @@ pub struct PlaybackSession {
     latency: u64,
     midi_events: Receiver<LiveMidiEvent>,
     midi_sender: Sender<LiveMidiEvent>,
-    live_notes: [Option<(u64, u8)>; 128],
+    live_notes: [Option<u64>; 128],
+    live_track: u32,
 }
 
 impl PlaybackSession {
@@ -196,6 +197,7 @@ impl PlaybackSession {
             midi_events,
             midi_sender,
             live_notes: [None; 128],
+            live_track: 0,
         })
     }
 
@@ -203,6 +205,12 @@ impl PlaybackSession {
     /// the audio path never blocks on MIDI.
     pub fn midi_sender(&self) -> Sender<LiveMidiEvent> {
         self.midi_sender.clone()
+    }
+
+    /// Engine track that live MIDI notes use. The app installs its demo
+    /// instrument on track 0, so every MIDI channel reaches that sound.
+    pub fn set_live_midi_track(&mut self, track: u32) {
+        self.live_track = track;
     }
 
     /// A handle that another thread can use to play or stop.
@@ -313,26 +321,27 @@ impl PlaybackSession {
     /// yet.
     fn accept_live_midi(&mut self) -> Result<(), ProjectError> {
         let now = self.engine.clock().position();
+        let track = self.live_track;
         while let Ok(event) = self.midi_events.try_recv() {
             let key = usize::from(event.key());
             match event.kind {
                 LiveMidiKind::NoteOn => {
-                    if let Some((id, channel)) = self.live_notes[key].take() {
+                    if let Some(id) = self.live_notes[key].take() {
                         self.engine
-                            .schedule_note(now, live_note_off(channel, event.key(), id))
+                            .schedule_note(now, live_note_off(event.key(), id, track))
                             .map_err(|error| ProjectError::Transport(error.to_string()))?;
                     }
                     let id = self.next_note_id;
                     self.next_note_id = self.next_note_id.saturating_add(1);
                     self.engine
-                        .schedule_note(now, live_note_on(&event, id))
+                        .schedule_note(now, live_note_on(&event, id, track))
                         .map_err(|error| ProjectError::Transport(error.to_string()))?;
-                    self.live_notes[key] = Some((id, event.channel));
+                    self.live_notes[key] = Some(id);
                 }
                 LiveMidiKind::NoteOff => {
-                    if let Some((id, channel)) = self.live_notes[key].take() {
+                    if let Some(id) = self.live_notes[key].take() {
                         self.engine
-                            .schedule_note(now, live_note_off(channel, event.key(), id))
+                            .schedule_note(now, live_note_off(event.key(), id, track))
                             .map_err(|error| ProjectError::Transport(error.to_string()))?;
                     }
                 }
@@ -691,11 +700,11 @@ impl PlaybackSession {
     }
 }
 
-fn live_note_on(event: &LiveMidiEvent, id: u64) -> NoteEvent {
+fn live_note_on(event: &LiveMidiEvent, id: u64, track: u32) -> NoteEvent {
     NoteEvent {
         kind: NoteEventKind::On,
         tick: 0,
-        track: u32::from(event.channel),
+        track,
         pattern: 0,
         key: event.key(),
         velocity: event.velocity(),
@@ -707,11 +716,11 @@ fn live_note_on(event: &LiveMidiEvent, id: u64) -> NoteEvent {
     }
 }
 
-fn live_note_off(channel: u8, key: u8, id: u64) -> NoteEvent {
+fn live_note_off(key: u8, id: u64, track: u32) -> NoteEvent {
     NoteEvent {
         kind: NoteEventKind::Off,
         tick: 0,
-        track: u32::from(channel),
+        track,
         pattern: 0,
         key,
         velocity: 0,
@@ -966,7 +975,7 @@ mod tests {
         handle.play();
         sender
             .send(LiveMidiEvent {
-                channel: 0,
+                channel: 5,
                 kind: LiveMidiKind::NoteOn,
                 data1: 60,
                 data2: 100,
@@ -982,7 +991,7 @@ mod tests {
 
         sender
             .send(LiveMidiEvent {
-                channel: 0,
+                channel: 5,
                 kind: LiveMidiKind::NoteOff,
                 data1: 60,
                 data2: 0,

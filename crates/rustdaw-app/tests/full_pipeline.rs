@@ -76,15 +76,11 @@ fn pattern_to_sine_to_mixer_to_limiter_reaches_a_real_device() {
     let mut master_block = AudioBlock::new(config.channels, config.block_frames).unwrap();
     let mut start_sample = 0_u64;
     let device_peak = Arc::new(AtomicU32::new(0));
-    let engine_peak = Arc::new(AtomicU32::new(0));
     let meter_peak = Arc::new(AtomicU32::new(0));
-    let limiter_db = Arc::new(AtomicU32::new(0));
     let callbacks = Arc::new(AtomicU32::new(0));
     let errors = Arc::new(AtomicU32::new(0));
     let device_tap = Arc::clone(&device_peak);
-    let engine_tap = Arc::clone(&engine_peak);
     let meter_tap = Arc::clone(&meter_peak);
-    let limiter_tap = Arc::clone(&limiter_db);
     let callback_tap = Arc::clone(&callbacks);
     let error_tap = Arc::clone(&errors);
     let rate = config.sample_rate;
@@ -98,15 +94,6 @@ fn pattern_to_sine_to_mixer_to_limiter_reaches_a_real_device() {
             device_block.clear();
             return;
         }
-        let raw_peak = (0..engine_block.channels())
-            .map(|channel| {
-                engine_block
-                    .channel(channel)
-                    .iter()
-                    .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
-            })
-            .fold(0.0_f32, f32::max);
-        engine_tap.fetch_max(raw_peak.to_bits(), Ordering::Relaxed);
         let context = BlockContext::new(rate, frames, start_sample);
         start_sample = start_sample.saturating_add(frames as u64);
         if strip
@@ -135,20 +122,17 @@ fn pattern_to_sine_to_mixer_to_limiter_reaches_a_real_device() {
         };
         let peak = reading.peak[..channels].iter().copied().fold(0.0, f32::max);
         meter_tap.fetch_max(peak.to_bits(), Ordering::Relaxed);
-        let peak = (0..master_block.channels())
-            .map(|channel| {
-                master_block
-                    .channel(channel)
-                    .iter()
-                    .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
-            })
-            .fold(0.0_f32, f32::max);
+        if device_block.copy_from(&master_block).is_err() {
+            error_tap.fetch_add(1, Ordering::Relaxed);
+            device_block.clear();
+            return;
+        }
+        let peak = device_block
+            .channel(0)
+            .iter()
+            .chain(device_block.channel(1).iter())
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         device_tap.fetch_max(peak.to_bits(), Ordering::Relaxed);
-        limiter_tap.fetch_max(
-            master.limiter_gain_reduction_db().to_bits(),
-            Ordering::Relaxed,
-        );
-        let _ = device_block.copy_from(&master_block);
     }) {
         Ok(stream) => stream,
         Err(error) => {
@@ -162,14 +146,14 @@ fn pattern_to_sine_to_mixer_to_limiter_reaches_a_real_device() {
     drop(stream);
 
     let output_peak = f32::from_bits(device_peak.load(Ordering::Relaxed));
-    let raw_peak = f32::from_bits(engine_peak.load(Ordering::Relaxed));
     let measured_peak = f32::from_bits(meter_peak.load(Ordering::Relaxed));
-    let reduction = f32::from_bits(limiter_db.load(Ordering::Relaxed));
+    let callback_count = callbacks.load(Ordering::Relaxed);
+    let error_count = errors.load(Ordering::Relaxed);
     println!(
-        "callbacks {}, errors {}, engine peak {raw_peak:.4}, device peak {output_peak:.4}, meter peak {measured_peak:.4}, limiter {reduction:.1} dB",
-        callbacks.load(Ordering::Relaxed),
-        errors.load(Ordering::Relaxed)
+        "callbacks {callback_count}, errors {error_count}, device peak {output_peak:.4}, meter peak {measured_peak:.4}"
     );
+    assert!(callback_count > 0, "the device callback never ran");
+    assert_eq!(error_count, 0, "the render or device copy failed");
     assert!(
         output_peak > 0.01,
         "the device callback received silence: peak {output_peak}"

@@ -701,6 +701,58 @@ mod tests {
     }
 
     #[test]
+    fn every_integer_take_depth_writes_a_valid_wav() {
+        for (depth, bits, scale) in [
+            (BitDepth::I16, 16_u16, f32::from(i16::MAX)),
+            (BitDepth::I24, 24_u16, 8_388_607.0),
+            (BitDepth::I32, 32_u16, 2_147_483_520.0),
+        ] {
+            let format = RecordFormat::new(1, 48_000, depth).unwrap();
+            let options = RecordOptions {
+                bit_depth: depth,
+                ..RecordOptions::default()
+            };
+            let mut recorder = Recorder::new(format, options);
+            recorder.arm(0, "Half").unwrap();
+            recorder.start(0).unwrap();
+            let block = AudioBlock::filled(1, 64, 0.5).unwrap();
+            recorder.process(&[(0, &block)]).unwrap();
+            let ids = recorder.stop(64).unwrap();
+
+            let path = std::env::temp_dir().join(format!(
+                "rustdaw-take-int-{}-{}-{}.wav",
+                std::process::id(),
+                bits,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            recorder.write_take_wav(ids[0], &path).unwrap();
+            let mut reader = hound::WavReader::open(&path).unwrap();
+            let spec = reader.spec();
+            assert_eq!(spec.bits_per_sample, bits);
+            assert_eq!(spec.sample_format, hound::SampleFormat::Int);
+            let peak = match depth {
+                BitDepth::I16 => reader
+                    .samples::<i16>()
+                    .map(Result::unwrap)
+                    .map(|sample| f32::from(sample).abs() / scale)
+                    .fold(0.0_f32, f32::max),
+                BitDepth::I24 | BitDepth::I32 => reader
+                    .samples::<i32>()
+                    .map(Result::unwrap)
+                    .map(|sample| (sample as f32).abs() / scale)
+                    .fold(0.0_f32, f32::max),
+                BitDepth::F32 => unreachable!(),
+            };
+            assert!((peak - 0.5).abs() < 0.001, "{bits}-bit peak {peak}");
+            drop(reader);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
     fn records_one_take_per_armed_track() {
         let format = RecordFormat::new(1, 48_000, BitDepth::F32).unwrap();
         let mut recorder = Recorder::new(format, RecordOptions::default());

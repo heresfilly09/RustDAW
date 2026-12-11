@@ -28,8 +28,9 @@ use crate::ProjectError;
 /// Document marker in every project file.
 pub const PROJECT_FORMAT: &str = "rustdaw-project";
 
-/// Current document version.
-pub const PROJECT_VERSION: u32 = 1;
+/// Current document version. Version 1 documents load through the serde
+/// defaults for the mixer and plugin fields.
+pub const PROJECT_VERSION: u32 = 2;
 
 /// One track in a project.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -293,20 +294,13 @@ impl From<&Metronome> for MetronomeData {
     }
 }
 
-/// Mixer settings for one track.
+/// Mixer settings for one track. Fader, pan, mute and solo live on
+/// [`ProjectTrack`], so this record only adds the send levels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MixerChannelData {
     /// Track id this strip feeds.
     pub track: u32,
-    /// Fader gain in dB, -96..=12.
-    pub gain_db: f32,
-    /// Pan, -64..=64.
-    pub pan: i8,
-    /// Mute flag.
-    pub mute: bool,
-    /// Solo flag.
-    pub solo: bool,
     /// Five send levels, 0.0..=1.0.
     pub sends: [f32; 5],
 }
@@ -315,10 +309,6 @@ impl Default for MixerChannelData {
     fn default() -> Self {
         Self {
             track: 1,
-            gain_db: 0.0,
-            pan: 0,
-            mute: false,
-            solo: false,
             sends: [0.0; 5],
         }
     }
@@ -834,7 +824,7 @@ impl Project {
         if document.format != PROJECT_FORMAT {
             return Err(invalid(format!("unknown format {:?}", document.format)));
         }
-        if document.version != PROJECT_VERSION {
+        if document.version == 0 || document.version > PROJECT_VERSION {
             return Err(invalid(format!(
                 "version {} is not supported (current {PROJECT_VERSION})",
                 document.version
@@ -1072,18 +1062,6 @@ fn validate_mixer(mixer: &MixerData, tracks: &[ProjectTrack]) -> Result<(), Proj
                 channel.track
             )));
         }
-        if !channel.gain_db.is_finite() || !(-96.0..=12.0).contains(&channel.gain_db) {
-            return Err(invalid(format!(
-                "mixer strip {} gain is invalid",
-                channel.track
-            )));
-        }
-        if !(-64..=64).contains(&channel.pan) {
-            return Err(invalid(format!(
-                "mixer strip {} pan is invalid",
-                channel.track
-            )));
-        }
         if channel
             .sends
             .iter()
@@ -1200,7 +1178,7 @@ mod tests {
             .unwrap();
         let json = project.to_json().unwrap();
         assert!(json.contains("\"format\": \"rustdaw-project\""));
-        assert!(json.contains("\"version\": 1"));
+        assert!(json.contains("\"version\": 2"));
         let loaded = Project::from_json(&json).unwrap();
 
         assert_eq!(loaded.name(), "demo");
@@ -1226,14 +1204,12 @@ mod tests {
     #[test]
     fn a_project_round_trips_through_bincode_with_mixer_and_plugins() {
         let mut project = project();
-        project.mixer_mut().channels[0].gain_db = -6.0;
-        project.mixer_mut().channels[0].pan = -12;
+        project.tracks[0].gain_db = -6.0;
+        project.tracks[0].pan = -12;
+        project.tracks[1].pan = 20;
+        project.tracks[1].solo = true;
         project.mixer_mut().channels.push(MixerChannelData {
             track: 2,
-            gain_db: -3.0,
-            pan: 20,
-            mute: false,
-            solo: true,
             sends: [0.1, 0.2, 0.0, 0.0, 0.0],
         });
         project.mixer_mut().master.gain_db = -2.0;
@@ -1274,9 +1250,9 @@ mod tests {
     #[test]
     fn invalid_mixer_and_plugin_state_is_refused() {
         let mut project = project();
-        project.mixer_mut().channels[0].gain_db = 40.0;
+        project.mixer_mut().channels[0].sends[0] = 1.5;
         assert!(project.validate().is_err());
-        project.mixer_mut().channels[0].gain_db = 0.0;
+        project.mixer_mut().channels[0].sends[0] = 0.0;
 
         let before = project.plugins().len();
         assert!(project
@@ -1321,8 +1297,11 @@ mod tests {
         let mut wrong_format = document.clone();
         wrong_format.format = "other".into();
         assert!(Project::from_document(wrong_format).is_err());
+        let mut older = document.clone();
+        older.version = 1;
+        assert!(Project::from_document(older).is_ok());
         let mut newer = document.clone();
-        newer.version = 2;
+        newer.version = 3;
         assert!(Project::from_document(newer).is_err());
         let mut missing_pattern = document.clone();
         missing_pattern.clips[0].pattern = 99;

@@ -268,18 +268,17 @@ mod tests {
         assert_eq!(parse_midi(&[0x40, 1, 2]), None);
     }
 
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     #[test]
-    fn virtual_ports_report_a_platform_answer() {
+    fn virtual_ports_are_refused_on_this_platform() {
         let (sender, _receiver) = crossbeam_channel::bounded(1);
-        match MidiInputDevice::open_virtual("RustDAW test", sender) {
-            Ok(_) => {}
-            Err(error) => {
-                let text = error.to_string();
-                assert!(
-                    text.contains("virtual") || text.contains("MIDI"),
-                    "unexpected error: {text}"
-                );
-            }
-        }
+        let error = match MidiInputDevice::open_virtual("RustDAW test", sender) {
+            Err(error) => error,
+            Ok(_) => panic!("a Windows virtual input was accepted"),
+        };
+        assert!(
+            error.to_string().contains("not supported on this platform"),
+            "unexpected error: {error}"
+        );
     }
 }
