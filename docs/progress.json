@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-12-10",
+  "lastUpdated": "2026-12-11",
   "categories": [
     {
       "name": "Reverse Engineering",
@@ -68,7 +68,7 @@
       "components": [
         {
           "name": "Audio device (CPAL)",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Real-time audio graph",
