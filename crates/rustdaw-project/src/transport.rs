@@ -20,6 +20,7 @@ use rustdaw_playlist::{TimeSigMap, TimeSignature};
 use rustdaw_sequencer::tempo::TempoMap;
 use rustdaw_sequencer::{Tick, PPQ};
 
+use crate::loop_points::LoopPoints;
 use crate::ProjectError;
 
 /// Lowest accepted sample rate.
@@ -39,6 +40,15 @@ pub enum TransportState {
     Recording,
 }
 
+/// One loop crossing inside a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopWrap {
+    /// Frame offset where the loop end is reached.
+    pub frame_offset: u64,
+    /// Tick that the transport jumps to.
+    pub tick: Tick,
+}
+
 /// One rendered block of transport time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransportBlock {
@@ -46,6 +56,8 @@ pub struct TransportBlock {
     pub start_tick: f64,
     /// Musical position at the end of the block.
     pub end_tick: f64,
+    /// The loop crossing in this block, if any.
+    pub loop_wrap: Option<LoopWrap>,
 }
 
 impl TransportBlock {
@@ -64,6 +76,7 @@ pub struct Transport {
     launch_tick: Tick,
     tempo: TempoMap,
     time_sig: TimeSigMap,
+    loop_points: LoopPoints,
 }
 
 impl Transport {
@@ -81,6 +94,7 @@ impl Transport {
             launch_tick: 0,
             tempo,
             time_sig: TimeSigMap::default(),
+            loop_points: LoopPoints::default(),
         })
     }
 
@@ -180,6 +194,7 @@ impl Transport {
             return TransportBlock {
                 start_tick,
                 end_tick: start_tick,
+                loop_wrap: None,
             };
         }
         let seconds_per_tick = self.seconds_per_tick_at(self.position);
@@ -187,12 +202,35 @@ impl Transport {
             return TransportBlock {
                 start_tick,
                 end_tick: start_tick,
+                loop_wrap: None,
             };
         }
-        self.position += frames as f64 / (f64::from(self.sample_rate) * seconds_per_tick);
+        let ticks_per_frame = 1.0 / (f64::from(self.sample_rate) * seconds_per_tick);
+        let mut next = self.position + frames as f64 * ticks_per_frame;
+        let mut loop_wrap = None;
+        if self.loop_points.is_enabled() && next >= self.loop_points.end() as f64 {
+            let frames_to_end = ((self.loop_points.end() as f64 - self.position)
+                / ticks_per_frame)
+                .floor()
+                .max(0.0);
+            let frame_offset = frames_to_end as u64;
+            if frame_offset <= frames as u64 {
+                let remaining = frames as f64 - frame_offset as f64;
+                let start = self.loop_points.start() as f64;
+                let overshoot = remaining * ticks_per_frame;
+                next = self.loop_points.wrap(start as Tick) as f64
+                    + overshoot.rem_euclid(self.loop_points.length() as f64);
+                loop_wrap = Some(LoopWrap {
+                    frame_offset,
+                    tick: self.loop_points.start(),
+                });
+            }
+        }
+        self.position = next;
         TransportBlock {
             start_tick,
-            end_tick: self.position,
+            end_tick: next,
+            loop_wrap,
         }
     }
 
@@ -247,6 +285,27 @@ impl Transport {
         self.tempo
             .add(tick, bpm)
             .map_err(|error| ProjectError::Transport(error.to_string()))
+    }
+
+    /// The loop range.
+    pub const fn loop_points(&self) -> &LoopPoints {
+        &self.loop_points
+    }
+
+    /// The loop range, for editing. Enable it with `set_loop_enabled`.
+    pub fn loop_points_mut(&mut self) -> &mut LoopPoints {
+        &mut self.loop_points
+    }
+
+    /// Turn the song loop on or off.
+    pub fn set_loop_enabled(&mut self, enabled: bool) -> Result<(), ProjectError> {
+        self.loop_points.set_enabled(enabled)
+    }
+
+    /// Set the loop range and enable it.
+    pub fn set_loop(&mut self, start: Tick, end: Tick) -> Result<(), ProjectError> {
+        self.loop_points.set(start, end)?;
+        self.loop_points.set_enabled(true)
     }
 
     /// The time-signature map.
@@ -416,6 +475,50 @@ mod tests {
         assert_eq!(transport.bar_beat().unwrap(), (1, 1));
         assert!(transport.set_time_signature(0, 5, 3).is_err());
         assert!(transport.set_time_signature(-1, 4, 4).is_err());
+    }
+
+    #[test]
+    fn a_loop_wraps_at_the_end_and_keeps_the_overshoot() {
+        let mut transport = transport();
+        transport.set_loop(48, 144).unwrap();
+        assert!(transport.loop_points().is_enabled());
+        transport.play();
+        let first = transport.advance(12_000);
+        assert_eq!(first.loop_wrap, None);
+        assert_eq!(transport.position_tick(), 48);
+
+        let second = transport.advance(24_000);
+        assert_eq!(second.loop_wrap, Some(LoopWrap { frame_offset: 24_000, tick: 48 }));
+        assert_eq!(transport.position_tick(), 48);
+
+        let third = transport.advance(36_000);
+        assert_eq!(third.loop_wrap, Some(LoopWrap { frame_offset: 24_000, tick: 48 }));
+        assert_eq!(transport.position_tick(), 96);
+    }
+
+    #[test]
+    fn a_position_past_the_loop_end_wraps_at_frame_zero() {
+        let mut transport = transport();
+        transport.set_loop(48, 144).unwrap();
+        transport.set_position(200).unwrap();
+        transport.play();
+        let block = transport.advance(4_800);
+        assert_eq!(block.loop_wrap, Some(LoopWrap { frame_offset: 0, tick: 48 }));
+        assert_eq!(transport.position_tick(), 67);
+    }
+
+    #[test]
+    fn a_disabled_loop_plays_through_its_end() {
+        let mut transport = transport();
+        transport.loop_points_mut().set(48, 144).unwrap();
+        transport.play();
+        let block = transport.advance(48_000);
+        assert_eq!(block.loop_wrap, None);
+        assert_eq!(transport.position_tick(), 192);
+        assert!(transport.set_loop(0, 0).is_err());
+        transport.set_loop_enabled(true).unwrap();
+        assert!(transport.loop_points().is_enabled());
+        transport.set_loop_enabled(false).unwrap();
     }
 
     #[test]

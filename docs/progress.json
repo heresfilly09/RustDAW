@@ -410,7 +410,8 @@
         },
         {
           "name": "Loop points",
-          "status": "not_started"
+          "status": "done",
+          "progress": "sample-offset wrap"
         },
         {
           "name": "Project save/load",

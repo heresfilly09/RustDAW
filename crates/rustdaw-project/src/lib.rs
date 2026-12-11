@@ -15,12 +15,14 @@
 //!
 //! See `docs/re-notes/11-transport-project.md`.
 
+pub mod loop_points;
 pub mod metronome;
 pub mod transport;
 
+pub use loop_points::LoopPoints;
 pub use metronome::{Click, ClickVoice, Metronome};
 pub use rustdaw_sequencer::{Tick, PPQ};
-pub use transport::{Transport, TransportBlock, TransportState};
+pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};
 
 use core::fmt;
 
