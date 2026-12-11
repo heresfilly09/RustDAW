@@ -162,21 +162,24 @@ the association settings. The FLP chunk layout, chunk ids and version rules are
 **not** in the recovered evidence. Writing a byte-compatible FLP would be a
 guess, so RustDAW writes a documented JSON document instead:
 
-- `format: "rustdaw-project"`, `version: 1`;
+- `format: "rustdaw-project"`, `version: 3`;
 - name, sample rate and playhead;
 - full tempo map and time-signature list;
 - loop range and metronome settings;
 - tracks with id, name, gain, pan, mute, solo, arm and instrument;
 - patterns with notes, controller lanes and pattern length;
 - pattern clips, markers and regions;
+- timeline audio clips with path, track, start, length, source offset and gain;
+- automation clips with target, mode, points, curve and tension;
 - unknown format or version is refused;
-- track ids, notes, clips, markers and regions are validated on load.
+- track ids, notes, clips, markers, regions, audio clips and automation clips
+  are validated on load.
 
 The model deliberately keeps the musical content, not the FLP binary. FLP
 compatibility remains an open item and is named in the README and final report.
-The current document does not carry audio clips, automation clips or insert
-effect state; the project model has no audio clips yet, and those parts of the
-playlist and mixer are not in the saved document.
+A loaded audio clip re-decodes its source file at the project rate. Hosted VST3
+state is saved with its plugin reference. Insert effect state inside a mixer
+strip is still outside the document.
 
 ## 6. WAV and FLAC export
 

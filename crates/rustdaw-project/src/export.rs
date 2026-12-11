@@ -24,12 +24,14 @@ use std::path::Path;
 use flacenc::component::BitRepr;
 use flacenc::error::Verify;
 use hound::{SampleFormat, WavSpec, WavWriter};
-use rustdaw_engine::graph::Constant;
+use rustdaw_engine::graph::{BlockContext, Constant, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Instrument, Lane, LaneSet};
+use rustdaw_mixer::ChannelStrip;
 use rustdaw_sequencer::playback::PlaybackScheduler;
 use rustdaw_sequencer::Tick;
 use shine_rs::{encode_pcm_to_mp3, Mp3EncoderConfig, StereoMode};
 
+use crate::audio_clip::AudioClip;
 use crate::project::Project;
 use crate::ProjectError;
 
@@ -201,6 +203,10 @@ pub fn render_project(
     let target = end_sample.saturating_add(tail).saturating_add(latency);
 
     schedule_audible(&mut engine, &scheduler, project, end_tick)?;
+    let (clips, mut tracks) = schedule_audio_clips(project, &scheduler, &options)?;
+    let any_solo = project.tracks().iter().any(|track| track.solo);
+    let mut strip_block = AudioBlock::new(config.channels, config.block_frames)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
 
     let frames = usize::try_from(target)
         .map_err(|_| ProjectError::Encode("render is too long".to_string()))?;
@@ -213,6 +219,15 @@ pub fn render_project(
         engine
             .render_next(&mut block)
             .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        mix_audio_clips(
+            &clips,
+            &mut tracks,
+            any_solo,
+            cursor.saturating_sub(latency),
+            &mut block,
+            &mut strip_block,
+            config.sample_rate,
+        )?;
         let take = usize::try_from((target - cursor).min(config.block_frames as u64))
             .unwrap_or(config.block_frames);
         for (channel, plane) in planes.iter_mut().enumerate() {
@@ -308,6 +323,128 @@ fn schedule_audible(
     Ok(())
 }
 
+struct ExportClip {
+    start_sample: u64,
+    end_sample: u64,
+    offset_frames: usize,
+    gain: f32,
+    track: usize,
+    source: AudioClip,
+}
+
+struct ExportTrack {
+    strip: ChannelStrip,
+    block: AudioBlock,
+}
+
+/// Load every timeline audio clip at the export rate and build one strip for
+/// each project track.
+fn schedule_audio_clips(
+    project: &Project,
+    scheduler: &PlaybackScheduler,
+    options: &ExportOptions,
+) -> Result<(Vec<ExportClip>, Vec<Option<ExportTrack>>), ProjectError> {
+    let mut clips = Vec::with_capacity(project.audio_clips().len());
+    for clip in project.audio_clips() {
+        if clip.track as usize >= project.tracks().len() {
+            return Err(ProjectError::Encode(format!(
+                "audio clip {} uses unknown track {}",
+                clip.id, clip.track
+            )));
+        }
+        let source = AudioClip::load(&clip.path, options.sample_rate)?;
+        let offset_frames = (clip.offset_frames as f64 * f64::from(options.sample_rate)
+            / f64::from(project.sample_rate()))
+        .round() as usize;
+        if offset_frames >= source.frames() {
+            return Err(ProjectError::Encode(format!(
+                "audio clip {} offset is outside its source",
+                clip.id
+            )));
+        }
+        clips.push(ExportClip {
+            start_sample: scheduler.sample_at(clip.start),
+            end_sample: scheduler.sample_at(clip.end()),
+            offset_frames,
+            gain: clip.gain,
+            track: clip.track as usize,
+            source,
+        });
+    }
+    let mut tracks = Vec::with_capacity(project.tracks().len());
+    for track in project.tracks() {
+        let mut strip =
+            ChannelStrip::new(track.name.clone(), options.channels, options.block_frames)
+                .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        strip
+            .set_gain_db(track.gain_db)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        strip
+            .set_pan(f32::from(track.pan) / 64.0)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        strip.set_mute(track.mute);
+        strip.set_solo(track.solo);
+        let block = AudioBlock::new(options.channels, options.block_frames)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        tracks.push(Some(ExportTrack { strip, block }));
+    }
+    Ok((clips, tracks))
+}
+
+/// Mix timeline clips into per-track blocks, run each channel strip and add
+/// the result to the rendered master block.
+fn mix_audio_clips(
+    clips: &[ExportClip],
+    tracks: &mut [Option<ExportTrack>],
+    any_solo: bool,
+    start_sample: u64,
+    output: &mut AudioBlock,
+    strip_block: &mut AudioBlock,
+    sample_rate: u32,
+) -> Result<(), ProjectError> {
+    if clips.is_empty() {
+        return Ok(());
+    }
+    let channels = output.channels();
+    let frames = output.frames();
+    for track in tracks.iter_mut().flatten() {
+        track.block.clear();
+    }
+    for frame in 0..frames {
+        let sample = start_sample + frame as u64;
+        for clip in clips {
+            if sample < clip.start_sample || sample >= clip.end_sample {
+                continue;
+            }
+            let Some(track) = tracks.get_mut(clip.track).and_then(Option::as_mut) else {
+                continue;
+            };
+            let position = clip.offset_frames + (sample - clip.start_sample) as usize;
+            if position >= clip.source.frames() {
+                continue;
+            }
+            for channel in 0..channels {
+                track.block.channel_mut(channel)[frame] +=
+                    clip.source.channel_sample(channel, channels, position) * clip.gain;
+            }
+        }
+    }
+    let context = BlockContext::new(sample_rate, frames, start_sample);
+    for track in tracks.iter_mut().flatten() {
+        track.strip.set_any_solo(any_solo);
+        strip_block.clear();
+        let source = [&track.block];
+        track
+            .strip
+            .process(&context, Inputs::direct(&source), strip_block)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        output
+            .add_from(strip_block)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    }
+    Ok(())
+}
+
 /// Last clip end, or one bar when the arrangement is empty.
 pub fn project_end_tick(project: &Project) -> Tick {
     project
@@ -315,6 +452,7 @@ pub fn project_end_tick(project: &Project) -> Tick {
         .clips()
         .iter()
         .map(|clip| clip.end())
+        .chain(project.audio_clips().iter().map(|clip| clip.end()))
         .max()
         .unwrap_or_else(|| project.time_signature().bar_ticks_at(0))
         .max(1)
@@ -502,6 +640,46 @@ mod tests {
         assert!(audio.peak() > 0.1);
         assert!(audio.samples.iter().all(|sample| sample.is_finite()));
         assert!(ExportOptions::default().validate().is_ok());
+    }
+
+    #[test]
+    fn timeline_audio_clips_are_in_the_render() {
+        let path = temp_path("wav");
+        let audio = RenderedAudio {
+            sample_rate: 48_000,
+            channels: 1,
+            frames: 12_000,
+            samples: vec![0.5; 12_000],
+        };
+        write_wav(&path, &audio, WavDepth::Float32).unwrap();
+        let mut project = Project::new("audio", 120.0).unwrap();
+        project.add_audio_clip(0, 0, &path).unwrap();
+
+        let rendered = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(rendered.frames >= 12_000);
+        assert!((rendered.channel(0)[0] - 0.5).abs() < 1e-3);
+        assert!((rendered.peak() - 0.5).abs() < 1e-3);
+
+        project.track_mut(0).unwrap().mute = true;
+        let muted = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(muted.peak(), 0.0);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

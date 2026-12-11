@@ -450,13 +450,13 @@
         },
         {
           "name": "Project save/load",
-          "status": "in_progress",
-          "progress": "patterns/plugins persist; audio clips + automation missing"
+          "status": "done",
+          "progress": "patterns, plugins, audio clips + automation persist"
         },
         {
           "name": "Audio export",
-          "status": "in_progress",
-          "progress": "pattern render; imported audio clips omitted"
+          "status": "done",
+          "progress": "patterns + timeline audio clips through track strips"
         },
         {
           "name": "MP3 export",

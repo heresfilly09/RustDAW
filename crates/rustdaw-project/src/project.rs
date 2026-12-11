@@ -13,13 +13,20 @@
 //!
 //! See `docs/re-notes/11-transport-project.md` section 5.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
+use rustdaw_playlist::automation::{
+    AutomationClip, AutomationMode, AutomationPoint, AutomationTarget, CurveMode,
+};
 use rustdaw_playlist::{Marker, Region, TimeSigMap, TimeSignature};
 use rustdaw_sequencer::note::{Note, NoteSet};
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
 use rustdaw_sequencer::Tick;
 
+use crate::audio_clip::AudioClip;
 use crate::loop_points::LoopPoints;
 use crate::metronome::Metronome;
 use crate::transport::Transport;
@@ -30,7 +37,7 @@ pub const PROJECT_FORMAT: &str = "rustdaw-project";
 
 /// Current document version. Version 1 documents load through the serde
 /// defaults for the mixer and plugin fields.
-pub const PROJECT_VERSION: u32 = 2;
+pub const PROJECT_VERSION: u32 = 3;
 
 /// One track in a project.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -201,6 +208,111 @@ pub struct ClipData {
     pub length: Tick,
     /// First pattern tick shown.
     pub offset: Tick,
+}
+
+/// One decoded audio clip on the project timeline.
+#[derive(Clone, Debug)]
+pub struct ProjectAudioClip {
+    /// Stable clip id, at least 1.
+    pub id: u64,
+    /// Arrangement track index.
+    pub track: u32,
+    /// First timeline tick.
+    pub start: Tick,
+    /// Clip length on the timeline.
+    pub length: Tick,
+    /// First source frame shown.
+    pub offset_frames: usize,
+    /// Linear clip gain.
+    pub gain: f32,
+    /// Source file path.
+    pub path: PathBuf,
+    /// Decoded samples at the project sample rate.
+    pub source: Arc<AudioClip>,
+}
+
+impl ProjectAudioClip {
+    /// Exclusive end tick.
+    pub fn end(&self) -> Tick {
+        self.start.saturating_add(self.length)
+    }
+}
+
+/// One saved audio clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioClipData {
+    /// Stable clip id.
+    pub id: u64,
+    /// Source file path.
+    pub path: String,
+    /// Arrangement track index.
+    pub track: u32,
+    /// First timeline tick.
+    pub start: Tick,
+    /// Clip length on the timeline.
+    pub length: Tick,
+    /// First source frame shown.
+    #[serde(default)]
+    pub offset_frames: usize,
+    /// Linear clip gain.
+    #[serde(default = "unity_gain")]
+    pub gain: f32,
+}
+
+const fn unity_gain() -> f32 {
+    1.0
+}
+
+/// One saved automation point.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutomationPointData {
+    /// Clip-local tick.
+    pub tick: Tick,
+    /// Point value.
+    pub value: f64,
+    /// Curve tension.
+    #[serde(default)]
+    pub tension: f64,
+    /// `linear`, `hold` or `curve`.
+    #[serde(default = "linear_curve")]
+    pub curve: String,
+}
+
+fn linear_curve() -> String {
+    "linear".to_string()
+}
+
+/// One saved automation clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AutomationClipData {
+    /// Stable clip id.
+    pub id: u64,
+    /// Arrangement track index.
+    pub track: u32,
+    /// Linked parameter id.
+    pub parameter: u32,
+    /// Display label.
+    pub label: String,
+    /// First timeline tick.
+    pub start: Tick,
+    /// Clip length.
+    pub length: Tick,
+    /// First source tick shown.
+    #[serde(default)]
+    pub offset: Tick,
+    /// `envelope` or `lfo`.
+    #[serde(default = "envelope_mode")]
+    pub mode: String,
+    /// Muted flag.
+    #[serde(default)]
+    pub muted: bool,
+    /// Points in clip-local tick order.
+    #[serde(default)]
+    pub points: Vec<AutomationPointData>,
+}
+
+fn envelope_mode() -> String {
+    "envelope".to_string()
 }
 
 /// One saved marker.
@@ -398,6 +510,12 @@ pub struct ProjectDocument {
     /// Clip placements.
     #[serde(default)]
     pub clips: Vec<ClipData>,
+    /// Timeline audio clips.
+    #[serde(default)]
+    pub audio_clips: Vec<AudioClipData>,
+    /// Automation clips.
+    #[serde(default)]
+    pub automation: Vec<AutomationClipData>,
     /// Point markers.
     #[serde(default)]
     pub markers: Vec<MarkerData>,
@@ -429,6 +547,10 @@ pub struct Project {
     regions: Vec<Region>,
     mixer: MixerData,
     plugins: Vec<PluginReferenceData>,
+    audio_clips: Vec<ProjectAudioClip>,
+    automations: Vec<AutomationClip>,
+    next_audio_clip_id: u64,
+    next_automation_id: u64,
 }
 
 impl Project {
@@ -461,6 +583,10 @@ impl Project {
             regions: Vec::new(),
             mixer,
             plugins: Vec::new(),
+            audio_clips: Vec::new(),
+            automations: Vec::new(),
+            next_audio_clip_id: 1,
+            next_automation_id: 1,
         })
     }
 
@@ -649,6 +775,98 @@ impl Project {
         Ok(())
     }
 
+    /// Decode an audio file at the project sample rate and place it on a
+    /// track. The clip length follows the tempo at its start tick.
+    pub fn add_audio_clip(
+        &mut self,
+        track: u32,
+        start: Tick,
+        path: impl AsRef<Path>,
+    ) -> Result<u64, ProjectError> {
+        let path = path.as_ref();
+        if start < 0 {
+            return Err(invalid("audio clip start is negative"));
+        }
+        if track as usize >= self.tracks.len() {
+            return Err(invalid(format!("audio clip uses unknown track {track}")));
+        }
+        let source = Arc::new(AudioClip::load(path, self.sample_rate)?);
+        let seconds_per_tick = self.tempo.ms_per_tick_at(start) / 1_000.0;
+        if seconds_per_tick <= 0.0 || !seconds_per_tick.is_finite() {
+            return Err(invalid("audio clip has no valid tempo"));
+        }
+        let length = (source.seconds() / seconds_per_tick).ceil().max(1.0) as Tick;
+        let id = self.next_audio_clip_id;
+        self.next_audio_clip_id = self.next_audio_clip_id.saturating_add(1);
+        self.audio_clips.push(ProjectAudioClip {
+            id,
+            track,
+            start,
+            length,
+            offset_frames: 0,
+            gain: 1.0,
+            path: path.to_path_buf(),
+            source,
+        });
+        Ok(id)
+    }
+
+    /// Timeline audio clips, in placement order.
+    pub fn audio_clips(&self) -> &[ProjectAudioClip] {
+        &self.audio_clips
+    }
+
+    /// One audio clip, for gain or trim changes.
+    pub fn audio_clip_mut(&mut self, id: u64) -> Option<&mut ProjectAudioClip> {
+        self.audio_clips.iter_mut().find(|clip| clip.id == id)
+    }
+
+    /// Remove one audio clip.
+    pub fn remove_audio_clip(&mut self, id: u64) -> Option<ProjectAudioClip> {
+        let index = self.audio_clips.iter().position(|clip| clip.id == id)?;
+        Some(self.audio_clips.remove(index))
+    }
+
+    /// Add an automation clip. Its track is a project track id and gets a new
+    /// clip id from the project.
+    pub fn add_automation(&mut self, mut clip: AutomationClip) -> Result<u64, ProjectError> {
+        if !self.tracks.iter().any(|track| track.id == clip.track) {
+            return Err(invalid(format!(
+                "automation clip uses unknown track {}",
+                clip.track
+            )));
+        }
+        clip.id = self.next_automation_id;
+        self.next_automation_id = self.next_automation_id.saturating_add(1);
+        let id = clip.id;
+        self.automations.push(clip);
+        Ok(id)
+    }
+
+    /// Automation clips, in insertion order.
+    pub fn automation_clips(&self) -> &[AutomationClip] {
+        &self.automations
+    }
+
+    /// One automation clip, for point editing.
+    pub fn automation_mut(&mut self, id: u64) -> Option<&mut AutomationClip> {
+        self.automations.iter_mut().find(|clip| clip.id == id)
+    }
+
+    /// Automation value for a parameter and project track id at a tick. The
+    /// last clip that covers the tick wins. Zero means no active clip.
+    pub fn automation_value(&self, track: u32, parameter: u32, tick: Tick) -> f64 {
+        self.automations
+            .iter()
+            .rfind(|clip| {
+                clip.track == track
+                    && clip.target.parameter == parameter
+                    && tick >= clip.start
+                    && tick < clip.end()
+            })
+            .map_or(0.0, |clip| clip.value_at(tick))
+    }
+
     /// Serialize the full project document to bincode.
     pub fn to_binary(&self) -> Result<Vec<u8>, ProjectError> {
         let document = self.document()?;
@@ -795,6 +1013,48 @@ impl Project {
             tracks: self.tracks.clone(),
             patterns,
             clips,
+            audio_clips: self
+                .audio_clips
+                .iter()
+                .map(|clip| AudioClipData {
+                    id: clip.id,
+                    path: clip.path.to_string_lossy().into_owned(),
+                    track: clip.track,
+                    start: clip.start,
+                    length: clip.length,
+                    offset_frames: clip.offset_frames,
+                    gain: clip.gain,
+                })
+                .collect(),
+            automation: self
+                .automations
+                .iter()
+                .map(|clip| AutomationClipData {
+                    id: clip.id,
+                    track: clip.track,
+                    parameter: clip.target.parameter,
+                    label: clip.target.label.clone(),
+                    start: clip.start,
+                    length: clip.length,
+                    offset: clip.offset,
+                    mode: match clip.mode {
+                        AutomationMode::Envelope => "envelope",
+                        AutomationMode::Lfo => "lfo",
+                    }
+                    .to_string(),
+                    muted: clip.muted,
+                    points: clip
+                        .points
+                        .iter()
+                        .map(|point| AutomationPointData {
+                            tick: point.tick,
+                            value: point.value,
+                            tension: point.tension,
+                            curve: point.curve.name().to_string(),
+                        })
+                        .collect(),
+                })
+                .collect(),
             markers: self
                 .markers
                 .iter()
@@ -947,6 +1207,113 @@ impl Project {
                 .map_err(|error| invalid(error.to_string()))?;
         }
 
+        let mut audio_clips = Vec::new();
+        let mut audio_ids = std::collections::BTreeSet::new();
+        for data in &document.audio_clips {
+            if data.id == 0 || !audio_ids.insert(data.id) {
+                return Err(invalid(format!("audio clip id {} is invalid", data.id)));
+            }
+            if data.track as usize >= document.tracks.len() {
+                return Err(invalid(format!(
+                    "audio clip {} uses unknown track {}",
+                    data.id, data.track
+                )));
+            }
+            if data.start < 0 || data.length < 1 {
+                return Err(invalid(format!(
+                    "audio clip {} has an invalid range",
+                    data.id
+                )));
+            }
+            if !data.gain.is_finite() || !(0.0..=4.0).contains(&data.gain) {
+                return Err(invalid(format!(
+                    "audio clip {} has an invalid gain",
+                    data.id
+                )));
+            }
+            if data.path.trim().is_empty() {
+                return Err(invalid(format!("audio clip {} has an empty path", data.id)));
+            }
+            let source = Arc::new(AudioClip::load(&data.path, document.sample_rate)?);
+            if data.offset_frames >= source.frames() {
+                return Err(invalid(format!(
+                    "audio clip {} offset is outside its source",
+                    data.id
+                )));
+            }
+            audio_clips.push(ProjectAudioClip {
+                id: data.id,
+                track: data.track,
+                start: data.start,
+                length: data.length,
+                offset_frames: data.offset_frames,
+                gain: data.gain,
+                path: PathBuf::from(&data.path),
+                source,
+            });
+        }
+
+        let track_ids: std::collections::BTreeSet<u32> =
+            document.tracks.iter().map(|track| track.id).collect();
+        let mut automations = Vec::new();
+        let mut automation_ids = std::collections::BTreeSet::new();
+        for data in &document.automation {
+            if data.id == 0 || !automation_ids.insert(data.id) {
+                return Err(invalid(format!(
+                    "automation clip id {} is invalid",
+                    data.id
+                )));
+            }
+            if !track_ids.contains(&data.track) {
+                return Err(invalid(format!(
+                    "automation clip {} uses unknown track {}",
+                    data.id, data.track
+                )));
+            }
+            let mode = match data.mode.as_str() {
+                "envelope" => AutomationMode::Envelope,
+                "lfo" => AutomationMode::Lfo,
+                other => {
+                    return Err(invalid(format!(
+                        "automation clip {} has mode {other:?}",
+                        data.id
+                    )))
+                }
+            };
+            let target = AutomationTarget::new(data.parameter, &data.label)
+                .map_err(|error| invalid(error.to_string()))?;
+            let mut clip = AutomationClip::new(
+                data.track,
+                target,
+                data.start,
+                data.length,
+                data.offset,
+                mode,
+            )
+            .map_err(|error| invalid(error.to_string()))?;
+            clip.id = data.id;
+            clip.muted = data.muted;
+            for point in &data.points {
+                let mut automation_point = AutomationPoint::new(point.tick, point.value)
+                    .map_err(|error| invalid(error.to_string()))?;
+                automation_point.tension = point.tension;
+                automation_point.curve = match point.curve.as_str() {
+                    "linear" => CurveMode::Linear,
+                    "hold" => CurveMode::Hold,
+                    "curve" => CurveMode::Curve,
+                    other => {
+                        return Err(invalid(format!(
+                            "automation clip {} has curve {other:?}",
+                            data.id
+                        )))
+                    }
+                };
+                clip.add_point(automation_point)
+                    .map_err(|error| invalid(error.to_string()))?;
+            }
+            automations.push(clip);
+        }
+
         let mut markers = Vec::new();
         for data in &document.markers {
             markers.push(
@@ -981,6 +1348,10 @@ impl Project {
             regions,
             mixer: document.mixer,
             plugins: document.plugins,
+            next_audio_clip_id: audio_ids.iter().copied().max().unwrap_or(0) + 1,
+            next_automation_id: automation_ids.iter().copied().max().unwrap_or(0) + 1,
+            audio_clips,
+            automations,
         })
     }
 
@@ -1027,6 +1398,73 @@ impl Project {
             }
             if clip.track >= self.arrangement.track_count {
                 return Err(invalid(format!("clip uses unknown track {}", clip.track)));
+            }
+        }
+        let mut audio_ids = std::collections::BTreeSet::new();
+        for clip in &self.audio_clips {
+            if clip.id == 0 || !audio_ids.insert(clip.id) {
+                return Err(invalid(format!("audio clip id {} is invalid", clip.id)));
+            }
+            if clip.track as usize >= self.tracks.len() {
+                return Err(invalid(format!(
+                    "audio clip {} uses unknown track {}",
+                    clip.id, clip.track
+                )));
+            }
+            if clip.start < 0 || clip.length < 1 {
+                return Err(invalid(format!(
+                    "audio clip {} has an invalid range",
+                    clip.id
+                )));
+            }
+            if !clip.gain.is_finite() || !(0.0..=4.0).contains(&clip.gain) {
+                return Err(invalid(format!(
+                    "audio clip {} has an invalid gain",
+                    clip.id
+                )));
+            }
+            if clip.offset_frames >= clip.source.frames() {
+                return Err(invalid(format!(
+                    "audio clip {} offset is outside its source",
+                    clip.id
+                )));
+            }
+        }
+        let track_ids: std::collections::BTreeSet<u32> =
+            self.tracks.iter().map(|track| track.id).collect();
+        let mut automation_ids = std::collections::BTreeSet::new();
+        for clip in &self.automations {
+            if clip.id == 0 || !automation_ids.insert(clip.id) {
+                return Err(invalid(format!(
+                    "automation clip id {} is invalid",
+                    clip.id
+                )));
+            }
+            if !track_ids.contains(&clip.track) {
+                return Err(invalid(format!(
+                    "automation clip {} uses unknown track {}",
+                    clip.id, clip.track
+                )));
+            }
+            if clip.start < 0 || clip.length < 1 {
+                return Err(invalid(format!(
+                    "automation clip {} has an invalid range",
+                    clip.id
+                )));
+            }
+            if clip.points.len() < clip.mode.minimum_points() {
+                return Err(invalid(format!(
+                    "automation clip {} has too few points",
+                    clip.id
+                )));
+            }
+            for point in &clip.points {
+                if point.tick < 0 || point.tick >= clip.length || !point.value.is_finite() {
+                    return Err(invalid(format!(
+                        "automation clip {} has an invalid point",
+                        clip.id
+                    )));
+                }
             }
         }
         for marker in &self.markers {
@@ -1178,7 +1616,7 @@ mod tests {
             .unwrap();
         let json = project.to_json().unwrap();
         assert!(json.contains("\"format\": \"rustdaw-project\""));
-        assert!(json.contains("\"version\": 2"));
+        assert!(json.contains("\"version\": 3"));
         let loaded = Project::from_json(&json).unwrap();
 
         assert_eq!(loaded.name(), "demo");
@@ -1248,6 +1686,56 @@ mod tests {
     }
 
     #[test]
+    fn audio_clips_and_automation_round_trip_with_the_project() {
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-project-clip-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = crate::RenderedAudio {
+            sample_rate: 48_000,
+            channels: 1,
+            frames: 4_800,
+            samples: vec![0.5; 4_800],
+        };
+        crate::write_wav(&path, &audio, crate::WavDepth::Float32).unwrap();
+
+        let mut project = project();
+        let id = project.add_audio_clip(1, 0, &path).unwrap();
+        assert_eq!(project.audio_clips().len(), 1);
+        assert_eq!(project.audio_clips()[0].id, id);
+
+        let mut automation = AutomationClip::new(
+            1,
+            AutomationTarget::new(3, "Gain").unwrap(),
+            0,
+            48,
+            0,
+            AutomationMode::Envelope,
+        )
+        .unwrap();
+        automation
+            .add_point(AutomationPoint::new(0, 0.25).unwrap())
+            .unwrap();
+        automation
+            .add_point(AutomationPoint::new(24, 1.0).unwrap())
+            .unwrap();
+        project.add_automation(automation).unwrap();
+
+        let loaded = Project::from_binary(&project.to_binary().unwrap()).unwrap();
+        assert_eq!(loaded.audio_clips().len(), 1);
+        assert_eq!(loaded.audio_clips()[0].source.frames(), 4_800);
+        assert_eq!(loaded.audio_clips()[0].path, path);
+        assert_eq!(loaded.automation_clips().len(), 1);
+        assert!((loaded.automation_value(1, 3, 12) - 0.625).abs() < 1e-9);
+        assert_eq!(loaded.document().unwrap(), project.document().unwrap());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn invalid_mixer_and_plugin_state_is_refused() {
         let mut project = project();
         project.mixer_mut().channels[0].sends[0] = 1.5;
@@ -1301,7 +1789,7 @@ mod tests {
         older.version = 1;
         assert!(Project::from_document(older).is_ok());
         let mut newer = document.clone();
-        newer.version = 3;
+        newer.version = 4;
         assert!(Project::from_document(newer).is_err());
         let mut missing_pattern = document.clone();
         missing_pattern.clips[0].pattern = 99;

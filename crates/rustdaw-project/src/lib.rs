@@ -37,8 +37,8 @@ pub use midi::{
 };
 pub use midi_input::{parse_midi, LiveMidiEvent, LiveMidiKind, MidiInputDevice, MidiPortInfo};
 pub use project::{
-    MasterData, MixerChannelData, MixerData, PluginReferenceData, Project, ProjectDocument,
-    ProjectTrack,
+    AudioClipData, AutomationClipData, AutomationPointData, MasterData, MixerChannelData,
+    MixerData, PluginReferenceData, Project, ProjectAudioClip, ProjectDocument, ProjectTrack,
 };
 pub use rustdaw_sequencer::{Tick, PPQ};
 pub use session::{LiveMidiTake, RecordedMidiEvent};
