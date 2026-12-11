@@ -144,6 +144,7 @@ struct FmVoice {
     key: u8,
     note_id: u64,
     velocity: f32,
+    pitch: f32,
     pan: i8,
     phases: [f32; OPERATORS],
     last: [f32; OPERATORS],
@@ -241,6 +242,7 @@ impl FmSynth {
             key: event.key,
             note_id: event.note_id,
             velocity: f32::from(event.velocity.min(127)) / 127.0,
+            pitch: event.pitch,
             pan: event.pan,
             phases: [0.0; OPERATORS],
             last: [0.0; OPERATORS],
@@ -289,7 +291,7 @@ impl FmSynth {
         for slot in voices.iter_mut().take(MAX_VOICES) {
             let mut dead = false;
             if let Some(voice) = slot.as_mut() {
-                let base = midi_hz(voice.key, 0.0) / sample_rate;
+                let base = midi_hz(voice.key, voice.pitch) / sample_rate;
                 let mut phase_in = [0.0_f32; OPERATORS];
                 let mut operator_out = [0.0_f32; OPERATORS];
                 for index in (0..OPERATORS).rev() {
@@ -439,6 +441,18 @@ mod tests {
     fn ratio_two_doubles_the_pitch() {
         let mut synth = carrier_synth(2.0);
         synth.note(&note(NoteEventKind::On, 69, 1), 0);
+        let mut block = AudioBlock::new(1, 24_000).unwrap();
+        synth.render(&mut block).unwrap();
+        let crossings = rising_crossings(block.channel(0));
+        assert!((crossings as i32 - 440).abs() <= 2, "crossings {crossings}");
+    }
+
+    #[test]
+    fn note_pitch_offsets_the_carrier() {
+        let mut synth = carrier_synth(1.0);
+        let mut event = note(NoteEventKind::On, 69, 1);
+        event.pitch = 1_200.0;
+        synth.note(&event, 0);
         let mut block = AudioBlock::new(1, 24_000).unwrap();
         synth.render(&mut block).unwrap();
         let crossings = rising_crossings(block.channel(0));

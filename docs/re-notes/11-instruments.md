@@ -19,7 +19,7 @@ below separate what the binary confirms from what the model assumes.
 | Subtractive synth | `TTS404` 256 B / 0 slots, unit `TS404`; `TMixVoice404` 688 B / 17 slots; oscillator, filter, FM/RM, LFO and envelope controls at 0xB55Fxx | `synth.rs` | control set confirmed; DSP open |
 | Sampler | `TWAVSample` 376 B / 3, `TChanWAVSample` 1176 B / 3; `TChannelSample` 208 B, loop points 200 B, pool 128 B; panel and zone controls at 0x84Dxxx and 0x86Cxxx | `sampler.rs` | classes and zone controls confirmed; decode and resampler kernels open |
 | Drum machine | `TStepSeqForm` 2704 B / 129, `TSSGrid` 8992 B / 59, `TChannelSelIndicator` 960 B / 59; pad, kit, loop and shuffle controls | `drums.rs` | form fields and kit strings confirmed; pad record and FX open |
-| FM synth | `OP 1`..`OP 6`, `OPERATOR [1..6]`, `MOD MATRIX`, carrier and modulator strings; `TMixVoiceGenPlug` 688 B / 17 | `fm.rs` | six-operator architecture confirmed; matrix entries and DSP open |
+| FM synth | `OP 1`..`OP 6`, `OPERATOR [1..6]`, `MOD MATRIX`, carrier and modulator strings; `TMixVoiceGenPlug` 688 B / 17 | `fm.rs` | six-operator parameter surface confirmed; matrix entries and DSP open |
 
 ## 1. Shared generator architecture
 
@@ -249,7 +249,7 @@ adds the multisample zone fields:
 |-----|---------|-------------|
 | 0x84DB53 | `MIDILowNoteSelect` | Zone key low |
 | 0x84DBA3 | `MIDIHighNoteSelect` | Zone key high |
-| 0x84DBCE | `ZoneKeySteps` | Key zone root |
+| 0x84DBCE | `ZoneKeySteps` | Key zone step control |
 | 0x84DC16 | `ZoneVelocitySteps` | Velocity zone steps |
 | 0x84DBF3 | `ZoneOffset` | Zone offset |
 | 0x84DD5C | `EnableLoopingBox` | `Sample::loops` |
@@ -304,6 +304,8 @@ kernels are **open**.
 - An octave up doubles the rate and skips every other frame.
 - A loop repeats the loop range.
 - Key and velocity zones select the right layer, and a miss is silent.
+- Two group-0 layers stack in one voice group.
+- A loop that starts above zero wraps inside the range.
 - Round-robin alternates two variants in one group.
 - Declick fades in, releases and frees the voice.
 - An invalid loop, unknown sample and bad group are rejected.
@@ -312,9 +314,9 @@ kernels are **open**.
 
 ### Evidence
 
-The reference drum machine is the step-sequencer channel view, not a separate
-generator class. The grid is `TSSGrid` (class ref 0xECA640, 8992 B, 59 slots,
-unit `Patterns`). Its editor is `TStepSeqForm` (class ref 0xC2D518, 2704 B,
+The 3,504-class map has no pad-instrument class. The drum workflow is the
+step-sequencer channel view: the grid is `TSSGrid` (class ref 0xECA640,
+8992 B, 59 slots, unit `Patterns`). Its editor is `TStepSeqForm` (class ref 0xC2D518, 2704 B,
 129 slots, unit `StepSeq`), and the channel indicator is
 `TChannelSelIndicator` (class ref 0xC2D218, 960 B, 59 slots, unit `StepSeq`).
 
@@ -478,6 +480,7 @@ The exact six-operator matrix and the saturation path are **open**. The
 
 - Every algorithm is a valid lower-index DAG with a non-empty carrier list.
 - A carrier at ratio 1 plays A4 at 440 Hz.
+- A note pitch offset of +1200 cents doubles the carrier pitch.
 - Ratio 2 doubles the crossing count.
 - A modulating operator changes the waveform.
 - Note-off runs the release and frees the voice.
@@ -489,7 +492,7 @@ The exact six-operator matrix and the saturation path are **open**. The
 | Reference part | Rust type |
 |----------------|-----------|
 | `TChanPlugin` / `TChannel` | Not modeled; the engine `Instrument` boundary is the host |
-| `TEnvEditor` / `TMEnvelope` / `TMLFO` | `Adsr`, `AdsrState`, `Waveform` |
+| `TMEnvEditor` / `TMEnvelope` / `TMLFO` | `Adsr`, `AdsrState`, `Waveform` |
 | `TTS404` / `TMixVoice404` | `SubSynth`, `SynthParams` |
 | `TWAVSample` / `TChanWAVSample` / loop points | `Sample`, `SamplerLayer`, `Sampler` |
 | `TStepSeqForm` / `TSSGrid` / `TDrumStretcher` | `DrumMachine`, `DrumPad` |

@@ -360,12 +360,24 @@ impl Sampler {
 
     fn note_on(&mut self, event: &NoteEvent) {
         let velocity = event.velocity.min(127);
-        let mut groups = [0u8; MAX_LAYER_MATCH];
-        let mut group_count = 0;
+        let mut selected = [0usize; MAX_LAYER_MATCH];
+        let mut selected_count = 0;
         {
             let layers = &self.layers;
+            for (index, layer) in layers.iter().enumerate() {
+                if layer.group == 0
+                    && layer.matches(event.key, velocity)
+                    && selected_count < MAX_LAYER_MATCH
+                {
+                    selected[selected_count] = index;
+                    selected_count += 1;
+                }
+            }
+            let mut groups = [0u8; MAX_LAYER_MATCH];
+            let mut group_count = 0;
             for layer in layers {
-                if layer.matches(event.key, velocity)
+                if layer.group != 0
+                    && layer.matches(event.key, velocity)
                     && !groups[..group_count].contains(&layer.group)
                     && group_count < MAX_LAYER_MATCH
                 {
@@ -373,11 +385,6 @@ impl Sampler {
                     group_count += 1;
                 }
             }
-        }
-        let mut selected = [0usize; MAX_LAYER_MATCH];
-        let mut selected_count = 0;
-        {
-            let layers = &self.layers;
             for group in &groups[..group_count] {
                 let total = layers
                     .iter()
@@ -398,8 +405,10 @@ impl Sampler {
                     .nth(pick)
                     .map(|(index, _)| index);
                 if let Some(index) = index {
-                    selected[selected_count] = index;
-                    selected_count += 1;
+                    if selected_count < MAX_LAYER_MATCH {
+                        selected[selected_count] = index;
+                        selected_count += 1;
+                    }
                 }
             }
         }
@@ -605,6 +614,38 @@ mod tests {
         high_layer.vel_low = 100;
         sampler.add_layer(high_layer).unwrap();
         sampler
+    }
+
+    #[test]
+    fn group_zero_layers_stack() {
+        let mut sampler = Sampler::new(48_000).unwrap();
+        sampler.set_declick(0.0, 0.0).unwrap();
+        let first = sampler
+            .add_sample(Sample::new(vec![0.1; 4], 48_000, 60).unwrap())
+            .unwrap();
+        let second = sampler
+            .add_sample(Sample::new(vec![0.2; 4], 48_000, 60).unwrap())
+            .unwrap();
+        sampler.add_layer(SamplerLayer::new(first)).unwrap();
+        sampler.add_layer(SamplerLayer::new(second)).unwrap();
+        sampler.note(&note(NoteEventKind::On, 60, 127, 1), 0);
+        let mut block = AudioBlock::new(1, 1).unwrap();
+        sampler.render(&mut block).unwrap();
+        assert!((block.channel(0)[0] - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn loop_start_above_zero_wraps_inside_the_range() {
+        let mut sampler = Sampler::new(48_000).unwrap();
+        sampler.set_declick(0.0, 0.0).unwrap();
+        let mut source = Sample::new(vec![0.0, 0.0, 1.0, -1.0], 48_000, 60).unwrap();
+        source.set_loop(2, 4).unwrap();
+        let index = sampler.add_sample(source).unwrap();
+        sampler.add_layer(SamplerLayer::new(index)).unwrap();
+        sampler.note(&note(NoteEventKind::On, 60, 127, 1), 0);
+        let mut block = AudioBlock::new(1, 6).unwrap();
+        sampler.render(&mut block).unwrap();
+        assert_eq!(block.channel(0), &[0.0, 0.0, 1.0, -1.0, 1.0, -1.0]);
     }
 
     #[test]
