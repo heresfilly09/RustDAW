@@ -76,7 +76,7 @@
         },
         {
           "name": "Sample-accurate scheduling",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Multi-threaded rendering",
