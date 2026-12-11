@@ -304,7 +304,8 @@
         },
         {
           "name": "Punch in/out",
-          "status": "not_started"
+          "status": "done",
+          "progress": "sample-accurate"
         },
         {
           "name": "Loop recording + comping",

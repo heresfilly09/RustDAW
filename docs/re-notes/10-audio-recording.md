@@ -9,7 +9,7 @@ evidence labels. The Rust crate is `crates/rustdaw-record`.
 |-----------|--------------------|-------------|------------|
 | Input monitoring | `TWAVMonitor` 112 B / 0 slots, unit `DSP_Monitor`; four external-input monitor menu entries; input level, volume and stereo separation strings | `monitor.rs` | class name, size and mode names confirmed; mode semantics candidate |
 | Multi-track recording | `TAudioRecorder` 248 B / 4 slots, `TAudioRecorderTake` 200 B, `TRecChannel` 56 B / 10 slots with three subclasses; take buffer growth at `0x40000` samples; take name `%s (Take %d)` | `recorder.rs` | class sizes, take buffer fields and growth step confirmed; take header and file policy candidate |
-| Punch in/out | `PunchIn`, `PunchOut`, `EEMarkerPunchRecMenu`; punch marker command strings and "Background punches" | `punch.rs` | names confirmed; marker record link candidate |
+| Punch in/out | `PunchIn`, `PunchOut`, `EEMarkerPunchRecMenu`; punch marker command strings and "Background punches" | `punch.rs` | names confirmed; marker record link candidate; model sample-accurate |
 | Loop recording + comping | `TMidiLoopRecorder` 120 B (MIDI precedent), `TAudioRecorder` take list, "Group loop recorded takes", "Ignore silent takes", "Nothing to undo as nothing was recorded during that loop." | `looprec.rs` | loop and take-group names confirmed; audio comp record open |
 
 ## 0. Class and string map
@@ -280,3 +280,47 @@ recording`, `Recording starts playback`, `Countdown before recording` and
 `0x40000` growth and the `frames + 0x40000` step, track level and mute,
 silent-take removal, bad recorder state, continued take numbering, disk paths
 and the four depth branches.
+
+## 3. Punch in/out
+
+### 3.1 Evidence
+
+- The class map has **no** punch class. `grep` of the 3,504 RTTI classes finds
+  no `TPunch*`, and the `Mixer.Recording` unit has only `TAudioRecorder` and
+  `TAudioRecorderTake`. Punch is therefore not a recorder object.
+- The marker menu owns punch commands: `EEMarkerPunchRecMenu` (RVA
+  0xD67571) and `EEMarkerPunchRecMenuClick` (RVA 0xD6D3CE). The playlist marker layer has
+  `TUndoEvent_PLMarker` 48 B / 3 slots and `TAddMarkerSettingsForm` 2000 B /
+  110 slots from `09-playlist.md`. This makes the playlist marker range the
+  **candidate** store for the punch points.
+- The status strings `PunchIn`, `PunchOut` and `Punches` sit together at RVA
+  0x107A76D, followed by `No punches` at 0x1076CB4. `Background punches` at
+  0x10671A1 and `&Enable recording markers` show that marker rendering and
+  recording markers are separate options.
+- `PUNCHER` and `Recording has stopped.` are **confirmed** UI strings.
+
+### 3.2 Model
+
+- `PunchRange` is a half-open sample range `in..out`. The in point must be at
+  or after zero and strictly before the out point.
+- `PunchRecorder` wraps a `Recorder`. With punch disabled it passes a running
+  take straight through and never starts a take. With punch enabled it starts
+  a take when the transport crosses the in point and stops at the out point.
+- The start and stop are sample-accurate inside a block. The wrapper builds a
+  sub-block for the frames inside `in..out` and appends only those frames. A
+  single block can open and close a take when it contains both points.
+- `PunchAction` reports whether the block crossed the in point, the out point
+  or both.
+
+### 3.3 Limits
+
+The punch marker record is **open**: the reference stores punch points in the
+playlist marker layer, but the marker flag or field that marks a punch is not
+read. Punch UI, background rendering and recording-marker display are not
+implemented; the Rust model exposes the range and the sample-accurate switch.
+
+### 3.4 Tests
+
+`cargo test -p rustdaw-record` covers a range inside one block, a punch-in in
+the middle of a block, a punch-out on a later block, punch-off passthrough,
+manual recording with punch off, and rejected ranges.

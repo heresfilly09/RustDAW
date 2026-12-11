@@ -362,6 +362,11 @@ impl Recorder {
         self.options = options;
     }
 
+    /// True while takes are open.
+    pub fn recording(&self) -> bool {
+        self.state() == RecorderState::Recording
+    }
+
     /// Current state.
     pub fn state(&self) -> RecorderState {
         if self.takes.iter().any(|take| take.end_sample.is_none()) {

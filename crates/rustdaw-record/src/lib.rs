@@ -20,9 +20,11 @@
 //! See `docs/re-notes/10-audio-recording.md`.
 
 pub mod monitor;
+pub mod punch;
 pub mod recorder;
 
 pub use monitor::{MonitorBus, MonitorInput, MonitorMode};
+pub use punch::{PunchAction, PunchRange, PunchRecorder};
 pub use recorder::{
     ArmedTrack, BitDepth, RecordFormat, RecordOptions, Recorder, RecorderState, Take, SILENCE_PEAK,
     TAKE_GROWTH, TAKE_INITIAL_CAPACITY, TAKE_PATH_LIMIT,
@@ -67,6 +69,15 @@ pub enum RecordError {
     NotRecording,
     /// Recording is already active.
     AlreadyRecording,
+    /// A sample window is outside its block.
+    WindowOutsideBlock {
+        /// Window offset.
+        offset: usize,
+        /// Window frames.
+        frames: usize,
+        /// Block frames.
+        block_frames: usize,
+    },
     /// A take id is not in the recorder.
     UnknownTake(u64),
     /// A take buffer cannot grow past the addressable size.
@@ -111,6 +122,14 @@ impl fmt::Display for RecordError {
             Self::NotArmed(track) => write!(f, "track {track} is not armed"),
             Self::NotRecording => f.write_str("recording is not active"),
             Self::AlreadyRecording => f.write_str("recording is already active"),
+            Self::WindowOutsideBlock {
+                offset,
+                frames,
+                block_frames,
+            } => write!(
+                f,
+                "window {offset}+{frames} is outside a block of {block_frames} frames"
+            ),
             Self::UnknownTake(id) => write!(f, "unknown take {id}"),
             Self::BufferTooLarge(samples) => write!(f, "take buffer too large: {samples} samples"),
             Self::Engine(error) => write!(f, "audio buffer error: {error}"),
