@@ -71,6 +71,34 @@ impl TempoMap {
         ms_per_tick(self.bpm_at(tick))
     }
 
+    /// Tick position for a time in milliseconds. The inverse of
+    /// `ticks_to_ms`; a time before zero maps to tick zero.
+    pub fn tick_at_ms(&self, ms: f64) -> f64 {
+        if !ms.is_finite() || ms <= 0.0 {
+            return 0.0;
+        }
+        let mut cursor: Tick = 0;
+        let mut elapsed = 0.0;
+        let mut bpm = self.points[0].bpm;
+        for point in &self.points {
+            if point.tick > cursor {
+                let segment = (point.tick - cursor) as f64 * ms_per_tick(bpm);
+                if elapsed + segment >= ms {
+                    return cursor as f64 + (ms - elapsed) / ms_per_tick(bpm);
+                }
+                elapsed += segment;
+                cursor = point.tick;
+            }
+            bpm = point.bpm;
+        }
+        cursor as f64 + (ms - elapsed) / ms_per_tick(bpm)
+    }
+
+    /// Whole tick at a time in milliseconds, rounded down.
+    pub fn tick_at_ms_floor(&self, ms: f64) -> Tick {
+        self.tick_at_ms(ms).floor() as Tick
+    }
+
     /// Milliseconds from tick zero to a tick.
     pub fn ticks_to_ms(&self, tick: Tick) -> f64 {
         if tick <= 0 {
@@ -152,6 +180,26 @@ mod tests {
         assert!(TempoMap::new(f64::NAN).is_err());
         let mut map = TempoMap::new(120.0).unwrap();
         assert!(map.add(0, -1.0).is_err());
+    }
+
+    #[test]
+    fn milliseconds_map_back_to_ticks() {
+        let map = TempoMap::new(120.0).unwrap();
+        assert_eq!(map.tick_at_ms(0.0), 0.0);
+        assert_eq!(map.tick_at_ms(-10.0), 0.0);
+        assert!((map.tick_at_ms(500.0) - 96.0).abs() < 1e-9);
+        assert!((map.tick_at_ms(250.0) - 48.0).abs() < 1e-9);
+        assert_eq!(map.tick_at_ms_floor(260.0), 49);
+    }
+
+    #[test]
+    fn the_inverse_follows_tempo_changes() {
+        let mut map = TempoMap::new(120.0).unwrap();
+        map.add(96, 60.0).unwrap();
+        assert!((map.tick_at_ms(500.0) - 96.0).abs() < 1e-9);
+        assert!((map.tick_at_ms(1_500.0) - 192.0).abs() < 1e-9);
+        assert!((map.tick_at_ms(1_000.0) - 144.0).abs() < 1e-9);
+        assert!((map.tick_at_ms(map.ticks_to_ms(240)) - 240.0).abs() < 1e-9);
     }
 
     #[test]

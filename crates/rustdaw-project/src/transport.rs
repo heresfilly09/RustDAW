@@ -206,6 +206,25 @@ impl Transport {
         self.tempo.ticks_to_ms(tick)
     }
 
+    /// Sample position of a tick at the current sample rate.
+    pub fn sample_at_tick(&self, tick: Tick) -> u64 {
+        if tick <= 0 {
+            return 0;
+        }
+        (self.tempo.ticks_to_ms(tick) * f64::from(self.sample_rate) / 1_000.0).round() as u64
+    }
+
+    /// Fractional tick at a sample position.
+    pub fn tick_at_sample(&self, sample: u64) -> f64 {
+        let ms = sample as f64 * 1_000.0 / f64::from(self.sample_rate);
+        self.tempo.tick_at_ms(ms)
+    }
+
+    /// Whole tick at a sample position, rounded down.
+    pub fn tick_at_sample_floor(&self, sample: u64) -> Tick {
+        self.tick_at_sample(sample).floor() as Tick
+    }
+
     /// The tempo map.
     pub const fn tempo(&self) -> &TempoMap {
         &self.tempo
@@ -372,6 +391,31 @@ mod tests {
         let mut transport = transport();
         assert!(transport.set_position(-1).is_err());
         assert!(transport.set_tempo(0.0).is_err());
+    }
+
+    #[test]
+    fn ticks_milliseconds_and_samples_map_both_ways() {
+        let transport = transport();
+        assert_eq!(transport.sample_at_tick(0), 0);
+        assert_eq!(transport.sample_at_tick(96), 24_000);
+        assert_eq!(transport.sample_at_tick(48), 12_000);
+        assert!((transport.tick_at_sample(24_000) - 96.0).abs() < 1e-9);
+        assert_eq!(transport.tick_at_sample_floor(24_100), 96);
+        assert_eq!(transport.ms_at_tick(96), 500.0);
+    }
+
+    #[test]
+    fn a_time_signature_change_reaches_the_transport() {
+        let mut transport = transport();
+        transport.set_time_signature(384, 3, 4).unwrap();
+        assert_eq!(transport.bar_ticks_at(0), 384);
+        assert_eq!(transport.bar_ticks_at(384), 288);
+        transport.set_position(384).unwrap();
+        assert_eq!(transport.bar_beat().unwrap(), (1, 0));
+        transport.set_position(480).unwrap();
+        assert_eq!(transport.bar_beat().unwrap(), (1, 1));
+        assert!(transport.set_time_signature(0, 5, 3).is_err());
+        assert!(transport.set_time_signature(-1, 4, 4).is_err());
     }
 
     #[test]

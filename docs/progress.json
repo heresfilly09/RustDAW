@@ -400,7 +400,8 @@
         },
         {
           "name": "Tempo / time sig",
-          "status": "not_started"
+          "status": "done",
+          "progress": "tempo map + signatures"
         },
         {
           "name": "Metronome",
