@@ -1593,3 +1593,14 @@ explicit input and output ports, an optional signed gain per connection, and a
 sum at each output. Invalid ports, gains, port counts and shapes are rejected
 before an output block is cleared. Tests cover split, sum, gain, disconnect and
 clear.
+
+## 11. Master bus
+
+`TAudioMixer` is 64 bytes with 7 slots and class ref `0x155978`; `TMixerIntf`
+and `TMixerImplementation` are the interface and implementation shells. The
+master path ends in the lookahead limiter (`DSP_Lookahead`, safety literal
+`0.2 dB limiter safety`, RVA `0x01063581`). `MasterBus` sums every input into
+one fixed block, applies the output gain, then runs the existing
+`rustdaw_effects::Limiter`. Bypass removes its 96-sample latency. Tests cover
+summing before gain, the ceiling under a loud sum, bypass, latency and shape
+checks before the output is cleared.

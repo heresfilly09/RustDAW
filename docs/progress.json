@@ -167,7 +167,8 @@
         },
         {
           "name": "Master bus + limiter",
-          "status": "not_started"
+          "status": "done",
+          "progress": "sum + output gain + limiter"
         },
         {
           "name": "Metering",

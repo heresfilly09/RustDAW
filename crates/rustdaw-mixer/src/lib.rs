@@ -13,6 +13,7 @@ pub mod chan_sample;
 pub mod channel;
 pub mod inserts;
 pub mod layout;
+pub mod master;
 pub mod matrix;
 pub mod records;
 pub mod resampler;
@@ -41,6 +42,7 @@ pub use layout::{
     SIZE_TMIXVOICE, SIZE_TMIXVOICE_AUDIOCLIP, SIZE_TMIXVOICE_AUTOMATIONCLIP,
     SIZE_TMIXVOICE_GENPLUG, SIZE_TMIXVOICE_HYBRID, SLOT_COUNT,
 };
+pub use master::{MasterBus, MasterError};
 pub use matrix::{Connection, RoutingError, RoutingMatrix};
 pub use records::{RouteRecord, SendRecord, SendSource, ROUTE_RECORD_SIZE, SEND_RECORD_COUNT};
 pub use resampler::{apply_resampler_defaults, ResamplerClass, RESAMPLER_CLASS};
