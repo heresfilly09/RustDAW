@@ -29,7 +29,7 @@ pub enum Grid {
     ThirtySecond,
     /// One third of a beat.
     TripletEighth,
-    /// One third of a sixteenth.
+    /// One third of an eighth, a sixteenth-note triplet.
     TripletSixteenth,
     /// Any positive tick count.
     Custom(Tick),

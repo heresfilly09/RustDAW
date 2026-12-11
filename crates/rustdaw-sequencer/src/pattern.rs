@@ -214,7 +214,7 @@ impl Clip {
 }
 
 /// One note resolved from a clip into the timeline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlayEvent {
     /// Absolute start tick.
     pub tick: Tick,
@@ -222,8 +222,16 @@ pub struct PlayEvent {
     pub key: u8,
     /// Attack velocity.
     pub velocity: u8,
-    /// Played length, trimmed at the clip end.
+    /// Played length, trimmed at the clip and pattern ends.
     pub length: Tick,
+    /// Pan -64..=64.
+    pub pan: i8,
+    /// Pitch offset in cents.
+    pub pitch: f32,
+    /// Slide flag.
+    pub slide: bool,
+    /// Portamento flag.
+    pub porta: bool,
     /// Track index.
     pub track: u32,
     /// Source pattern id.
@@ -294,7 +302,8 @@ impl Arrangement {
     }
 
     /// Resolve every note that starts in `from..to`. A clip trims the pattern
-    /// content at its own end; the content is not looped.
+    /// content at its own end, the pattern length trims it too, and the
+    /// content is not looped.
     pub fn events(
         &self,
         bank: &PatternBank,
@@ -314,6 +323,9 @@ impl Arrangement {
                 .ok_or(SequencerError::UnknownPattern(clip.pattern))?;
             let clip_end = clip.end();
             for note in pattern.notes.iter() {
+                if note.start >= pattern.length {
+                    continue;
+                }
                 let tick = clip.start - clip.offset + note.start;
                 if tick < clip.start || tick >= clip_end {
                     continue;
@@ -321,11 +333,16 @@ impl Arrangement {
                 if tick < from || tick >= to {
                     continue;
                 }
+                let note_end = note.end().min(pattern.length);
                 out.push(PlayEvent {
                     tick,
                     key: note.key,
                     velocity: note.velocity,
-                    length: note.length.min(clip_end - tick).max(1),
+                    length: (note_end - note.start).min(clip_end - tick).max(1),
+                    pan: note.pan,
+                    pitch: note.pitch,
+                    slide: note.slide,
+                    porta: note.porta,
                     track: clip.track,
                     pattern: clip.pattern,
                 });
@@ -457,6 +474,25 @@ mod tests {
             arrangement.events(&bank, -1, 10),
             Err(SequencerError::InvalidTick(-1))
         );
+    }
+
+    #[test]
+    fn a_shortened_pattern_trims_its_notes() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 4).unwrap();
+        let pattern = bank.get_mut(id).unwrap();
+        pattern.notes.add(Note::new(60, 0, 500).unwrap()).unwrap();
+        pattern.notes.add(Note::new(64, 400, 24).unwrap()).unwrap();
+        pattern.set_bars(1).unwrap();
+
+        let mut arrangement = Arrangement::new(1).unwrap();
+        arrangement
+            .add_clip(Clip::new(id, 0, 0, 4 * BAR_TICKS, 0).unwrap())
+            .unwrap();
+        let events = arrangement.events(&bank, 0, 4 * BAR_TICKS).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].key, 60);
+        assert_eq!(events[0].length, BAR_TICKS);
     }
 
     #[test]

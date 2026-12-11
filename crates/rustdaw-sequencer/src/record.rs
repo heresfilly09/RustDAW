@@ -168,7 +168,7 @@ impl MidiRecorder {
             return Err(SequencerError::InvalidTick(tick));
         }
         let close_at = match self.loop_range {
-            Some((_, end)) => end,
+            Some((_, end)) => tick.min(end),
             None => tick,
         };
         let open = std::mem::take(&mut self.open);
@@ -395,6 +395,17 @@ mod tests {
         assert_eq!(take[1].key, 64);
         assert_eq!(take[1].start, 90);
         assert_eq!(take[1].length, 6);
+    }
+
+    #[test]
+    fn stopping_before_the_loop_end_keeps_open_notes_short() {
+        let mut recorder = MidiRecorder::new();
+        recorder.set_loop(Some((0, 96))).unwrap();
+        recorder.start();
+        recorder.note_on(40, 60, 100).unwrap();
+        let take = recorder.stop(48).unwrap();
+        assert_eq!(take[0].start, 40);
+        assert_eq!(take[0].length, 8);
     }
 
     #[test]

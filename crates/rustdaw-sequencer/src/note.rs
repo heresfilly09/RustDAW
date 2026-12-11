@@ -30,7 +30,8 @@ pub struct Note {
     pub pitch: f32,
     /// Note color index.
     pub color: u8,
-    /// True when the note is selected.
+    /// Mirrors the reference note property. `NoteEditor` keeps its own index
+    /// selection, so this flag is for display and storage.
     pub selected: bool,
     /// True when the note slides to the next note.
     pub slide: bool,
@@ -161,7 +162,10 @@ impl NoteSet {
             if note.length < 1 {
                 return Err(SequencerError::InvalidLength(note.length));
             }
-            return Err(SequencerError::InvalidVelocity(note.velocity));
+            if note.velocity > 127 {
+                return Err(SequencerError::InvalidVelocity(note.velocity));
+            }
+            return Err(SequencerError::InvalidNote);
         }
         let index = self
             .notes
@@ -239,6 +243,15 @@ mod tests {
         assert!(!is_black_key(60));
         assert!(!is_black_key(64));
         assert_eq!(KEY_COUNT, 128);
+    }
+
+    #[test]
+    fn add_refuses_an_out_of_range_pan() {
+        let mut set = NoteSet::new();
+        let mut note = Note::new(60, 0, 12).unwrap();
+        note.pan = 100;
+        assert_eq!(set.add(note), Err(SequencerError::InvalidNote));
+        assert!(set.is_empty());
     }
 
     #[test]

@@ -255,21 +255,27 @@ impl NoteEditor {
     }
 
     /// Move every selected note by ticks and keys. The start cannot go below
-    /// zero and the key is clamped to 0..=127. A snapped move lands on the
-    /// grid. The set is sorted again and the selection is cleared.
+    /// zero and the key is clamped to 0..=127. A snapped move uses the first
+    /// selected note as its anchor, so the selection keeps its internal
+    /// timing. The set is sorted again and the selection is cleared.
     pub fn move_selected(&mut self, dtick: Tick, dkey: i32) -> usize {
         let indexes: Vec<usize> = self.selection.iter().copied().collect();
+        let anchor = indexes
+            .first()
+            .and_then(|index| self.notes.get(*index))
+            .map(|note| note.start);
+        let delta = match anchor {
+            Some(anchor) if self.snap => {
+                snap_tick((anchor + dtick).max(0), self.grid).max(0) - anchor
+            }
+            _ => dtick,
+        };
         let mut moved = 0;
         for index in indexes {
             let Some(note) = self.notes.get(index) else {
                 continue;
             };
-            let start = (note.start + dtick).max(0);
-            let start = if self.snap {
-                snap_tick(start, self.grid).max(0)
-            } else {
-                start
-            };
+            let start = (note.start + delta).max(0);
             let key = clamp_key(i32::from(note.key) + dkey);
             if (note.start, note.key) == (start, key) {
                 continue;
@@ -520,6 +526,17 @@ mod tests {
         editor.select_all();
         editor.move_selected(5, 0);
         assert_eq!(editor.notes().notes()[0].start, 5);
+    }
+
+    #[test]
+    fn snapped_move_keeps_relative_timing() {
+        let mut editor = NoteEditor::new();
+        editor.add_note(Note::new(60, 10, 12).unwrap()).unwrap();
+        editor.add_note(Note::new(64, 34, 12).unwrap()).unwrap();
+        editor.select_all();
+        assert_eq!(editor.move_selected(7, 0), 2);
+        assert_eq!(editor.notes().notes()[0].start, 24);
+        assert_eq!(editor.notes().notes()[1].start, 48);
     }
 
     #[test]

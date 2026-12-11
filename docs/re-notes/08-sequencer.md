@@ -35,8 +35,8 @@ at `0xEC6100` (`TTempoMap` slot 1) recovers the record shape:
 | `+0x28` | f64 | second current value; role candidate |
 | `+0x30` | pointer | record array |
 | `+0x38` | i32 | record count |
-| `+0x40` | i32 | last position |
-| `+0x48` | pointer | observer object |
+| `+0x40` | i32 | last position; role candidate |
+| `+0x48` | pointer | observer object; role candidate |
 
 Every record is **44 bytes** (`imul rcx, rcx, 0xb` then `lea [rax + rcx*4]`):
 
@@ -112,7 +112,8 @@ The Rust model is a wire codec plus a clock receiver:
 - `MidiMessage` covers channel voice messages, SysEx, clock, start, continue,
   stop, song position, active sensing, reset and markers.
 - `MidiEncoder` writes bytes and keeps one running status. A channel status is
-  written only when it changes. A system message clears the running status.
+  written only when it changes. A System Common message clears the running
+  status; a System Real-Time message does not.
 - `MidiDecoder` is a streaming parser. It keeps the running status across
   messages, buffers partial messages, handles SysEx, and lets real-time bytes
   pass through the middle of a SysEx block.
@@ -267,7 +268,8 @@ So quantization has four scopes and three controls that shape the result:
 | note duration | snap the length to the grid |
 | automation | snap automation points |
 
-`Sensitivity` is the strength. At 0 the note does not move; at 1 it lands on
+The automation scope is confirmed in the menu but is not implemented; the
+crate quantizes notes only. `Sensitivity` is the strength. At 0 the note does not move; at 1 it lands on
 the grid; in between it moves part of the way. `Time` is the grid resolution.
 `Duration` is the duration grid. `Groove` is a per-cell offset template.
 `Levels` is a set of presets, not a continuous value. The exact formulas are
@@ -297,7 +299,6 @@ The pattern layer is large and mostly data:
 | `TPatternObserver` | 24 | 0 | `Patterns` |
 | `TUndoEvent_PatternData` | 64 | 3 | `Undo2` |
 | `TPLClipPropForm` | 2400 | 115 | `PLClipProp` |
-| `TPLArrangement` | 138400 | 0 | `NewPlayList` |
 
 Pattern strings name the operations: get, set and increment pattern length;
 find the first or next empty pattern; pattern seed, pattern id and pattern
@@ -373,8 +374,8 @@ The Rust model:
 - The recorder can hold a quantize setting. It applies it when the take ends.
 - A loop range wraps a late event into the loop and clamps a note end at the
   loop end. Each stop pushes one take, so a loop pass is one entry in `takes`.
-- The caller passes pattern-local ticks. The reference records song ticks and
-  converts; that conversion point is open.
+- The caller passes pattern-local ticks. Where the reference converts song
+  ticks to pattern ticks is open.
 
 ## 10. Rust tests
 
@@ -411,9 +412,11 @@ The Rust model:
    The reference stores them in the 1672-byte panel; no constant is read.
 5. The quantize strength curve and the groove file format. The controls are
    confirmed; the math is not.
-6. The clip data layout inside the 138400-byte arrangement object.
-7. Whether a clip loops its pattern or only trims it. The Rust model trims.
-8. Where pattern-local ticks become song ticks during recording.
+6. The automation quantize scope. The menu is confirmed, but the crate has no
+   automation quantize path yet.
+7. The clip data layout inside the 138400-byte arrangement object.
+8. Whether a clip loops its pattern or only trims it. The Rust model trims.
+9. Where pattern-local ticks become song ticks during recording.
 
 ## 12. Verification
 

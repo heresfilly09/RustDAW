@@ -1,6 +1,6 @@
 //! MIDI events, wire encoding, decoding and clock reception.
 //!
-//! The reference keeps one 40-byte `TMidiEvent` base with two slots and five
+//! The reference keeps one 40-byte `TMidiEvent` base with two slots and four
 //! subclasses in `MIDIFileParser` (channel, file, SysEx and marker events).
 //! The base constructor copies a 32-bit field at `+0xC` and 16 bytes at
 //! `+0x10`. `TChannelEvent` adds five bytes at `+0x20..+0x25`. The device
@@ -13,6 +13,9 @@ use crate::{SequencerError, Tick, TICKS_PER_CLOCK};
 
 /// MIDI clock pulses in one song-position unit.
 const CLOCKS_PER_SONG_POSITION: u64 = 6;
+
+/// Largest SysEx block the decoder buffers before it refuses the stream.
+pub const MAX_SYSEX_BYTES: usize = 1 << 20;
 
 /// One MIDI channel voice or system message.
 #[derive(Clone, Debug, PartialEq)]
@@ -392,6 +395,10 @@ impl MidiDecoder {
         }
 
         if let Some(data) = self.sysex.as_mut() {
+            if data.len() >= MAX_SYSEX_BYTES {
+                self.sysex = None;
+                return Err(SequencerError::Midi("SysEx block is too large".into()));
+            }
             data.push(byte);
             return Ok(None);
         }
@@ -687,6 +694,17 @@ mod tests {
         decoder.feed(0xF0).unwrap();
         decoder.feed(1).unwrap();
         assert!(decoder.finish().is_err());
+    }
+
+    #[test]
+    fn a_sysex_block_is_capped() {
+        let mut decoder = MidiDecoder::new();
+        decoder.feed(0xF0).unwrap();
+        for _ in 0..MAX_SYSEX_BYTES {
+            decoder.feed(1).unwrap();
+        }
+        assert!(decoder.feed(1).is_err());
+        assert!(!decoder.in_sysex());
     }
 
     #[test]

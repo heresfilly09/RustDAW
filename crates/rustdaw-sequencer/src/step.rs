@@ -171,7 +171,7 @@ impl StepSequencer {
     /// Change one row gate in percent.
     pub fn set_gate(&mut self, row: usize, gate: u8) -> Result<(), SequencerError> {
         if gate == 0 || gate > 100 {
-            return Err(SequencerError::InvalidVelocity(gate));
+            return Err(SequencerError::InvalidGate(gate));
         }
         let row = self
             .rows
@@ -361,6 +361,7 @@ mod tests {
             grid.set_shuffle(2.0),
             Err(SequencerError::InvalidStrength(2.0))
         );
+        assert_eq!(grid.set_gate(0, 0), Err(SequencerError::InvalidGate(0)));
         grid.set_shuffle(1.0).unwrap();
         assert_eq!(grid.swing_offset(0), 0);
         assert_eq!(grid.swing_offset(1), 8);

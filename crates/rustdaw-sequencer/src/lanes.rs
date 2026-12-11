@@ -125,9 +125,16 @@ impl VelocityLane {
         Ok(())
     }
 
-    /// Write the values back to a note set. Only the shared prefix is used.
+    /// Write the values back to a note set. The lane must still match the note
+    /// count, so a sort or delete cannot shift values onto other notes.
     /// Returns how many notes changed.
-    pub fn apply(&self, notes: &mut NoteSet) -> usize {
+    pub fn apply(&self, notes: &mut NoteSet) -> Result<usize, SequencerError> {
+        if self.values.len() != notes.len() {
+            return Err(SequencerError::LaneMismatch {
+                values: self.values.len(),
+                notes: notes.len(),
+            });
+        }
         let mut changed = 0;
         for (index, velocity) in self.values.iter().enumerate() {
             let Some(note) = notes.get_mut(index) else {
@@ -138,7 +145,7 @@ impl VelocityLane {
                 changed += 1;
             }
         }
-        changed
+        Ok(changed)
     }
 }
 
@@ -202,18 +209,24 @@ mod tests {
         lane.set(1, 127).unwrap();
         assert_eq!(lane.set(2, 10), Err(SequencerError::NoteNotFound(2)));
         assert_eq!(lane.set(0, 200), Err(SequencerError::InvalidVelocity(200)));
-        assert_eq!(lane.apply(&mut notes), 1);
+        assert_eq!(lane.apply(&mut notes).unwrap(), 1);
         assert_eq!(notes.notes()[1].velocity, 127);
-        assert_eq!(lane.apply(&mut notes), 0);
+        assert_eq!(lane.apply(&mut notes).unwrap(), 0);
     }
 
     #[test]
-    fn velocity_lane_ignores_extra_values() {
+    fn velocity_lane_refuses_a_changed_note_count() {
         let mut notes = NoteSet::new();
         notes.add(Note::new(60, 0, 12).unwrap()).unwrap();
         let mut lane = VelocityLane::new();
         lane.capture(&notes);
         lane.values.push(1);
-        assert_eq!(lane.apply(&mut notes), 0);
+        assert_eq!(
+            lane.apply(&mut notes),
+            Err(SequencerError::LaneMismatch {
+                values: 2,
+                notes: 1
+            })
+        );
     }
 }

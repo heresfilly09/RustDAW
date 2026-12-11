@@ -205,12 +205,17 @@
       "name": "Sequencer & Piano Roll",
       "components": [
         {
+          "name": "MIDI event handling",
+          "status": "done"
+        },
+        {
           "name": "MIDI note model",
           "status": "done"
         },
         {
           "name": "Piano roll rendering",
-          "status": "done"
+          "status": "done",
+          "progress": "view model"
         },
         {
           "name": "Note editing",
@@ -230,6 +235,11 @@
         },
         {
           "name": "Step sequencer",
+          "status": "done",
+          "progress": "grid model"
+        },
+        {
+          "name": "MIDI recording",
           "status": "done"
         }
       ]

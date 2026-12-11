@@ -109,6 +109,17 @@ pub enum SequencerError {
     },
     /// A note index is not in the set.
     NoteNotFound(usize),
+    /// A note has a pan or pitch outside its range.
+    InvalidNote,
+    /// A step gate is outside 1..=100 percent.
+    InvalidGate(u8),
+    /// A velocity lane does not match the note count.
+    LaneMismatch {
+        /// Captured values.
+        values: usize,
+        /// Notes in the set.
+        notes: usize,
+    },
     /// A note-off arrived without an open note of that key.
     NoteOffWithoutOn(u8),
     /// Recording is not active.
@@ -143,6 +154,11 @@ impl fmt::Display for SequencerError {
                 write!(f, "clip overlaps on track {track} at tick {tick}")
             }
             Self::NoteNotFound(index) => write!(f, "note index {index} is not in the set"),
+            Self::InvalidNote => f.write_str("note pan or pitch is outside its range"),
+            Self::InvalidGate(gate) => write!(f, "invalid step gate {gate}"),
+            Self::LaneMismatch { values, notes } => {
+                write!(f, "velocity lane has {values} values for {notes} notes")
+            }
             Self::NoteOffWithoutOn(key) => write!(f, "note-off for key {key} without note-on"),
             Self::NotRecording => f.write_str("MIDI recording is not active"),
             Self::Midi(message) => write!(f, "MIDI error: {message}"),
