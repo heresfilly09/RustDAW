@@ -313,16 +313,18 @@ The Rust model keeps the policy and the lifecycle:
   `TimedOut`; `restart` counts up to the limit and then gives `Failed`.
 - Every refusal is `PluginError::Sandbox`.
 
-`sandbox.rs` also has a real child-process path. `SandboxedVst3` starts
-`rustdaw-plugin-worker host <path> <rate> <frames> <channels>`, waits for
-`READY <latency> <tail>`, and sends one planar f32 block over stdin. The worker
-loads the module, runs `Vst3Instance::process_block` and writes the planar
-result to stdout. A load has a 10 s bounded handshake; each block has a
-watchdog timeout (250 ms in the app). A crash or a hang ends only the worker;
-the parent returns `PluginError::Sandbox`, clears the block and keeps the host
-alive. The `--sandbox-effect` app mode uses this path. The round trip is still
-synchronous, so it does not meet a real-time callback budget; a shared-memory
-ring with a worker thread is the next step.
+`async_host.rs` has the real-time child process path. `AsyncSandboxedVst3`
+starts `rustdaw-plugin-worker host <path> <rate> <frames> <channels>`, then
+returns while a worker thread loads the module and waits for `READY <latency>
+<tail>`. The audio callback copies input into a free planar buffer, calls
+`try_send` on a bounded queue, and copies a finished block if one waits. It
+never reads or writes the child pipe. A free buffer or a full queue drops the
+newest block and counts it. The bridge adds one block of latency, reported by
+`latency()` so PDC can align it. A load has a 10 s bound. A block that does not
+answer within the policy timeout (250 ms in the app) gets the child killed and
+returns `PluginError::Sandbox`; the host continues. `--sandbox-effect` uses this
+route. `SandboxedVst3` remains the synchronous reference used by the protocol
+tests.
 
 The message field layout is not recovered from the image; the kind, request and
 payload fields are the host's contract, so they are candidate. The classes,

@@ -219,7 +219,7 @@
         {
           "name": "Sandboxing",
           "status": "done",
-          "progress": "child process + live app mode + timeout"
+          "progress": "async child process + bounded queue + timeout"
         },
         {
           "name": "GUI hosting",

@@ -25,7 +25,9 @@ use rustdaw_instruments::{
     Waveform,
 };
 use rustdaw_mixer::{InsertChain, InsertEffect as Effect, InsertedInstrument};
-use rustdaw_plugins::{SandboxMode, SandboxPolicy, SandboxedVst3, Vst3Instance, Vst3Instrument};
+use rustdaw_plugins::{
+    AsyncSandboxedVst3, SandboxMode, SandboxPolicy, Vst3Instance, Vst3Instrument,
+};
 use rustdaw_project::{LiveMidiKind, MidiInputDevice, PlaybackSession, SessionHandle};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
@@ -375,7 +377,7 @@ fn channel_instrument(
         chain.add(Effect::external(effect))?;
     }
     if let Some(path) = sandbox_effect {
-        let effect = SandboxedVst3::spawn(
+        let effect = AsyncSandboxedVst3::spawn(
             Path::new(path),
             rate,
             config.block_frames,

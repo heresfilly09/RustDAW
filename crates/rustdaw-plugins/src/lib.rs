@@ -12,6 +12,7 @@
 //!
 //! See `docs/re-notes/07-plugin-host.md`.
 
+pub mod async_host;
 pub mod clap;
 pub mod gui;
 pub mod host;
@@ -22,6 +23,7 @@ pub mod scan;
 pub mod state;
 pub mod vst3;
 
+pub use async_host::AsyncSandboxedVst3;
 pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
 pub use gui::{EditorHost, EditorSize, EditorState, PluginEditor};
 pub use host::HostedPlugin;
