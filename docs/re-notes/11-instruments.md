@@ -18,6 +18,7 @@ below separate what the binary confirms from what the model assumes.
 | Shared modulation | `DSP_MEnvelope`: `TCustomMEnvelope` 160 B / 16 slots, `TMEnvelope` 208 B / 16, `TMLFO` 240 B / 16, `TMMap` 200 B / 17, `TArticulator` 56 B / 8; `TMEnvEditor` 5776 B / 92 with `EnvAttWheel`…`EnvRelWheel` and the LFO wheels | `common.rs` | classes and control names confirmed; curve math open |
 | Subtractive synth | `TTS404` 256 B / 0 slots, unit `TS404`; `TMixVoice404` 688 B / 17 slots; oscillator, filter, FM/RM, LFO and envelope controls at 0xB55Fxx | `synth.rs` | control set confirmed; DSP open |
 | Sampler | `TWAVSample` 376 B / 3, `TChanWAVSample` 1176 B / 3; `TChannelSample` 208 B, loop points 200 B, pool 128 B; panel and zone controls at 0x84Dxxx and 0x86Cxxx | `sampler.rs` | classes and zone controls confirmed; decode and resampler kernels open |
+| Drum machine | `TStepSeqForm` 2704 B / 129, `TSSGrid` 8992 B / 59, `TChannelSelIndicator` 960 B / 59; pad, kit, loop and shuffle controls | `drums.rs` | form fields and kit strings confirmed; pad record and FX open |
 
 ## 1. Shared generator architecture
 
@@ -306,7 +307,99 @@ kernels are **open**.
 - Declick fades in, releases and frees the voice.
 - An invalid loop, unknown sample and bad group are rejected.
 
-## 4. Rust mapping
+## 4. Drum machine
+
+### Evidence
+
+The reference drum machine is the step-sequencer channel view, not a separate
+generator class. The grid is `TSSGrid` (class ref 0xECA640, 8992 B, 59 slots,
+unit `Patterns`). Its editor is `TStepSeqForm` (class ref 0xC2D518, 2704 B,
+129 slots, unit `StepSeq`), and the channel indicator is
+`TChannelSelIndicator` (class ref 0xC2D218, 960 B, 59 slots, unit `StepSeq`).
+
+`TStepSeqForm` publishes the drum and kit controls:
+
+| Offset | Field | Role |
+|--------|-------|------|
+| 0x778 | `SSGroupMenu` | Step group |
+| 0x798 | `SSPlayBtn` | Play the step grid |
+| 0x7e0 | `LoopCtrlBtn` | Loop control |
+| 0x7f0 | `SSLoopStepsMenu` | Loop step range |
+| 0x7f8 | `SSLoopChannelsMenu` | Loop channel range |
+| 0x808 | `ShuffleSlider` | Shuffle amount |
+| 0x8b0 | `PatternLengthSelect` | Pattern length |
+| 0x928 | `GenreSelect` | Kit genre |
+| 0x930 | `ReplaceAllSamplesBtn` | Replace all pad samples |
+| 0x940 | `KitPopup` | Kit menu |
+| 0x948 | `SendToPlaylistBtn` | Send the grid to the playlist |
+| 0x958 | `LSReplaceAllSamplesMenu` | Loopstarter sample replace |
+| 0x970 | `LSGenerateAllStepsMenu` | Loopstarter step generate |
+| 0x980 | `TempoSyncBox` | Tempo sync |
+| 0x9a8 | `KeyBtn` | Key control |
+| 0x9b0 | `ScalePopUp` | Scale menu |
+| 0x9b8 | `RootNoteSep` | Root note separator |
+| 0x9c8 | `Samples1` | Sample column |
+
+The string block repeats the same vocabulary:
+
+| RVA | Text |
+|-----|------|
+| 0x106C303 | `Drum machine` |
+| 0x106C310 | `Drum pads` |
+| 0x106C362 | `DrumKits` |
+| 0x106C36B | `DrumSynth` |
+| 0x107B2B9 | `Remap zone(s) as drumkit` |
+| 0x107CA64 | `Save entire kit as pad presets...` |
+| 0x107AE42 | `Record to step sequencer` |
+| 0x1083F96 | `Use both mouse buttons in step sequencer` |
+
+`TDrumStretcher` (class ref 0x866598, 128 B, 0 slots, unit
+`DSP_DrumStretching`) is the loop stretcher. It is a sample tool, not a pad
+instrument, so the pad model does not use it.
+
+The step grid, its loop range and its shuffle are already in
+`rustdaw-sequencer` (`StepSequencer`, `StepRow`). This crate owns the pad
+instrument that the grid triggers.
+
+### Model
+
+`DrumMachine` has 16 pads. A pad stores a sample index, a MIDI note, gain,
+pan, tune in cents, a linear decay time and a choke group. Pads default to
+notes 36..=51. `set_pad` refuses an index outside the array, a sample that is
+not loaded, an out-of-range value, and a note that another pad already uses.
+The one-to-one note map is a model rule; the reference kit menu implies the
+same mapping.
+
+`trigger(pad, velocity)` is the entry point for the step grid and for note-on:
+
+- A pad with no sample is silent.
+- A non-zero choke group stops every sounding voice in that group before the
+  new voice starts. This is the closed-hat/open-hat rule; the reference name
+  for the group is **open**.
+- Playback rate is `2^(tune_cents / 1200)`. A drum sample ignores the note
+  key, so a pad keeps its pitch across the note map.
+- Interpolation is linear and the voice is one-shot; loops are ignored.
+- Decay is linear. Zero plays the whole sample.
+- Velocity and pad gain scale the signal, pan uses the shared equal-power
+  law, and `gain` scales the instrument.
+- A 17th voice steals the oldest.
+
+Per-pad effect slots, pad layers and choke groups in the reference kit format
+are **open**. The class and control evidence names the kit workflow, not its
+record layout.
+
+### Tests
+
+`cargo test -p rustdaw-instruments drums::` covers:
+
+- The note map triggers the right pad sample.
+- A choke group stops the previous pad immediately.
+- Pad gain and pan reach the output.
+- A short decay frees the voice and silences the tail.
+- Tune +1200 doubles the playback rate.
+- A duplicate note, bad pad, zero velocity and bad gain are rejected.
+
+## 5. Rust mapping
 
 | Reference part | Rust type |
 |----------------|-----------|
@@ -314,7 +407,7 @@ kernels are **open**.
 | `TEnvEditor` / `TMEnvelope` / `TMLFO` | `Adsr`, `AdsrState`, `Waveform` |
 | `TTS404` / `TMixVoice404` | `SubSynth`, `SynthParams` |
 
-## 5. Open questions
+## 6. Open questions
 
 1. The `TTS404` field offsets and the 256-byte record map.
 2. The `TTS404` oscillator, filter and FM/RM DSP; the Rust filter is a TPT
@@ -324,7 +417,7 @@ kernels are **open**.
 5. The generator distortion path (`DistThresWheel`, `DistAmountWheel`,
    `DistTypeSelect`).
 
-## 6. Verification
+## 7. Verification
 
 ```text
 reference: C:/Users/user/RustDAW/reference/reference-engine.dll

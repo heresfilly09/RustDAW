@@ -329,7 +329,8 @@
         },
         {
           "name": "Drum machine",
-          "status": "not_started"
+          "status": "done",
+          "progress": "16 pads"
         },
         {
           "name": "FM synth",
