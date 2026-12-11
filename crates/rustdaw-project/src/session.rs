@@ -18,7 +18,10 @@ use std::sync::Arc;
 
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind};
 use rustdaw_playlist::TimeSigMap;
+use rustdaw_record::{BitDepth, RecordFormat, RecordOptions, Recorder, Take};
+use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, PatternBank};
+use rustdaw_sequencer::record::MidiRecorder;
 use rustdaw_sequencer::tempo::TempoMap;
 use rustdaw_sequencer::{Tick, BAR_TICKS};
 
@@ -28,6 +31,7 @@ use crate::ProjectError;
 
 const STATE_STOPPED: u8 = 0;
 const STATE_PLAYING: u8 = 1;
+const STATE_RECORDING: u8 = 2;
 
 /// Lock-free control for a session that runs on the audio thread.
 #[derive(Clone, Debug)]
@@ -40,6 +44,16 @@ impl SessionHandle {
     /// Ask the session to play.
     pub fn play(&self) {
         self.state.store(STATE_PLAYING, Ordering::Release);
+    }
+
+    /// Ask the session to play and record a take.
+    pub fn record(&self) {
+        self.state.store(STATE_RECORDING, Ordering::Release);
+    }
+
+    /// True when the last request was record.
+    pub fn is_recording(&self) -> bool {
+        self.state.load(Ordering::Acquire) == STATE_RECORDING
     }
 
     /// Ask the session to stop at its launch tick.
@@ -69,12 +83,26 @@ struct SessionNote {
     porta: bool,
 }
 
+/// One MIDI event waiting for its block.
+#[derive(Clone, Copy, Debug)]
+struct RecordEvent {
+    at: u64,
+    off: bool,
+    tick: Tick,
+    key: u8,
+    velocity: u8,
+}
+
 /// One engine, transport and metronome for live playback.
 pub struct PlaybackSession {
     engine: Engine,
     transport: Transport,
     click: ClickVoice,
     notes: Vec<SessionNote>,
+    audio: Recorder,
+    midi: MidiRecorder,
+    record_events: Vec<RecordEvent>,
+    recording: bool,
     state: Arc<AtomicU8>,
     stop_epoch: Arc<AtomicU64>,
     seen_stop: u64,
@@ -132,11 +160,25 @@ impl PlaybackSession {
         engine.reserve_notes(notes.len().saturating_mul(2).saturating_add(64));
         let latency = u64::from(engine.latency());
         let click = ClickVoice::new(config.sample_rate)?;
+        let format = RecordFormat::new(config.channels, config.sample_rate, BitDepth::F32)
+            .map_err(|error| ProjectError::Record(error.to_string()))?;
+        let options = RecordOptions {
+            bit_depth: BitDepth::F32,
+            ..RecordOptions::default()
+        };
+        let mut audio = Recorder::new(format, options);
+        audio
+            .arm(0, "Session")
+            .map_err(|error| ProjectError::Record(error.to_string()))?;
         Ok(Self {
             engine,
             transport,
             click,
             notes,
+            audio,
+            midi: MidiRecorder::new(),
+            record_events: Vec::new(),
+            recording: false,
             state: Arc::new(AtomicU8::new(STATE_STOPPED)),
             stop_epoch: Arc::new(AtomicU64::new(0)),
             seen_stop: 0,
@@ -186,6 +228,21 @@ impl PlaybackSession {
         self.transport.set_loop_enabled(enabled)
     }
 
+    /// Audio takes captured by the session, oldest first.
+    pub fn audio_takes(&self) -> &[Take] {
+        self.audio.takes()
+    }
+
+    /// MIDI takes captured by the session, oldest first.
+    pub fn midi_takes(&self) -> &[Vec<Note>] {
+        self.midi.takes()
+    }
+
+    /// True while the session holds an open take.
+    pub const fn is_recording(&self) -> bool {
+        self.recording
+    }
+
     /// Render one device block. The callback calls this on the audio thread.
     pub fn render(&mut self, output: &mut AudioBlock) -> Result<(), ProjectError> {
         output.clear();
@@ -193,23 +250,37 @@ impl PlaybackSession {
         if stop_epoch != self.seen_stop {
             self.seen_stop = stop_epoch;
             if self.running {
-                self.stop_now();
+                self.stop_now()?;
             }
         }
-        let wanted = self.state.load(Ordering::Acquire) == STATE_PLAYING;
+        let state = self.state.load(Ordering::Acquire);
+        let wanted = state != STATE_STOPPED;
         if !wanted {
             if self.running {
-                self.stop_now();
+                self.stop_now()?;
             }
             return Ok(());
         }
         if !self.running {
             self.start()?;
         }
+        let want_record = state == STATE_RECORDING;
+        if want_record && !self.recording {
+            self.begin_recording(true)?;
+        } else if !want_record && self.recording {
+            self.stop_recording()?;
+        }
+        let block_start = self.engine.clock().position();
         let block = self.transport.advance(output.frames());
         self.engine
             .render_next(output)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        if self.recording {
+            self.audio
+                .process(&[(0, output)])
+                .map_err(|error| ProjectError::Record(error.to_string()))?;
+            self.record_midi_block(block_start, block_start + output.frames() as u64)?;
+        }
         self.mix_clicks(output, &block)?;
         if block.loop_wrap.is_some() {
             self.pass = self.pass.saturating_add(1);
@@ -218,23 +289,140 @@ impl PlaybackSession {
         Ok(())
     }
 
-    fn stop_now(&mut self) {
+    fn stop_now(&mut self) -> Result<(), ProjectError> {
+        self.stop_recording()?;
         self.running = false;
         self.transport.stop();
         self.reset_engine();
+        Ok(())
+    }
+
+    fn begin_recording(&mut self, resume: bool) -> Result<(), ProjectError> {
+        self.transport.record();
+        let sample = self.engine.clock().position() as i64;
+        self.audio
+            .start(sample)
+            .map_err(|error| ProjectError::Record(error.to_string()))?;
+        self.midi.start();
+        let range = if self.transport.loop_points().is_enabled() {
+            Some((
+                self.transport.loop_points().start(),
+                self.transport.loop_points().end(),
+            ))
+        } else {
+            None
+        };
+        self.midi
+            .set_loop(range)
+            .map_err(|error| ProjectError::Record(error.to_string()))?;
+        self.record_events.clear();
+        self.recording = true;
+        if resume {
+            self.queue_current_pass();
+        }
+        Ok(())
+    }
+
+    fn stop_recording(&mut self) -> Result<(), ProjectError> {
+        if !self.recording {
+            return Ok(());
+        }
+        let end = self.engine.clock().position() as i64;
+        if self.audio.recording() {
+            self.audio
+                .stop(end)
+                .map_err(|error| ProjectError::Record(error.to_string()))?;
+        }
+        self.midi
+            .stop(self.transport.position_tick())
+            .map_err(|error| ProjectError::Record(error.to_string()))?;
+        if self.transport.is_recording() {
+            self.transport.play();
+        }
+        self.record_events.clear();
+        self.recording = false;
+        Ok(())
+    }
+
+    /// Queue the MIDI notes that the engine already scheduled for the rest of
+    /// the current pass and for the next pass. This is the punch-in path when
+    /// record starts during playback.
+    fn queue_current_pass(&mut self) {
+        if self.transport.loop_points().is_enabled() {
+            let start = self.transport.loop_points().start();
+            let end = self.transport.loop_points().end();
+            let loop_start_sample = self.transport.sample_at_tick(start);
+            let loop_length_sample = self
+                .transport
+                .sample_at_tick(end)
+                .saturating_sub(loop_start_sample);
+            let pass_start =
+                loop_start_sample.saturating_add(self.pass.saturating_mul(loop_length_sample));
+            let offset = i64::try_from(self.pass)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(self.transport.loop_points().length());
+            let current = self.transport.position_tick();
+            self.queue_record_range(current, end, offset, Some((pass_start, loop_start_sample)));
+            self.queue_record_range(
+                start,
+                end,
+                offset.saturating_add(self.transport.loop_points().length()),
+                Some((
+                    pass_start.saturating_add(loop_length_sample),
+                    loop_start_sample,
+                )),
+            );
+        } else {
+            let current = self.transport.position_tick();
+            self.queue_record_range(
+                current,
+                self.end_tick.max(current.saturating_add(1)),
+                0,
+                None,
+            );
+        }
+    }
+
+    fn record_midi_block(&mut self, start: u64, end: u64) -> Result<(), ProjectError> {
+        let mut count = 0;
+        while count < self.record_events.len() && self.record_events[count].at < end {
+            let event = self.record_events[count];
+            if event.at >= start {
+                if event.off {
+                    self.midi
+                        .note_off(event.tick, event.key)
+                        .map_err(|error| ProjectError::Record(error.to_string()))?;
+                } else {
+                    self.midi
+                        .note_on(event.tick, event.key, event.velocity)
+                        .map_err(|error| ProjectError::Record(error.to_string()))?;
+                }
+            }
+            count += 1;
+        }
+        self.record_events.drain(..count);
+        Ok(())
     }
 
     fn start(&mut self) -> Result<(), ProjectError> {
         self.running = true;
+        let record = self.state.load(Ordering::Acquire) == STATE_RECORDING;
         if self.transport.loop_points().is_enabled()
             && self.transport.position_tick() >= self.transport.loop_points().end()
         {
             self.transport
                 .set_position(self.transport.loop_points().start())?;
         }
-        self.transport.play();
+        if record {
+            self.transport.record();
+        } else {
+            self.transport.play();
+        }
         self.reset_engine();
         self.pass = 0;
+        if record {
+            self.begin_recording(false)?;
+        }
         if self.transport.loop_points().is_enabled() {
             let loop_end = self.transport.loop_points().end();
             let start = self.transport.position_tick();
@@ -296,28 +484,7 @@ impl PlaybackSession {
             .iter()
             .filter(|note| note.tick >= start && note.tick < end)
         {
-            let content_end = note.tick.saturating_add(note.length).min(end);
-            let on_tick = note.tick.saturating_add(offset);
-            let (on_sample, off_sample) = match relative {
-                Some((pass_start, loop_start)) => {
-                    let on = pass_start
-                        + self
-                            .transport
-                            .sample_at_tick(note.tick)
-                            .saturating_sub(loop_start);
-                    let off = pass_start
-                        + self
-                            .transport
-                            .sample_at_tick(content_end)
-                            .saturating_sub(loop_start);
-                    (on, off.max(on + 1))
-                }
-                None => {
-                    let on = self.transport.sample_at_tick(on_tick);
-                    let off = self.transport.sample_at_tick(content_end);
-                    (on, off.max(on + 1))
-                }
-            };
+            let (on_tick, _, on_sample, off_sample) = self.note_span(note, end, offset, relative);
             let event = NoteEvent {
                 kind: NoteEventKind::On,
                 tick: on_tick,
@@ -346,7 +513,81 @@ impl PlaybackSession {
                 )
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
         }
+        if self.recording {
+            self.queue_record_range(start, end, offset, relative);
+        }
         Ok(())
+    }
+
+    /// Tick and sample times for one note in a scheduled range.
+    fn note_span(
+        &self,
+        note: &SessionNote,
+        end: Tick,
+        offset: Tick,
+        relative: Option<(u64, u64)>,
+    ) -> (Tick, Tick, u64, u64) {
+        let content_end = note.tick.saturating_add(note.length).min(end);
+        let on_tick = note.tick.saturating_add(offset);
+        let off_tick = content_end.saturating_add(offset);
+        let (on_sample, off_sample) = match relative {
+            Some((pass_start, loop_start)) => {
+                let on = pass_start
+                    + self
+                        .transport
+                        .sample_at_tick(note.tick)
+                        .saturating_sub(loop_start);
+                let off = pass_start
+                    + self
+                        .transport
+                        .sample_at_tick(content_end)
+                        .saturating_sub(loop_start);
+                (on, off.max(on + 1))
+            }
+            None => {
+                let on = self.transport.sample_at_tick(on_tick);
+                let off = self.transport.sample_at_tick(content_end);
+                (on, off.max(on + 1))
+            }
+        };
+        (on_tick, off_tick, on_sample, off_sample)
+    }
+
+    /// Queue MIDI record events for one scheduled range without touching the
+    /// engine queue. The events fire at the block that reaches their sample.
+    fn queue_record_range(
+        &mut self,
+        start: Tick,
+        end: Tick,
+        offset: Tick,
+        relative: Option<(u64, u64)>,
+    ) {
+        if end <= start {
+            return;
+        }
+        for note in self
+            .notes
+            .iter()
+            .filter(|note| note.tick >= start && note.tick < end)
+        {
+            let (on_tick, off_tick, on_sample, off_sample) =
+                self.note_span(note, end, offset, relative);
+            self.record_events.push(RecordEvent {
+                at: on_sample,
+                off: false,
+                tick: on_tick,
+                key: note.key,
+                velocity: note.velocity,
+            });
+            self.record_events.push(RecordEvent {
+                at: off_sample,
+                off: true,
+                tick: off_tick,
+                key: note.key,
+                velocity: 0,
+            });
+        }
+        self.record_events.sort_by_key(|event| event.at);
     }
 
     fn mix_clicks(
@@ -432,6 +673,11 @@ mod tests {
                 .unwrap()
                 .notes
                 .add(Note::new(60, 0, 24).unwrap())
+                .unwrap();
+            bank.get_mut(id)
+                .unwrap()
+                .notes
+                .add(Note::new(64, 16, 4).unwrap())
                 .unwrap();
             arrangement
                 .add_clip(Clip::new(id, 0, 0, 48, 0).unwrap())
@@ -546,6 +792,72 @@ mod tests {
             }
         }
         assert!(late > 0.01, "a later loop pass was silent");
+    }
+
+    #[test]
+    fn record_captures_an_audio_take_and_a_midi_take() {
+        let mut session = make_session(true);
+        let handle = session.handle();
+        handle.record();
+        assert!(handle.is_recording());
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        for _ in 0..7 {
+            session.render(&mut block).unwrap();
+        }
+        assert!(session.is_recording());
+        assert!(session.transport().is_recording());
+        handle.stop();
+        session.render(&mut block).unwrap();
+        assert!(!session.is_recording());
+        assert!(!session.transport().is_recording());
+
+        let audio = session.audio_takes();
+        assert_eq!(audio.len(), 1);
+        assert_eq!(audio[0].format().bit_depth, BitDepth::F32);
+        assert_eq!(audio[0].frames(), 7 * FRAMES);
+        assert!(audio[0].peak() > 0.01);
+        assert_eq!(audio[0].start_sample(), 0);
+        assert_eq!(audio[0].end_sample(), Some((7 * FRAMES) as i64));
+
+        let midi = session.midi_takes();
+        assert_eq!(midi.len(), 1);
+        assert_eq!(midi[0].len(), 1);
+        assert_eq!(midi[0][0].key, 60);
+        assert_eq!(midi[0][0].start, 0);
+        assert_eq!(midi[0][0].length, 14);
+    }
+
+    #[test]
+    fn record_during_playback_captures_the_rest_of_the_pass() {
+        let mut session = make_session(true);
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+        }
+        handle.record();
+        session.render(&mut block).unwrap();
+        assert!(session.is_recording());
+        assert!(session.transport().is_recording());
+        for _ in 0..7 {
+            session.render(&mut block).unwrap();
+        }
+        handle.stop();
+        session.render(&mut block).unwrap();
+
+        let audio = session.audio_takes();
+        assert_eq!(audio.len(), 1);
+        assert_eq!(audio[0].start_sample(), (4 * FRAMES) as i64);
+        assert_eq!(audio[0].frames(), 8 * FRAMES);
+        assert_eq!(audio[0].end_sample(), Some((12 * FRAMES) as i64));
+
+        let midi = session.midi_takes();
+        assert_eq!(midi.len(), 1);
+        assert_eq!(midi[0].len(), 1);
+        assert_eq!(midi[0][0].key, 64);
+        assert_eq!(midi[0][0].start, 16);
+        assert_eq!(midi[0][0].length, 4);
     }
 
     #[test]

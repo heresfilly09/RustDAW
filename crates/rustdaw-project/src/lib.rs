@@ -54,6 +54,8 @@ pub enum ProjectError {
     Encode(String),
     /// A MIDI file is malformed or outside the supported subset.
     Midi(String),
+    /// An audio or MIDI recording operation failed.
+    Record(String),
 }
 
 impl fmt::Display for ProjectError {
@@ -67,6 +69,7 @@ impl fmt::Display for ProjectError {
             Self::Io(message) => write!(f, "project I/O error: {message}"),
             Self::Encode(message) => write!(f, "audio encode error: {message}"),
             Self::Midi(message) => write!(f, "MIDI error: {message}"),
+            Self::Record(message) => write!(f, "recording error: {message}"),
         }
     }
 }

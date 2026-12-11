@@ -5,8 +5,8 @@
 //! metronome. The chosen instrument is installed on channel 0, and the clip
 //! sits on track 0, so its notes reach that instrument through the sequencer
 //! and engine playback path. `--instrument` picks the sound, `--seconds` sets
-//! the maximum play time, and `--list` names the choices. Type `play`, `stop`
-//! or `quit` while the demo runs.
+//! the maximum play time, and `--list` names the choices. Type `play`,
+//! `record`, `stop` or `quit` while the demo runs.
 
 use core::f32::consts::TAU;
 use std::io::BufRead;
@@ -133,7 +133,7 @@ fn play(options: Options) -> Result<()> {
         if options.loop_enabled { "on" } else { "off" },
         if options.click { "on" } else { "off" }
     );
-    println!("commands: play, stop, quit");
+    println!("commands: play, record, stop, quit");
     let stream = CpalDevice::open_default(config, move |block| {
         if session.render(block).is_err() {
             block.clear();
@@ -145,7 +145,7 @@ fn play(options: Options) -> Result<()> {
     result
 }
 
-/// Read play, stop and quit commands until the time limit.
+/// Read play, record, stop and quit commands until the time limit.
 fn run_commands(handle: &SessionHandle, duration: Duration) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
@@ -170,13 +170,17 @@ fn run_commands(handle: &SessionHandle, duration: Duration) -> Result<()> {
                     handle.play();
                     println!("playing");
                 }
+                "record" => {
+                    handle.record();
+                    println!("recording audio and MIDI");
+                }
                 "stop" => {
                     handle.stop();
                     println!("stopped at the launch tick");
                 }
                 "quit" => return Ok(()),
                 "" => {}
-                other => println!("unknown command {other}; use play, stop or quit"),
+                other => println!("unknown command {other}; use play, record, stop or quit"),
             },
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => stdin_open = false,

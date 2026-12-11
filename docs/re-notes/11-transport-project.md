@@ -60,14 +60,19 @@ tick, to the loop start or to zero. `Stop` returning to the launch tick is a
 `PlaybackSession` in `session.rs` joins the transport to the engine. It owns
 one engine, one transport and one click voice, and it renders from the CPAL
 callback. The notes are copied from the arrangement before the callback starts,
-so a block does not build an event vector. `SessionHandle` sends play and stop
+so normal playback does not build an event vector. While recording, a
+note-event queue drives the MIDI take. `SessionHandle` sends play and stop
 through atomics, and a stop epoch records a stop even when play follows before
 the next block. The audio thread takes no lock. A stop clears the output block,
 seeks the engine back to the launch tick and resets every instrument voice and
 insert tail. A play seeks to the current tick, clears both engine queues and
-schedules the notes again. The demo app (`rustdaw-app`) opens the device with
-`CpalDevice::open_default`, moves the session into the callback and reads
-`play`, `stop` and `quit` from standard input.
+schedules the notes again. Record opens one audio take through `Recorder` and
+one MIDI take through `MidiRecorder`. The audio take receives the engine block
+before the click; the MIDI take receives note-on and note-off at the block
+where the sample falls, so an early stop clips an open note. The demo app
+(`rustdaw-app`) opens the device with `CpalDevice::open_default`, moves the
+session into the callback and reads `play`, `record`, `stop` and `quit` from
+standard input.
 
 ## 2. Tempo and time signature
 
@@ -261,16 +266,18 @@ track to one project track.
 | Project JSON format and version | FLP layout not recovered | RustDAW format |
 | Render trims PDC latency | engine PDC path | confirmed in Rust |
 | Live session gates the engine | `SessionHandle` atomic play/stop | confirmed in Rust |
+| Record opens audio and MIDI takes | `Recorder` block feed and `MidiRecorder` note feed | confirmed in Rust |
 | A stop is not lost by a fast play | stop epoch and note reset | confirmed in Rust |
 | The loop re-arms one pass ahead | precomputed notes and loop-relative samples | confirmed in Rust |
-| The callback does not build event vectors | note snapshot and click visitor | confirmed in Rust |
+| Playback does not build event vectors | note snapshot and click visitor | confirmed in Rust |
+| Record queues MIDI events | record-only queue drained by block | confirmed in Rust |
 | 16-bit export has no dither | dither control exists, algorithm open | gap |
 | MP3 uses shine-rs | encoder vendor not recovered | RustDAW choice |
 | MIDI track maps to one project track | reference mapping open | RustDAW rule |
 
 ## 10. Tests
 
-`cargo test -p rustdaw-project` runs 52 tests:
+`cargo test -p rustdaw-project` runs 54 tests:
 
 - transport state, launch tick, tempo-aware advance, tick/ms/sample conversion,
   signature changes, loop wrap and overshoot;
@@ -289,7 +296,11 @@ track to one project track.
 - live session stopped silence, play and stop gating, resume from the launch
   tick, a stop followed by play between two blocks, click mixing after the
   engine block, click carry across a block, loop note re-arm, a tempo change
-  after the loop end, and the loop change guard. `rustdaw-engine` adds a seek
+  after the loop end, and the loop change guard;
+- Record captures one non-silent f32 audio take with the right start, frame
+  count and end sample, and one MIDI take with the note clipped at the stop
+  tick. A second test starts record during playback and captures the rest of
+  the pass, including a note that starts after the punch-in. `rustdaw-engine` adds a seek
   test for the clock, queue and instrument reset; `rustdaw-mixer` resets insert
   tails on a stop.
 
@@ -311,7 +322,8 @@ and `rustdaw-mixer` has the limiter-versus-bare-channel test.
 8. Whether the render window uses the loop range when it renders.
 9. The reference transport button layout and the exact Stop position rule. The
    demo app uses standard-input commands, not a recovered button map.
-10. Live recording capture from `Transport::record` is not in the session yet;
-    the clock and launch rule are implemented, but no audio or MIDI is written.
+10. Record starts at the current position. A note that is already held when
+    record starts during playback is not in the MIDI take. The take stays in the
+    session and is not committed to a track or written to disk.
 11. The session takes a note snapshot when it is built. Arrangement edits need
     a new session; the demo does not edit the song while it runs.
