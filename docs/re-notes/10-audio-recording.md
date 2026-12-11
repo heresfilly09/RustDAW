@@ -10,7 +10,7 @@ evidence labels. The Rust crate is `crates/rustdaw-record`.
 | Input monitoring | `TWAVMonitor` 112 B / 0 slots, unit `DSP_Monitor`; four external-input monitor menu entries; input level, volume and stereo separation strings | `monitor.rs` | class name, size and mode names confirmed; mode semantics candidate |
 | Multi-track recording | `TAudioRecorder` 248 B / 4 slots, `TAudioRecorderTake` 200 B, `TRecChannel` 56 B / 10 slots with three subclasses; take buffer growth at `0x40000` samples; take name `%s (Take %d)` | `recorder.rs` | class sizes, take buffer fields and growth step confirmed; take header and file policy candidate |
 | Punch in/out | `PunchIn`, `PunchOut`, `EEMarkerPunchRecMenu`; punch marker command strings and "Background punches" | `punch.rs` | names confirmed; marker record link candidate; model sample-accurate |
-| Loop recording + comping | `TMidiLoopRecorder` 120 B (MIDI precedent), `TAudioRecorder` take list, "Group loop recorded takes", "Ignore silent takes", "Nothing to undo as nothing was recorded during that loop." | `looprec.rs` | loop and take-group names confirmed; audio comp record open |
+| Loop recording + comping | `TMidiLoopRecorder` 120 B, `TUndoEvent_AudioRecBatch` 40 B / 3, `TAudioRecorder` take list, `Group loop recorded takes`, `Ignore silent takes`, empty-pass status | `looprec.rs` | loop and take-group names confirmed; comp is a take-stack workflow; comp record open |
 
 ## 0. Class and string map
 
@@ -324,3 +324,56 @@ implemented; the Rust model exposes the range and the sample-accurate switch.
 `cargo test -p rustdaw-record` covers a range inside one block, a punch-in in
 the middle of a block, a punch-out on a later block, punch-off passthrough,
 manual recording with punch off, and rejected ranges.
+
+## 4. Loop recording and comping
+
+### 4.1 Evidence
+
+- `TMidiLoopRecorder` is 120 bytes with **zero** virtual slots in unit
+  `LiveRec.MidiLoopRec` (**confirmed** RTTI record). The audio path has no
+  separate loop class; `TAudioRecorder` owns the take list and
+  `TUndoEvent_AudioRecBatch` (40 B / 3 slots, unit `Undo2`) batches the undo
+  of a recorded pass (**confirmed** class, **candidate** role).
+- The recorder options name the behaviour: `Loop record` (RVA 0x1074C0C),
+  `Loop recording` (0x1074C18), `Is loop recording enabled` (0x1073511),
+  `Group loop recorded takes` (0x107159B) and `Ignore silent takes`
+  (0x10722A7) (**confirmed** strings). The form control
+  `RecAutoGroupTakesMenu` confirms the auto-group option.
+- "Nothing to undo as nothing was recorded during that loop." is the empty
+  pass status string. It shows that a pass which records no audio creates no
+  undo entry.
+- No RTTI class and no string uses the word "comp" for comping. The `COMP`
+  strings belong to the compressor and the A/B compare feature. Comping is a
+  playlist workflow over the take stack: a time range plays one take from the
+  stack. The comp record layout is **open**.
+
+### 4.2 Model
+
+- `LoopRange` is a half-open sample range. `LoopRecorder` opens one take pass
+  when the transport enters the loop, copies only the frames inside the
+  range, and closes the pass at the loop end.
+- Each finished pass stores its kept take ids in `passes`. The take ids come
+  from `Recorder::stop`, so an ignored silent pass produces an empty list and
+  no group, matching the empty-pass status string.
+- `CompSet` keeps one `CompTrack` per playlist track. A `CompSegment` makes
+  one take play over a half-open sample range. The default take is the latest
+  take on the track until `set_default_take` selects another one.
+- `CompSet::render` builds one output block: segment take first, then the
+  default take, then the latest take. A sample outside every take is silent.
+- `set_take` rejects an overlapping segment and a take from another track.
+  `clear` removes every segment that overlaps the given range.
+
+### 4.3 Limits
+
+- The caller splits the transport at the loop end. The remainder of a block
+  that crosses the loop point is not wrapped into a new pass (**candidate**
+  host rule).
+- The comp segment record is **open**. The reference shows take grouping but
+  the binary does not name a comp structure.
+- Loop playback, take-lane UI and waveform drawing are not implemented.
+
+### 4.4 Tests
+
+`cargo test -p rustdaw-record` covers one pass per repeat, loop trimming,
+an empty silent pass with no group, blocks outside the loop, latest-take
+comping, segment selection and the comp reject rules.

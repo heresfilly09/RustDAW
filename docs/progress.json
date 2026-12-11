@@ -309,7 +309,8 @@
         },
         {
           "name": "Loop recording + comping",
-          "status": "not_started"
+          "status": "done",
+          "progress": "passes + comping"
         }
       ]
     },

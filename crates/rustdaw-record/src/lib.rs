@@ -19,10 +19,12 @@
 //!
 //! See `docs/re-notes/10-audio-recording.md`.
 
+pub mod looprec;
 pub mod monitor;
 pub mod punch;
 pub mod recorder;
 
+pub use looprec::{CompSegment, CompSet, LoopAction, LoopRange, LoopRecorder};
 pub use monitor::{MonitorBus, MonitorInput, MonitorMode};
 pub use punch::{PunchAction, PunchRange, PunchRecorder};
 pub use recorder::{
@@ -99,6 +101,20 @@ pub enum RecordError {
     EmptyName,
     /// A take path is longer than the 0x104 character limit.
     PathTooLong(usize),
+    /// Two comp segments overlap on one track.
+    CompOverlap {
+        /// Track id.
+        track: u32,
+        /// Start of the rejected segment.
+        start: i64,
+    },
+    /// A take belongs to a different track.
+    TakeTrackMismatch {
+        /// Take id.
+        take_id: u64,
+        /// Requested track.
+        track: u32,
+    },
 }
 
 impl fmt::Display for RecordError {
@@ -140,6 +156,12 @@ impl fmt::Display for RecordError {
             Self::AlreadyArmed(track) => write!(f, "track {track} is already armed"),
             Self::EmptyName => f.write_str("name must not be empty"),
             Self::PathTooLong(length) => write!(f, "take path has {length} characters"),
+            Self::CompOverlap { track, start } => {
+                write!(f, "comp segment at sample {start} overlaps track {track}")
+            }
+            Self::TakeTrackMismatch { take_id, track } => {
+                write!(f, "take {take_id} is not on track {track}")
+            }
         }
     }
 }
