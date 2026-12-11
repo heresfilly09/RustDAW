@@ -51,6 +51,7 @@ impl Engine {
         }
         let mut lanes = lanes;
         lanes.enable_latency_compensation()?;
+        lanes.prepare(workers)?;
         let pool = BufferPool::new(config.channels, config.block_frames)?;
         Ok(Self {
             config,
@@ -106,15 +107,19 @@ impl Engine {
                 actual_frames: context.frames,
             });
         }
-        let events = self
-            .schedule
-            .drain_block(context.start_sample, context.frames)?;
+        let Self {
+            lanes,
+            schedule,
+            workers,
+            ..
+        } = self;
+        let events = schedule.drain_block(context.start_sample, context.frames)?;
         for event in events {
             match event.data {
-                EngineEvent::LaneGain { lane, gain } => self.lanes.set_gain(lane, gain)?,
+                EngineEvent::LaneGain { lane, gain } => lanes.set_gain(lane, gain)?,
             }
         }
-        self.lanes.render(context, output, self.workers)
+        lanes.render(context, output, *workers)
     }
 
     /// Acquire a pooled block and render at an explicit sample position.
@@ -131,9 +136,9 @@ impl Engine {
             self.config.block_frames,
             self.clock.position(),
         );
-        self.render_block_into(&context, output)?;
+        let result = self.render_block_into(&context, output);
         self.clock.advance(self.config.block_frames);
-        Ok(())
+        result
     }
 
     /// Open the default CPAL device and render this engine.
@@ -150,7 +155,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{Constant, Processor};
+    use crate::graph::{Constant, Inputs, Processor};
     use crate::render::Lane;
 
     struct Delayed;
@@ -159,7 +164,7 @@ mod tests {
         fn process(
             &mut self,
             _context: &BlockContext,
-            inputs: &[&AudioBlock],
+            inputs: Inputs<'_>,
             output: &mut AudioBlock,
         ) -> Result<(), EngineError> {
             if inputs.len() != 1 {
@@ -168,7 +173,7 @@ mod tests {
                     actual: inputs.len(),
                 });
             }
-            output.copy_from(inputs[0])
+            output.copy_from(&inputs[0])
         }
 
         fn latency(&self) -> u32 {

@@ -71,10 +71,11 @@ Two helper classes complete the graph edge:
 
 The Rust graph is a block DAG. `GraphBuilder::add` accepts only earlier node
 indices, so a cycle cannot form and the insertion order is a topological order.
-Each node writes one planar block; `AudioGraph::process` collects the input
-blocks, calls the processor and passes the last node to the output. `Gain`,
-`Sum` and `Constant` are the built-in nodes. `AudioGraph::latency` returns the
-longest path.
+Each node writes one planar block; `AudioGraph::process` passes an `Inputs`
+view over the earlier output blocks, calls the processor and passes the last
+node to the output. The view reads the blocks by index, so no input `Vec` is
+built on the block path. `Gain`, `Sum` and `Constant` are the built-in nodes.
+`AudioGraph::latency` returns the longest path.
 
 `Engine` is the end-to-end path: it applies queued lane gains at the block
 start, renders the lane set, applies PDC and returns one block. `Graph` remains
@@ -109,10 +110,12 @@ The exact PPQ/tempo path is not read; `TTempoMap` (class ref 0xEC5F88, 104 B,
 unit `LiveRecDefines`, 15 slots) is the named tempo-map class.
 
 The Rust `EventQueue` orders events by absolute sample and insertion sequence.
-`drain_block(start, frames)` returns only events in the block and leaves an
-event on the block boundary for the next block. `SampleClock` advances by
-frames and keeps a 64-bit position. The reference wraps at 32 bits; the Rust
-clock does not wrap, which is a deliberate safety choice.
+`drain_block(start, frames)` returns a borrowed slice of events in the block
+and advances a read index; it does not split or allocate. Consumed events are
+compacted by a later `push`, outside the block path. An event on the block
+boundary waits for the next block. `SampleClock` advances by frames and keeps a
+64-bit position. The reference wraps at 32 bits; the Rust clock does not wrap,
+which is a deliberate safety choice.
 
 ## 4. Multi-threaded rendering
 
@@ -129,15 +132,19 @@ The DWP override sets a global byte at `+0x9A9` and clears a global qword after
 still candidate.
 
 The Rust `LaneSet` is the parallel unit. Each `Lane` is an independent
-processor chain. `LaneSet::render` splits the lanes over up to `workers` OS
-threads with `std::thread::scope`; each lane writes its own output block, and
-the main thread sums the lane blocks in lane order. The sum order is fixed, so
-one, two or four workers produce the same samples. The test checks this.
-`Engine::open_device` drives this path from the CPAL callback.
+processor chain. `Engine::new` starts one persistent worker per lane chunk
+before the device callback. Every block sends the output blocks and any lane
+gain changes to the same threads over bounded channels and waits for them; no
+thread starts on the block path. Each lane writes its own output block, and the
+main thread sums the lane blocks in lane order. The sum order is fixed, so one,
+two or four workers produce the same samples. A direct `LaneSet::render` starts
+the pool if the caller did not call `prepare`; `Engine::open_device` uses the
+prepared path.
 
 This is a safe model of the reference split. It does not claim that the
-reference uses Rust threads or the same lane count. `LaneSet` starts a scoped
-worker set on every block; a persistent real-time pool is still open (section 8).
+reference uses Rust threads or the same lane count. The pool starts
+`min(workers, lanes)` threads and fixes that count; a later render that asks for
+fewer threads returns `WorkerCountChanged`.
 
 ## 5. Buffer management
 
@@ -205,8 +212,9 @@ engine controls.
 - ring order across wrap and full/empty errors;
 - device config validation, ms-to-frames and default block size;
 - graph order, unknown input, shape rejection and latency;
-- event ordering, block boundaries, past-event rejection and clock;
-- lane chains, serial/parallel equality and lane latency;
+- event ordering, block boundaries, past-event rejection, clock and queue capacity;
+- graph input views, graph order, unknown input and shape rejection;
+- lane chains, serial/parallel equality, worker reuse, prepared startup, worker-count clamp, gain after start, worker-error recovery, PDC after start and lane latency;
 - PDC plan, delay-line block boundary and compensator construction;
 - engine block path: scheduled gain, clock, pooled block, PDC lock and aligned output.
 
@@ -222,12 +230,9 @@ the build check and the config tests cover the safe part.
 4. The `TAudioBuffer` slot names and the `TLFSharedRingBuffer` contract.
 5. The PDC insertion point and the manual-latency field.
 6. The worker count and work split used by the reference mixer threads.
-7. The per-block `std::thread::scope` in `LaneSet`; a persistent worker pool is
-   required before the device callback is real-time safe.
-8. The fixed CPAL block size: a size mismatch currently returns silence. The
+7. The fixed CPAL block size: a size mismatch currently returns silence. The
    device callback has not been run against hardware.
-9. `EventQueue::drain_block` uses `split_off`; it is not allocation-free yet.
-10. `RingBuffer` is tested but is not on the device or lane path yet.
+8. `RingBuffer` is tested but is not on the device or lane path yet.
 
 ## 9. Verification
 

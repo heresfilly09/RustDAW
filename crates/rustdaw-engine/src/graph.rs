@@ -39,13 +39,110 @@ impl BlockContext {
     }
 }
 
+/// A non-allocating view of a node's input blocks.
+///
+/// A graph node stores input indices, so the view reads the earlier output
+/// blocks directly. A lane passes a direct one-element slice. Neither form
+/// collects references into a `Vec` on the block path.
+#[derive(Clone, Copy)]
+pub struct Inputs<'a> {
+    kind: InputKind<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum InputKind<'a> {
+    Direct(&'a [&'a AudioBlock]),
+    Indices {
+        indices: &'a [usize],
+        blocks: &'a [AudioBlock],
+    },
+}
+
+impl<'a> Inputs<'a> {
+    /// View graph inputs by node index.
+    pub const fn graph(indices: &'a [usize], blocks: &'a [AudioBlock]) -> Self {
+        Self {
+            kind: InputKind::Indices { indices, blocks },
+        }
+    }
+
+    /// View direct input blocks.
+    pub const fn direct(blocks: &'a [&'a AudioBlock]) -> Self {
+        Self {
+            kind: InputKind::Direct(blocks),
+        }
+    }
+
+    /// An empty input view.
+    pub const fn empty() -> Self {
+        Self {
+            kind: InputKind::Direct(&[]),
+        }
+    }
+
+    /// Number of inputs.
+    pub const fn len(&self) -> usize {
+        match self.kind {
+            InputKind::Direct(blocks) => blocks.len(),
+            InputKind::Indices { indices, .. } => indices.len(),
+        }
+    }
+
+    /// True when the node has no inputs.
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// One input block, or `None` outside the input count.
+    pub fn get(&self, index: usize) -> Option<&'a AudioBlock> {
+        match self.kind {
+            InputKind::Direct(blocks) => blocks.get(index).copied(),
+            InputKind::Indices { indices, blocks } => {
+                indices.get(index).and_then(|&input| blocks.get(input))
+            }
+        }
+    }
+
+    /// Iterate over the input blocks.
+    pub fn iter(&self) -> InputsIter<'a> {
+        InputsIter {
+            inputs: *self,
+            index: 0,
+        }
+    }
+}
+
+impl core::ops::Index<usize> for Inputs<'_> {
+    type Output = AudioBlock;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.get(index).expect("input index is in range")
+    }
+}
+
+/// Iterator over an `Inputs` view.
+pub struct InputsIter<'a> {
+    inputs: Inputs<'a>,
+    index: usize,
+}
+
+impl<'a> Iterator for InputsIter<'a> {
+    type Item = &'a AudioBlock;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let input = self.inputs.get(self.index)?;
+        self.index += 1;
+        Some(input)
+    }
+}
+
 /// One node in a block graph.
 pub trait Processor: Send {
     /// Fill `output` from `inputs`.
     fn process(
         &mut self,
         context: &BlockContext,
-        inputs: &[&AudioBlock],
+        inputs: Inputs<'_>,
         output: &mut AudioBlock,
     ) -> Result<(), EngineError>;
 
@@ -78,7 +175,7 @@ impl Processor for Constant {
     fn process(
         &mut self,
         _context: &BlockContext,
-        inputs: &[&AudioBlock],
+        inputs: Inputs<'_>,
         output: &mut AudioBlock,
     ) -> Result<(), EngineError> {
         if !inputs.is_empty() {
@@ -114,7 +211,7 @@ impl Processor for Gain {
     fn process(
         &mut self,
         _context: &BlockContext,
-        inputs: &[&AudioBlock],
+        inputs: Inputs<'_>,
         output: &mut AudioBlock,
     ) -> Result<(), EngineError> {
         if inputs.len() != 1 {
@@ -123,7 +220,7 @@ impl Processor for Gain {
                 actual: inputs.len(),
             });
         }
-        output.copy_from(inputs[0])?;
+        output.copy_from(&inputs[0])?;
         output.scale(self.gain);
         Ok(())
     }
@@ -141,11 +238,11 @@ impl Processor for Sum {
     fn process(
         &mut self,
         _context: &BlockContext,
-        inputs: &[&AudioBlock],
+        inputs: Inputs<'_>,
         output: &mut AudioBlock,
     ) -> Result<(), EngineError> {
         output.clear();
-        for input in inputs {
+        for input in inputs.iter() {
             output.add_from(input)?;
         }
         Ok(())
@@ -273,9 +370,9 @@ impl AudioGraph {
         for (index, node) in nodes.iter_mut().enumerate() {
             let (left, right) = outputs.split_at_mut(index);
             let target = &mut right[0];
-            let inputs: Vec<&AudioBlock> = node.inputs.iter().map(|&input| &left[input]).collect();
             target.clear();
-            node.processor.process(context, &inputs, target)?;
+            node.processor
+                .process(context, Inputs::graph(&node.inputs, left), target)?;
         }
         output.copy_from(outputs.last().expect("a built graph has a node"))?;
         Ok(())
@@ -353,7 +450,7 @@ mod tests {
             fn process(
                 &mut self,
                 _context: &BlockContext,
-                inputs: &[&AudioBlock],
+                inputs: Inputs<'_>,
                 output: &mut AudioBlock,
             ) -> Result<(), EngineError> {
                 if inputs.len() != 1 {
@@ -362,7 +459,7 @@ mod tests {
                         actual: inputs.len(),
                     });
                 }
-                output.copy_from(inputs[0])
+                output.copy_from(&inputs[0])
             }
 
             fn latency(&self) -> u32 {

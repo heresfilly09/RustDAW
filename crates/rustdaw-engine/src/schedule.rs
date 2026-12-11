@@ -25,10 +25,7 @@ pub struct ScheduledEvent<T> {
 impl<T> ScheduledEvent<T> {
     /// Offset from the start of a block, when the event is inside it.
     pub fn offset_in(&self, start: u64, frames: usize) -> Option<usize> {
-        if self.at < start || self.at >= start + frames as u64 {
-            return None;
-        }
-        Some((self.at - start) as usize)
+        offset_in_block(self.at, start, frames)
     }
 }
 
@@ -38,6 +35,7 @@ pub struct EventQueue<T> {
     events: Vec<ScheduledEvent<T>>,
     next_sequence: u64,
     read_sample: u64,
+    read_index: usize,
 }
 
 impl<T> Default for EventQueue<T> {
@@ -53,6 +51,7 @@ impl<T> EventQueue<T> {
             events: Vec::new(),
             next_sequence: 0,
             read_sample: 0,
+            read_index: 0,
         }
     }
 
@@ -63,12 +62,12 @@ impl<T> EventQueue<T> {
 
     /// Number of waiting events.
     pub fn len(&self) -> usize {
-        self.events.len()
+        self.events.len() - self.read_index
     }
 
     /// True when no event waits.
     pub fn is_empty(&self) -> bool {
-        self.events.is_empty()
+        self.read_index == self.events.len()
     }
 
     /// Insert one event. An event in the past is rejected.
@@ -81,6 +80,7 @@ impl<T> EventQueue<T> {
         }
         let sequence = self.next_sequence;
         self.next_sequence = self.next_sequence.saturating_add(1);
+        self.compact();
         let index = self
             .events
             .partition_point(|event| (event.at, event.sequence) <= (at, sequence));
@@ -89,32 +89,39 @@ impl<T> EventQueue<T> {
         Ok(sequence)
     }
 
-    /// Remove and return the events in `[start, start + frames)`.
+    /// Borrow the events in `[start, start + frames)` and move the read
+    /// position to its end. The slice is valid until the next queue call.
     ///
     /// The caller must drain the block at the current read position. This
-    /// prevents an event from being skipped silently.
+    /// prevents an event from being skipped silently. The queue keeps the
+    /// consumed prefix, so a drain does not allocate.
     pub fn drain_block(
         &mut self,
         start: u64,
         frames: usize,
-    ) -> Result<Vec<ScheduledEvent<T>>, EngineError> {
+    ) -> Result<&[ScheduledEvent<T>], EngineError> {
         if start != self.read_sample {
             return Err(EngineError::InvalidEventTime {
                 at: start,
                 now: self.read_sample,
             });
         }
-        let end = start.saturating_add(frames as u64);
-        let split = self.events.partition_point(|event| event.at < end);
-        let tail = self.events.split_off(split);
-        let block = core::mem::replace(&mut self.events, tail);
-        self.read_sample = end;
-        Ok(block)
+        let begin = self.consume(frames);
+        Ok(&self.events[begin..self.read_index])
     }
 
-    /// Move the read position forward without returning events.
+    /// Move the read position forward and drop events before it.
     pub fn advance(&mut self, frames: usize) {
-        self.read_sample = self.read_sample.saturating_add(frames as u64);
+        self.consume(frames);
+    }
+
+    /// Move the read range to the end of the block and return its first index.
+    fn consume(&mut self, frames: usize) -> usize {
+        let begin = self.read_index;
+        let end = self.read_sample.saturating_add(frames as u64);
+        self.read_index = begin + self.events[begin..].partition_point(|event| event.at < end);
+        self.read_sample = end;
+        begin
     }
 
     /// Drop every event and reset the read position to zero.
@@ -122,6 +129,16 @@ impl<T> EventQueue<T> {
         self.events.clear();
         self.next_sequence = 0;
         self.read_sample = 0;
+        self.read_index = 0;
+    }
+
+    /// Drop the consumed prefix. No allocation; the remaining events shift left.
+    fn compact(&mut self) {
+        if self.read_index == 0 {
+            return;
+        }
+        self.events.drain(..self.read_index);
+        self.read_index = 0;
     }
 }
 
@@ -217,6 +234,20 @@ mod tests {
             queue.drain_block(9, 8),
             Err(EngineError::InvalidEventTime { at: 9, now: 8 })
         );
+    }
+
+    #[test]
+    fn queue_keeps_capacity_across_blocks() {
+        let mut queue = EventQueue::new();
+        for block in 0..4 {
+            queue.push(block * 4, block).unwrap();
+        }
+        let capacity = queue.events.capacity();
+        for block in 0..4 {
+            queue.drain_block(block * 4, 4).unwrap();
+        }
+        assert_eq!(queue.events.capacity(), capacity);
+        assert!(queue.is_empty());
     }
 
     #[test]

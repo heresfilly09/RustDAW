@@ -19,7 +19,7 @@ pub mod schedule;
 pub use buffer::{AudioBlock, BufferPool, RingBuffer};
 pub use device::{CpalDevice, DeviceConfig, StreamHandle};
 pub use engine::{Engine, EngineEvent};
-pub use graph::{AudioGraph, GraphBuilder, Processor};
+pub use graph::{AudioGraph, GraphBuilder, Inputs, Processor};
 pub use latency::{plan_latency, DelayLine, LatencyCompensator, LatencyPlan};
 pub use render::{Lane, LaneSet};
 pub use schedule::{EventQueue, SampleClock, ScheduledEvent};
@@ -66,6 +66,17 @@ pub enum EngineError {
     ZeroWorkers,
     /// Lane additions are locked after PDC is enabled.
     LatencyLocked,
+    /// Lane additions are locked after the worker pool starts.
+    WorkersStarted,
+    /// A started lane set cannot change its worker count.
+    WorkerCountChanged {
+        /// Worker count of the running pool.
+        active: usize,
+        /// Requested worker count.
+        requested: usize,
+    },
+    /// A lane worker stopped or failed.
+    Worker(String),
     /// A requested device configuration is outside the safe range.
     InvalidDeviceConfig(String),
     /// The device does not offer the requested format.
@@ -118,6 +129,12 @@ impl fmt::Display for EngineError {
             Self::NoLanes => f.write_str("lane set has no lanes"),
             Self::ZeroWorkers => f.write_str("worker count must be at least one"),
             Self::LatencyLocked => f.write_str("lane set is locked by latency compensation"),
+            Self::WorkersStarted => f.write_str("lane set is locked by its worker pool"),
+            Self::WorkerCountChanged { active, requested } => write!(
+                f,
+                "worker count {requested} does not match running pool {active}"
+            ),
+            Self::Worker(message) => write!(f, "lane worker error: {message}"),
             Self::InvalidDeviceConfig(message) => write!(f, "invalid device config: {message}"),
             Self::UnsupportedConfig(message) => write!(f, "unsupported device config: {message}"),
             Self::Device(message) => write!(f, "audio device error: {message}"),

@@ -19,6 +19,7 @@ license = "MIT"
 cpal = "0.15"
 midir = "0.10"
 crossbeam = "0.8"
+crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 bincode = "2"
 hound = "3.5"
