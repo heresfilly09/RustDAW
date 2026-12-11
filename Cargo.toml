@@ -5,6 +5,7 @@ members = [
     "crates/rustdaw-mixer",
     "crates/rustdaw-sequencer",
     "crates/rustdaw-plugins",
+    "crates/rustdaw-playlist",
     "crates/rustdaw-dsp",
     "crates/rustdaw-ui",
     "crates/rustdaw-app",

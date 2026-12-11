@@ -1,0 +1,7 @@
+[package]
+name = "rustdaw-playlist"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustdaw-sequencer = { path = "../rustdaw-sequencer" }

@@ -1,0 +1,839 @@
+//! The playlist aggregate and its editing operations.
+//!
+//! `TPLArrangement` is 138400 bytes with no virtual slots. Its track array
+//! uses `TPLTrackInfo` (276 bytes) and `TPLTrackInfo_LiveCache` (8 bytes).
+//! The model keeps the parts the reference exposes: ordered tracks, pattern
+//! and audio clips, automation clips, markers and regions, and the Song /
+//! Pattern playback switch.
+//!
+//! See `09-playlist.md` for the evidence table.
+
+use rustdaw_sequencer::{PatternBank, Tick};
+
+use crate::{
+    automation::AutomationClip,
+    clip::PlaylistClip,
+    marker::{Marker, Region},
+    mode::{PlayMode, PlaylistEvent},
+    track::Track,
+    PlaylistError,
+};
+
+/// A playlist: tracks, clips, automation, markers and regions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Playlist {
+    tracks: Vec<Track>,
+    clips: Vec<PlaylistClip>,
+    automations: Vec<AutomationClip>,
+    markers: Vec<Marker>,
+    regions: Vec<Region>,
+    mode: PlayMode,
+    pattern: u32,
+    next_clip_id: u64,
+    next_automation_id: u64,
+}
+
+impl Default for Playlist {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Playlist {
+    /// Start with no tracks or clips. Pattern mode uses pattern 1 by default.
+    pub const fn new() -> Self {
+        Self {
+            tracks: Vec::new(),
+            clips: Vec::new(),
+            automations: Vec::new(),
+            markers: Vec::new(),
+            regions: Vec::new(),
+            mode: PlayMode::Pattern,
+            pattern: 1,
+            next_clip_id: 1,
+            next_automation_id: 1,
+        }
+    }
+
+    /// Tracks in display order.
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    /// One track by id.
+    pub fn track(&self, id: u32) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
+    /// One track by id, for editing its controls.
+    pub fn track_mut(&mut self, id: u32) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|track| track.id == id)
+    }
+
+    /// Add a track with the lowest free id. This follows the reference empty
+    /// track rule.
+    pub fn add_track(&mut self, name: impl Into<String>) -> Result<u32, PlaylistError> {
+        let mut id = 1;
+        while self.track(id).is_some() {
+            id += 1;
+        }
+        self.tracks.push(Track::new(id, name)?);
+        Ok(id)
+    }
+
+    /// Remove a track and every clip and automation clip on it.
+    pub fn remove_track(&mut self, id: u32) -> Option<Track> {
+        let index = self.tracks.iter().position(|track| track.id == id)?;
+        let track = self.tracks.remove(index);
+        self.clips.retain(|clip| clip.track != id);
+        self.automations.retain(|clip| clip.track != id);
+        Some(track)
+    }
+
+    /// Move a track to a new display position.
+    pub fn move_track(&mut self, id: u32, to: usize) -> Result<(), PlaylistError> {
+        if to >= self.tracks.len() {
+            return Err(PlaylistError::InvalidTrack(to as u32));
+        }
+        let from = self
+            .tracks
+            .iter()
+            .position(|track| track.id == id)
+            .ok_or(PlaylistError::InvalidTrack(id))?;
+        let track = self.tracks.remove(from);
+        self.tracks.insert(to, track);
+        Ok(())
+    }
+
+    /// Clips in insertion order.
+    pub fn clips(&self) -> &[PlaylistClip] {
+        &self.clips
+    }
+
+    /// One clip by id.
+    pub fn clip(&self, id: u64) -> Option<&PlaylistClip> {
+        self.clips.iter().find(|clip| clip.id == id)
+    }
+
+    /// One clip by id, for editing. Call `validate` after a raw edit.
+    pub fn clip_mut(&mut self, id: u64) -> Option<&mut PlaylistClip> {
+        self.clips.iter_mut().find(|clip| clip.id == id)
+    }
+
+    /// Clips on one track, in insertion order.
+    pub fn clips_on(&self, track: u32) -> Vec<&PlaylistClip> {
+        self.clips
+            .iter()
+            .filter(|clip| clip.track == track)
+            .collect()
+    }
+
+    /// Add a clip. The playlist assigns the id.
+    pub fn add_clip(&mut self, mut clip: PlaylistClip) -> Result<u64, PlaylistError> {
+        if self.track(clip.track).is_none() {
+            return Err(PlaylistError::InvalidTrack(clip.track));
+        }
+        clip.validate()?;
+        let id = self.next_clip_id;
+        clip.id = id;
+        self.check_overlap(&clip, None)?;
+        self.next_clip_id = self.next_clip_id.saturating_add(1);
+        self.clips.push(clip);
+        Ok(id)
+    }
+
+    /// Remove one clip.
+    pub fn remove_clip(&mut self, id: u64) -> Option<PlaylistClip> {
+        let index = self.clips.iter().position(|clip| clip.id == id)?;
+        Some(self.clips.remove(index))
+    }
+
+    /// Move a clip to a track and start tick.
+    pub fn move_clip(&mut self, id: u64, track: u32, start: Tick) -> Result<(), PlaylistError> {
+        if self.track(track).is_none() {
+            return Err(PlaylistError::InvalidTrack(track));
+        }
+        let index = self.clip_index(id)?;
+        let mut clip = self.clips[index].clone();
+        clip.track = track;
+        clip.start = start;
+        clip.validate()?;
+        self.check_overlap(&clip, Some(id))?;
+        self.clips[index] = clip;
+        Ok(())
+    }
+
+    /// Change the visible start, length and source offset of a clip.
+    pub fn trim_clip(
+        &mut self,
+        id: u64,
+        start: Tick,
+        length: Tick,
+        offset: Tick,
+    ) -> Result<(), PlaylistError> {
+        let index = self.clip_index(id)?;
+        let mut clip = self.clips[index].clone();
+        clip.start = start;
+        clip.length = length;
+        clip.offset = offset;
+        clip.validate()?;
+        self.check_overlap(&clip, Some(id))?;
+        self.clips[index] = clip;
+        Ok(())
+    }
+
+    /// Change the source offset without moving the clip.
+    pub fn slip_clip(&mut self, id: u64, delta: Tick) -> Result<(), PlaylistError> {
+        let index = self.clip_index(id)?;
+        let offset = self.clips[index].offset.saturating_add(delta);
+        if offset < 0 {
+            return Err(PlaylistError::InvalidTick(offset));
+        }
+        self.clips[index].offset = offset;
+        Ok(())
+    }
+
+    /// Set the clip fade lengths.
+    pub fn set_fades(
+        &mut self,
+        id: u64,
+        fade_in: Tick,
+        fade_out: Tick,
+    ) -> Result<(), PlaylistError> {
+        let index = self.clip_index(id)?;
+        self.clips[index].fades.fade_in = fade_in;
+        self.clips[index].fades.fade_out = fade_out;
+        self.clips[index].validate()?;
+        Ok(())
+    }
+
+    /// Split a clip at a tick inside it. Returns the left and right ids.
+    pub fn split_clip(&mut self, id: u64, at: Tick) -> Result<(u64, u64), PlaylistError> {
+        let index = self.clip_index(id)?;
+        let original = self.clips[index].clone();
+        if at <= original.start || at >= original.end() {
+            return Err(PlaylistError::InvalidRange {
+                start: original.start,
+                end: original.end(),
+            });
+        }
+        let right_id = self.next_clip_id;
+        let original_end = original.end();
+        let mut left = original.clone();
+        let mut right = original.clone();
+        left.length = at - left.start;
+        left.fades.fade_out = left.fades.fade_out.min(left.length);
+        left.fades.fade_in = left.fades.fade_in.min(left.length);
+        right.id = right_id;
+        right.start = at;
+        right.length = original_end - at;
+        right.offset = right.offset.saturating_add(at - original.start);
+        right.fades.fade_in = 0;
+        right.fades.fade_out = right.fades.fade_out.min(right.length);
+        left.validate()?;
+        right.validate()?;
+        self.clips[index] = left;
+        self.clips.push(right);
+        self.next_clip_id = self.next_clip_id.saturating_add(1);
+        Ok((id, right_id))
+    }
+
+    /// Duplicate a clip to a track and start tick.
+    pub fn duplicate_clip(
+        &mut self,
+        id: u64,
+        track: u32,
+        start: Tick,
+    ) -> Result<u64, PlaylistError> {
+        if self.track(track).is_none() {
+            return Err(PlaylistError::InvalidTrack(track));
+        }
+        let source = self.clip(id).ok_or(PlaylistError::UnknownClip(id))?.clone();
+        let mut copy = source;
+        copy.id = self.next_clip_id;
+        copy.track = track;
+        copy.start = start;
+        copy.validate()?;
+        self.check_overlap(&copy, None)?;
+        self.next_clip_id = self.next_clip_id.saturating_add(1);
+        let new_id = copy.id;
+        self.clips.push(copy);
+        Ok(new_id)
+    }
+
+    /// Merge two adjacent clips that read the same source. The left clip
+    /// keeps its properties and length grows by the right clip.
+    pub fn merge_clips(&mut self, left: u64, right: u64) -> Result<(), PlaylistError> {
+        if left == right {
+            return Err(PlaylistError::UnknownClip(right));
+        }
+        let left_index = self.clip_index(left)?;
+        let right_index = self.clip_index(right)?;
+        let left_clip = self.clips[left_index].clone();
+        let right_clip = self.clips[right_index].clone();
+        if left_clip.track != right_clip.track
+            || !left_clip.kind.same_source(right_clip.kind)
+            || left_clip.end() != right_clip.start
+        {
+            return Err(PlaylistError::InvalidRange {
+                start: left_clip.start,
+                end: right_clip.start,
+            });
+        }
+        self.clips[left_index].length = left_clip.length.saturating_add(right_clip.length);
+        self.clips.remove(right_index);
+        Ok(())
+    }
+
+    /// Exclusive end of the last clip.
+    pub fn song_end(&self) -> Tick {
+        self.clips.iter().map(PlaylistClip::end).max().unwrap_or(0)
+    }
+
+    /// Automation clips.
+    pub fn automations(&self) -> &[AutomationClip] {
+        &self.automations
+    }
+
+    /// One automation clip by id.
+    pub fn automation(&self, id: u64) -> Option<&AutomationClip> {
+        self.automations.iter().find(|clip| clip.id == id)
+    }
+
+    /// One automation clip by id, for point editing.
+    pub fn automation_mut(&mut self, id: u64) -> Option<&mut AutomationClip> {
+        self.automations.iter_mut().find(|clip| clip.id == id)
+    }
+
+    /// Automation clips on one track.
+    pub fn automations_on(&self, track: u32) -> Vec<&AutomationClip> {
+        self.automations
+            .iter()
+            .filter(|clip| clip.track == track)
+            .collect()
+    }
+
+    /// Add an automation clip. The playlist assigns the id.
+    pub fn add_automation(&mut self, mut clip: AutomationClip) -> Result<u64, PlaylistError> {
+        if self.track(clip.track).is_none() {
+            return Err(PlaylistError::InvalidTrack(clip.track));
+        }
+        let id = self.next_automation_id;
+        clip.id = id;
+        self.next_automation_id = self.next_automation_id.saturating_add(1);
+        self.automations.push(clip);
+        Ok(id)
+    }
+
+    /// Remove one automation clip.
+    pub fn remove_automation(&mut self, id: u64) -> Option<AutomationClip> {
+        let index = self.automations.iter().position(|clip| clip.id == id)?;
+        Some(self.automations.remove(index))
+    }
+
+    /// Markers sorted by tick.
+    pub fn markers(&self) -> &[Marker] {
+        &self.markers
+    }
+
+    /// Add a marker and return its sorted index.
+    pub fn add_marker(
+        &mut self,
+        tick: Tick,
+        name: impl Into<String>,
+    ) -> Result<usize, PlaylistError> {
+        let marker = Marker::new(tick, name, 0)?;
+        self.markers.push(marker);
+        self.markers
+            .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.name.cmp(&b.name)));
+        Ok(self
+            .markers
+            .iter()
+            .position(|known| known.tick == tick)
+            .unwrap_or(0))
+    }
+
+    /// Remove a marker by sorted index.
+    pub fn remove_marker(&mut self, index: usize) -> Option<Marker> {
+        if index >= self.markers.len() {
+            return None;
+        }
+        Some(self.markers.remove(index))
+    }
+
+    /// Rename a marker by sorted index.
+    pub fn rename_marker(
+        &mut self,
+        index: usize,
+        name: impl Into<String>,
+    ) -> Result<(), PlaylistError> {
+        if index >= self.markers.len() {
+            return Err(PlaylistError::InvalidMarker(index));
+        }
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err(PlaylistError::EmptyName);
+        }
+        self.markers[index].name = name;
+        Ok(())
+    }
+
+    /// Next marker strictly after `tick`.
+    pub fn next_marker(&self, tick: Tick) -> Option<&Marker> {
+        self.markers.iter().find(|marker| marker.tick > tick)
+    }
+
+    /// Previous marker strictly before `tick`.
+    pub fn previous_marker(&self, tick: Tick) -> Option<&Marker> {
+        self.markers.iter().rev().find(|marker| marker.tick < tick)
+    }
+
+    /// Add a counted marker series, as the marker settings form does.
+    pub fn add_marker_series(
+        &mut self,
+        start: Tick,
+        count: usize,
+        spacing: Tick,
+    ) -> Result<Vec<usize>, PlaylistError> {
+        if start < 0 || spacing < 1 || count == 0 || count > 512 {
+            return Err(PlaylistError::InvalidRange {
+                start,
+                end: start.saturating_add(spacing.saturating_mul(count as Tick)),
+            });
+        }
+        let mut indexes = Vec::with_capacity(count);
+        for index in 0..count {
+            let tick = start.saturating_add(spacing.saturating_mul(index as Tick));
+            indexes.push(self.add_marker(tick, format!("Marker {}", index + 1))?);
+        }
+        Ok(indexes)
+    }
+
+    /// Regions sorted by start.
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+
+    /// Add a region.
+    pub fn add_region(
+        &mut self,
+        start: Tick,
+        end: Tick,
+        name: impl Into<String>,
+    ) -> Result<usize, PlaylistError> {
+        let region = Region::new(start, end, name, 0)?;
+        self.regions.push(region);
+        self.regions.sort_by_key(|known| known.start);
+        Ok(self
+            .regions
+            .iter()
+            .position(|known| known.start == start)
+            .unwrap_or(0))
+    }
+
+    /// Remove a region by sorted index.
+    pub fn remove_region(&mut self, index: usize) -> Option<Region> {
+        if index >= self.regions.len() {
+            return None;
+        }
+        Some(self.regions.remove(index))
+    }
+
+    /// Rename a region by sorted index.
+    pub fn rename_region(
+        &mut self,
+        index: usize,
+        name: impl Into<String>,
+    ) -> Result<(), PlaylistError> {
+        if index >= self.regions.len() {
+            return Err(PlaylistError::InvalidRegion(index));
+        }
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err(PlaylistError::EmptyName);
+        }
+        self.regions[index].name = name;
+        Ok(())
+    }
+
+    /// Turn a marker into a region that ends at `end`.
+    pub fn marker_to_region(&mut self, index: usize, end: Tick) -> Result<usize, PlaylistError> {
+        if index >= self.markers.len() {
+            return Err(PlaylistError::InvalidMarker(index));
+        }
+        let marker = self.markers[index].clone();
+        let region = Region::new(marker.tick, end, marker.name, marker.color)?;
+        self.markers.remove(index);
+        self.regions.push(region);
+        self.regions.sort_by_key(|known| known.start);
+        Ok(self
+            .regions
+            .iter()
+            .position(|known| known.start == marker.tick)
+            .unwrap_or(0))
+    }
+
+    /// Turn a region into a marker at its start.
+    pub fn region_to_marker(&mut self, index: usize) -> Result<usize, PlaylistError> {
+        if index >= self.regions.len() {
+            return Err(PlaylistError::InvalidRegion(index));
+        }
+        let region = self.regions[index].clone();
+        self.regions.remove(index);
+        let marker = Marker::new(region.start, region.name, region.color)?;
+        self.markers.push(marker);
+        self.markers
+            .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.name.cmp(&b.name)));
+        Ok(self
+            .markers
+            .iter()
+            .position(|known| known.tick == region.start)
+            .unwrap_or(0))
+    }
+
+    /// Playback mode.
+    pub const fn mode(&self) -> PlayMode {
+        self.mode
+    }
+
+    /// Set the playback mode.
+    pub fn set_mode(&mut self, mode: PlayMode) {
+        self.mode = mode;
+    }
+
+    /// Selected pattern for Pattern mode.
+    pub const fn pattern(&self) -> u32 {
+        self.pattern
+    }
+
+    /// Select the pattern for Pattern mode.
+    pub fn set_pattern(&mut self, pattern: u32) -> Result<(), PlaylistError> {
+        if pattern == 0 {
+            return Err(PlaylistError::UnknownPattern(0));
+        }
+        self.pattern = pattern;
+        Ok(())
+    }
+
+    /// Resolve note events for the current mode.
+    ///
+    /// Pattern mode loops the selected pattern and ignores clips. Song mode
+    /// reads the pattern clips and applies track mute and solo. Audio and
+    /// automation clips do not produce note events.
+    pub fn events(
+        &self,
+        bank: &PatternBank,
+        from: Tick,
+        to: Tick,
+    ) -> Result<Vec<PlaylistEvent>, PlaylistError> {
+        if from < 0 {
+            return Err(PlaylistError::InvalidTick(from));
+        }
+        if to <= from {
+            return Ok(Vec::new());
+        }
+        match self.mode {
+            PlayMode::Pattern => self.pattern_events(bank, self.pattern, from, to),
+            PlayMode::Song => self.song_events(bank, from, to),
+        }
+    }
+
+    /// Resolve one pattern, tiled from tick zero to the end of the range.
+    pub fn pattern_events(
+        &self,
+        bank: &PatternBank,
+        pattern_id: u32,
+        from: Tick,
+        to: Tick,
+    ) -> Result<Vec<PlaylistEvent>, PlaylistError> {
+        if from < 0 {
+            return Err(PlaylistError::InvalidTick(from));
+        }
+        if to <= from {
+            return Ok(Vec::new());
+        }
+        let pattern = bank
+            .get(pattern_id)
+            .ok_or(PlaylistError::UnknownPattern(pattern_id))?;
+        if pattern.length < 1 {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        let mut repeat = from.div_euclid(pattern.length).max(0) * pattern.length;
+        while repeat < to {
+            for note in pattern.notes.iter() {
+                if note.start >= pattern.length {
+                    continue;
+                }
+                let tick = repeat.saturating_add(note.start);
+                if tick < from {
+                    continue;
+                }
+                if tick >= to {
+                    break;
+                }
+                let note_end = note.end().min(pattern.length);
+                let length = (note_end - note.start).max(1);
+                out.push(PlaylistEvent {
+                    tick,
+                    key: note.key,
+                    velocity: note.velocity,
+                    length,
+                    pan: note.pan,
+                    pitch: note.pitch,
+                    slide: note.slide,
+                    porta: note.porta,
+                    track: 0,
+                    pattern: pattern_id,
+                    clip: 0,
+                });
+            }
+            repeat = repeat.saturating_add(pattern.length);
+        }
+        out.sort_by_key(|event| (event.tick, event.key));
+        Ok(out)
+    }
+
+    /// Resolve pattern clips on audible tracks.
+    pub fn song_events(
+        &self,
+        bank: &PatternBank,
+        from: Tick,
+        to: Tick,
+    ) -> Result<Vec<PlaylistEvent>, PlaylistError> {
+        if from < 0 {
+            return Err(PlaylistError::InvalidTick(from));
+        }
+        if to <= from {
+            return Ok(Vec::new());
+        }
+        let any_solo = self.tracks.iter().any(|track| track.solo);
+        let mut out = Vec::new();
+        for clip in &self.clips {
+            if !clip.is_pattern() || clip.muted {
+                continue;
+            }
+            let track = self
+                .track(clip.track)
+                .ok_or(PlaylistError::InvalidTrack(clip.track))?;
+            if !track.is_audible(any_solo) {
+                continue;
+            }
+            let pattern_id = clip.kind.source();
+            let pattern = bank
+                .get(pattern_id)
+                .ok_or(PlaylistError::UnknownPattern(pattern_id))?;
+            if pattern.length < 1 {
+                continue;
+            }
+            let clip_end = clip.end();
+            for note in pattern.notes.iter() {
+                if note.start >= pattern.length {
+                    continue;
+                }
+                let tick = clip.start - clip.offset + note.start;
+                if tick < clip.start || tick >= clip_end || tick < from || tick >= to {
+                    continue;
+                }
+                let note_end = note.end().min(pattern.length);
+                let length = (note_end - note.start).min(clip_end - tick).max(1);
+                out.push(PlaylistEvent {
+                    tick,
+                    key: note.key,
+                    velocity: note.velocity,
+                    length,
+                    pan: note.pan,
+                    pitch: note.pitch,
+                    slide: note.slide,
+                    porta: note.porta,
+                    track: clip.track,
+                    pattern: pattern_id,
+                    clip: clip.id,
+                });
+            }
+        }
+        out.sort_by_key(|event| (event.tick, event.track, event.key));
+        Ok(out)
+    }
+
+    fn clip_index(&self, id: u64) -> Result<usize, PlaylistError> {
+        self.clips
+            .iter()
+            .position(|clip| clip.id == id)
+            .ok_or(PlaylistError::UnknownClip(id))
+    }
+
+    fn check_overlap(&self, clip: &PlaylistClip, skip: Option<u64>) -> Result<(), PlaylistError> {
+        let end = clip.end();
+        for known in &self.clips {
+            if Some(known.id) == skip {
+                continue;
+            }
+            if known.track == clip.track && known.start < end && clip.start < known.end() {
+                return Err(PlaylistError::Overlap {
+                    track: clip.track,
+                    tick: clip.start,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        automation::{AutomationMode, AutomationPoint, AutomationTarget},
+        clip::ClipKind,
+    };
+    use rustdaw_sequencer::{Note, Pattern};
+
+    fn playlist() -> Playlist {
+        let mut playlist = Playlist::new();
+        playlist.add_track("Track 1").unwrap();
+        playlist
+    }
+
+    fn bank_with_note(key: u8, note_tick: Tick, pattern_length: Tick) -> PatternBank {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 1).unwrap();
+        let pattern: &mut Pattern = bank.get_mut(id).unwrap();
+        pattern.length = pattern_length;
+        pattern
+            .notes
+            .add(Note::new(key, note_tick, 24).unwrap())
+            .unwrap();
+        bank
+    }
+
+    #[test]
+    fn tracks_get_free_ids_and_remove_their_clips() {
+        let mut playlist = Playlist::new();
+        assert_eq!(playlist.add_track("A").unwrap(), 1);
+        assert_eq!(playlist.add_track("B").unwrap(), 2);
+        let clip = PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 0, 96, 0).unwrap();
+        let clip_id = playlist.add_clip(clip).unwrap();
+        playlist.remove_track(1).unwrap();
+        assert!(playlist.clip(clip_id).is_none());
+        assert_eq!(playlist.tracks().len(), 1);
+        playlist.move_track(2, 0).unwrap();
+        assert_eq!(playlist.tracks()[0].id, 2);
+    }
+
+    #[test]
+    fn clips_refuse_overlap_and_move() {
+        let mut playlist = playlist();
+        let id = playlist
+            .add_clip(PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 0, 96, 0).unwrap())
+            .unwrap();
+        assert_eq!(
+            playlist.add_clip(
+                PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 48, 96, 0).unwrap()
+            ),
+            Err(PlaylistError::Overlap { track: 1, tick: 48 })
+        );
+        playlist.move_clip(id, 1, 96).unwrap();
+        assert_eq!(playlist.clip(id).unwrap().start, 96);
+        assert_eq!(playlist.song_end(), 192);
+    }
+
+    #[test]
+    fn split_merge_slip_and_fades() {
+        let mut playlist = playlist();
+        let id = playlist
+            .add_clip(PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 0, 96, 0).unwrap())
+            .unwrap();
+        let (left, right) = playlist.split_clip(id, 48).unwrap();
+        assert_eq!(playlist.clip(left).unwrap().length, 48);
+        assert_eq!(playlist.clip(right).unwrap().start, 48);
+        assert_eq!(playlist.clip(right).unwrap().offset, 48);
+        playlist.slip_clip(right, 12).unwrap();
+        assert_eq!(playlist.clip(right).unwrap().offset, 60);
+        assert!(playlist.set_fades(left, 24, 24).is_ok());
+        assert!(playlist.set_fades(left, 30, 30).is_err());
+        playlist.merge_clips(left, right).unwrap();
+        assert_eq!(playlist.clip(left).unwrap().length, 96);
+        assert!(playlist.clip(right).is_none());
+    }
+
+    #[test]
+    fn pattern_clip_offsets_and_trim() {
+        let mut bank = bank_with_note(60, 24, 96);
+        let mut playlist = playlist();
+        let id = playlist
+            .add_clip(PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 96, 48, 24).unwrap())
+            .unwrap();
+        let events = playlist.song_events(&bank, 0, 1000).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].tick, 96);
+        assert_eq!(events[0].length, 24);
+        assert_eq!(events[0].clip, id);
+        bank.get_mut(1).unwrap().notes.clear();
+        assert!(playlist.song_events(&bank, 0, 1000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pattern_mode_loops_and_song_mode_reads_clips() {
+        let bank = bank_with_note(60, 0, 96);
+        let mut playlist = playlist();
+        playlist
+            .add_clip(PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 0, 192, 0).unwrap())
+            .unwrap();
+        playlist.set_mode(PlayMode::Song);
+        assert_eq!(playlist.events(&bank, 0, 192).unwrap().len(), 1);
+        playlist.set_mode(PlayMode::Pattern);
+        assert_eq!(playlist.events(&bank, 0, 192).unwrap().len(), 2);
+        assert_eq!(playlist.events(&bank, 96, 192).unwrap()[0].tick, 96);
+        playlist.track_mut(1).unwrap().muted = true;
+        playlist.set_mode(PlayMode::Song);
+        assert!(playlist.events(&bank, 0, 192).unwrap().is_empty());
+    }
+
+    #[test]
+    fn automation_and_markers_edit() {
+        let mut playlist = playlist();
+        let target = AutomationTarget::new(1, "Volume").unwrap();
+        let mut automation =
+            AutomationClip::new(1, target, 0, 96, 0, AutomationMode::Envelope).unwrap();
+        automation
+            .add_point(AutomationPoint::new(0, 0.0).unwrap())
+            .unwrap();
+        automation
+            .add_point(AutomationPoint::new(96, 1.0).unwrap())
+            .unwrap_err();
+        automation
+            .add_point(AutomationPoint::new(48, 1.0).unwrap())
+            .unwrap();
+        let id = playlist.add_automation(automation).unwrap();
+        assert_eq!(playlist.automation(id).unwrap().points.len(), 2);
+        assert!(playlist
+            .automation_mut(id)
+            .unwrap()
+            .remove_point(0)
+            .is_err());
+        assert_eq!(playlist.markers().len(), 0);
+        let marker = playlist.add_marker(96, "Verse").unwrap();
+        assert_eq!(playlist.next_marker(0).unwrap().tick, 96);
+        assert!(playlist.previous_marker(96).is_none());
+        assert_eq!(playlist.previous_marker(97).unwrap().tick, 96);
+        let region = playlist.marker_to_region(marker, 192).unwrap();
+        assert_eq!(playlist.regions()[region].end, 192);
+        assert_eq!(playlist.region_to_marker(region).unwrap(), 0);
+        assert_eq!(playlist.markers()[0].name, "Verse");
+    }
+
+    #[test]
+    fn marker_series_and_song_end() {
+        let mut playlist = playlist();
+        let indexes = playlist.add_marker_series(0, 4, 96).unwrap();
+        assert_eq!(indexes.len(), 4);
+        assert_eq!(playlist.markers().len(), 4);
+        assert_eq!(playlist.markers()[3].tick, 288);
+        playlist
+            .add_clip(PlaylistClip::new(ClipKind::Audio { source: 5 }, 1, 384, 96, 0).unwrap())
+            .unwrap();
+        assert_eq!(playlist.song_end(), 480);
+        assert!(playlist.remove_region(99).is_none());
+    }
+}

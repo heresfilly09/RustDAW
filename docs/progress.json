@@ -39,7 +39,7 @@
         {
           "name": "Per-subsystem RE notes",
           "status": "in_progress",
-          "progress": "6/20"
+          "progress": "7/20"
         },
         {
           "name": "Code review graph",
@@ -257,7 +257,7 @@
       "components": [
         {
           "name": "Timeline with tracks",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Pattern clips",
