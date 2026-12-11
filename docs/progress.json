@@ -172,7 +172,8 @@
         },
         {
           "name": "Metering",
-          "status": "not_started"
+          "status": "done",
+          "progress": "peak/RMS/K-weighted LUFS"
         }
       ]
     },

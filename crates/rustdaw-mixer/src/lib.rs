@@ -15,6 +15,7 @@ pub mod inserts;
 pub mod layout;
 pub mod master;
 pub mod matrix;
+pub mod meter;
 pub mod records;
 pub mod resampler;
 pub mod sends;
@@ -44,6 +45,7 @@ pub use layout::{
 };
 pub use master::{MasterBus, MasterError};
 pub use matrix::{Connection, RoutingError, RoutingMatrix};
+pub use meter::{Meter, MeterError, MeterReading, MAX_METER_CHANNELS};
 pub use records::{RouteRecord, SendRecord, SendSource, ROUTE_RECORD_SIZE, SEND_RECORD_COUNT};
 pub use resampler::{apply_resampler_defaults, ResamplerClass, RESAMPLER_CLASS};
 pub use sends::{AuxBus, Send, SendBank, SendError, MAX_SENDS};

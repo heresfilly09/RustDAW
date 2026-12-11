@@ -1604,3 +1604,14 @@ one fixed block, applies the output gain, then runs the existing
 `rustdaw_effects::Limiter`. Bypass removes its 96-sample latency. Tests cover
 summing before gain, the ceiling under a loud sum, bypass, latency and shape
 checks before the output is cleared.
+
+## 12. Metering
+
+`TAudioMixer` owns the mixer meter path; `TWAVVolumeter` is the separate
+waveform volume meter. `Meter` keeps four fixed channels: per-block peak and
+RMS, peak hold since reset, and integrated loudness. The loudness path applies
+a K-weighting pre-filter (1.681 kHz +4 dB shelf and 38 Hz high-pass, RBJ
+coefficients at the meter rate), sums the channel mean squares and reports
+`-0.691 + 10 log10(sum)`. Gating is not implemented, so the value is
+approximate. A full-scale stereo 1 kHz tone reads about 0 LUFS; tests cover
+peak, RMS, hold, reset, silence and shape checks.
