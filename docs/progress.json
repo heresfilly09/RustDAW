@@ -241,6 +241,10 @@
         {
           "name": "MIDI recording",
           "status": "done"
+        },
+        {
+          "name": "Playback scheduler",
+          "status": "done"
         }
       ]
     },

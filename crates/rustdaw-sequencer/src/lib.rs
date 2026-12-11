@@ -17,6 +17,7 @@
 //! - `pattern`: patterns, clips and arrangement playback.
 //! - `step`: the step grid and burn-to-pattern.
 //! - `record`: MIDI recording, loop takes and commit.
+//! - `playback`: tick-to-sample scheduling into the engine event queue.
 //!
 //! The crate is safe: it has no FFI and no raw pointer.
 //!
@@ -27,6 +28,7 @@ pub mod lanes;
 pub mod note;
 pub mod pattern;
 pub mod piano_roll;
+pub mod playback;
 pub mod quantize;
 pub mod record;
 pub mod step;
@@ -37,6 +39,7 @@ pub use lanes::{ControllerLane, VelocityLane};
 pub use note::{is_black_key, note_name, Note, NoteSet, KEY_COUNT};
 pub use pattern::{Arrangement, Clip, Pattern, PatternBank, PlayEvent};
 pub use piano_roll::{NoteEditor, PianoRollView, Rect};
+pub use playback::{NoteEvent, NoteEventKind, PlaybackScheduler};
 pub use quantize::{quantize_notes, snap_floor, snap_tick, Grid, GrooveTemplate, QuantizeOptions};
 pub use record::{MidiRecorder, RecordMode};
 pub use step::{Step, StepRow, StepSequencer};
@@ -79,6 +82,8 @@ pub enum SequencerError {
     InvalidStrength(f32),
     /// A tempo is zero, negative or not finite.
     InvalidTempo(f64),
+    /// A sample rate is outside the playback range.
+    InvalidSampleRate(u32),
     /// A step index is outside the grid.
     InvalidStep(usize),
     /// A loop range is empty or outside the step grid.
@@ -126,6 +131,8 @@ pub enum SequencerError {
     NotRecording,
     /// A MIDI message or recorder rule failed.
     Midi(String),
+    /// The engine event queue refused a playback event.
+    Engine(rustdaw_engine::EngineError),
 }
 
 impl fmt::Display for SequencerError {
@@ -138,6 +145,7 @@ impl fmt::Display for SequencerError {
             Self::InvalidGrid(ticks) => write!(f, "invalid grid of {ticks} ticks"),
             Self::InvalidStrength(value) => write!(f, "invalid quantize strength {value}"),
             Self::InvalidTempo(bpm) => write!(f, "invalid tempo {bpm}"),
+            Self::InvalidSampleRate(rate) => write!(f, "invalid sample rate {rate}"),
             Self::InvalidStep(index) => write!(f, "invalid step {index}"),
             Self::InvalidLoop { start, end } => {
                 write!(f, "invalid step loop {start}..{end}")
@@ -162,7 +170,14 @@ impl fmt::Display for SequencerError {
             Self::NoteOffWithoutOn(key) => write!(f, "note-off for key {key} without note-on"),
             Self::NotRecording => f.write_str("MIDI recording is not active"),
             Self::Midi(message) => write!(f, "MIDI error: {message}"),
+            Self::Engine(error) => write!(f, "playback error: {error}"),
         }
+    }
+}
+
+impl From<rustdaw_engine::EngineError> for SequencerError {
+    fn from(error: rustdaw_engine::EngineError) -> Self {
+        Self::Engine(error)
     }
 }
 

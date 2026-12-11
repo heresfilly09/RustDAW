@@ -6,7 +6,7 @@
 //! `0xC5C980`, which clamps every note length to at least one tick. Strings
 //! name loop recording, blend-recorded-notes and the four rec-quantize menus.
 //!
-//! See `08-sequencer.md` section 9.
+//! See `08-sequencer.md` section 10.
 
 use crate::{
     note::Note,
