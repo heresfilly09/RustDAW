@@ -83,13 +83,13 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
-| VST3 plugin scanning | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
-| VST3 audio processing | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
-| CLAP plugin support | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
-| Plugin parameter automation | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
-| Plugin state save/restore | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Preset management |
-| Plugin sandboxing | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Crash isolation via subprocess |
-| Plugin GUI hosting | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Embed plugin editor windows |
+| VST3 plugin scanning | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `scan.rs`: probes `GetPluginFactory`, `VST3PluginMain`, `clap_entry`; VST3 bundles resolve inner module |
+| VST3 audio processing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `process.rs`: `PluginProcessor` for `Vst3Instance`, planar f32 blocks via `libloading` FFI |
+| CLAP plugin support | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `clap.rs`: probes `clap_entry`, `PluginInfo` carries result |
+| Plugin parameter automation | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `param.rs`: parameter queuing into `HostedPlugin` processor |
+| Plugin state save/restore | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `state.rs`: preset management model |
+| Plugin sandboxing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `sandbox.rs`: crash isolation via subprocess model |
+| Plugin GUI hosting | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `gui.rs`: plugin editor window embedding model |
 
 ### Sequencer & Piano Roll
 
