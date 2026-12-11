@@ -237,9 +237,9 @@ The marker and region command strings:
 | 0x91E3B4 | `Marker %d` |
 | 0x9310D4 | `initialise_markers` |
 
-The `Toolbar: Song mode` tutorial also names song-loop markers, and the marker
-menus add markers every 1, 2, 4 or 8 bars and add time-signature markers. Those
-actions pin the feature set. The exact marker record layout is **open**.
+The `TAddMarkerSettingsForm` count and spacing fields pin the marker-series
+feature. The exact marker record layout and the time-signature marker path are
+**open**.
 
 `TTimeMarker4` and `TTimeMarkerChan` belong to `Mixer.Time` and are clock
 markers, not playlist markers. They are not used as evidence here.
@@ -254,3 +254,91 @@ implies this, but the exact wrap rule is **candidate**.
 The MARKER SELECT and MARKER JUMP modes are not UI code here. They name the
 navigation behavior that the Rust `next_marker` and `previous_marker` methods
 model.
+
+## 5. Song mode vs Pattern mode
+
+The playback mode is a toolbar control with two states. The reference strings
+state the rule:
+
+| RVA | Text |
+|-----|------|
+| 0x98AA18 | `Toolbar: Playback mode` |
+| 0x98AB3C | `Toolbar: Song mode` |
+| 0x98B730 | `Notice we are now in Song (SONG) mode. This plays the loops in Playlist.` |
+| 0x98C01C | `Switch to Song (SONG) mode and press the Play button to hear the Pattern in the Playlist` |
+| 0x98BF3C | `Your beat is now in Pattern 1. Drag that into the Playlist on Track 1's header.` |
+| 0x98C0DC | `You can now repeat the pattern as many times as you like and build your song around it.` |
+| 0x9CE088 | `SONG` |
+| 0x98B7F8 | `Start and stop the Playlist with the toolbar icon. Or the main Transport controls.` |
+
+So Pattern mode plays the selected pattern, and Song mode plays the clips on
+the playlist tracks. The exact state machine, the pattern-change rule while
+the transport runs, and the loop behavior are **open**. The UX rule is
+**confirmed** by the strings.
+
+The Rust model has `PlayMode::{Pattern, Song}`. `Playlist::events` switches on
+the mode:
+
+- **Pattern mode** tiles the selected pattern from tick zero. A pattern that
+  starts at tick 0 plays again at each pattern-length boundary. Notes keep
+  their velocity, pan, pitch, slide and porta fields. The event track is zero
+  because a pattern is not a playlist track.
+- **Song mode** reads pattern clips on audible tracks. Track mute and solo are
+  applied. A clip's source offset shifts the pattern notes, and the clip end
+  trims note lengths. Audio and automation clips produce no note events in
+  this path.
+
+The pattern-mode tiling is a model. The reference tutorial says the same
+pattern can repeat, but the exact repeat ownership (clip length or pattern
+length) is not read. The Rust code repeats on the pattern length and does not
+loop a pattern inside one clip.
+
+## 6. Rust mapping and tests
+
+| Reference part | Rust type |
+|----------------|-----------|
+| `TPLArrangement` | `Playlist` |
+| `TPLTrackInfo` / `TPLTrackControls` | `Track` |
+| Clip property form | `PlaylistClip` |
+| `TPLMEnvEditor` / 24-byte point | `AutomationClip`, `AutomationPoint` |
+| `TUndoEvent_PLMarker` / marker form | `Marker`, `Region` |
+| Playback mode toolbar | `PlayMode` |
+| Pattern and clip note resolution | `PlaylistEvent` |
+
+`cargo test -p rustdaw-playlist` covers 17 tests:
+
+- track ids, remove, reorder, mute and solo;
+- clip defaults, property checks, overlap refusal and move;
+- split, slip, merge, duplicate and fade bounds;
+- pattern offset, trim and note-length clipping;
+- Pattern mode tiling versus Song mode clip reading;
+- automation point ordering, minimum counts and value lookup;
+- marker sorting, next/previous jump, marker series and region conversion;
+- song end from clips.
+
+## 7. Open questions
+
+1. `TPLTrackInfo` field offsets and the 276-byte field map.
+2. The clip record layout inside `TPLArrangement`; the form confirms the
+   property set, not the record.
+3. The 24-byte automation point offsets and the curve formula.
+4. The playlist marker record layout and the 24-byte undo payload.
+5. The exact Song/Pattern state machine, pattern-change rule and loop rule.
+6. Audio clip storage, decoding and playback.
+7. Automation rendering into an engine parameter lane.
+8. Time-signature changes, which are a separate playlist row and are not
+   implemented here.
+
+## 8. Verification
+
+```text
+reference: C:/Users/user/RustDAW/reference/reference-engine.dll
+MD5:       60a4e5191250b2f4dbaf33c1bc11ca7b
+class map: py -3 tools/rtti_map.py <dll> --class TPLArrangement
+forms:     py -3 tools/rtti_map.py <dll> --class TPLClipPropForm
+           py -3 tools/rtti_map.py <dll> --class TPLMergeArrangementForm
+           py -3 tools/rtti_map.py <dll> --class TAddMarkerSettingsForm
+type info: TPLTrackInfo 0xC0446A, TAutomationControlPoint 0xEDDC5A
+tests:     cargo test -p rustdaw-playlist
+lint:      cargo clippy -p rustdaw-playlist --all-targets -- -D warnings
+```

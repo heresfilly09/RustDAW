@@ -201,9 +201,11 @@ impl Playlist {
         fade_out: Tick,
     ) -> Result<(), PlaylistError> {
         let index = self.clip_index(id)?;
-        self.clips[index].fades.fade_in = fade_in;
-        self.clips[index].fades.fade_out = fade_out;
-        self.clips[index].validate()?;
+        let mut clip = self.clips[index].clone();
+        clip.fades.fade_in = fade_in;
+        clip.fades.fade_out = fade_out;
+        clip.validate()?;
+        self.clips[index] = clip;
         Ok(())
     }
 
@@ -752,6 +754,7 @@ mod tests {
         assert_eq!(playlist.clip(right).unwrap().offset, 60);
         assert!(playlist.set_fades(left, 24, 24).is_ok());
         assert!(playlist.set_fades(left, 30, 30).is_err());
+        assert_eq!(playlist.clip(left).unwrap().fades.fade_in, 24);
         playlist.merge_clips(left, right).unwrap();
         assert_eq!(playlist.clip(left).unwrap().length, 96);
         assert!(playlist.clip(right).is_none());

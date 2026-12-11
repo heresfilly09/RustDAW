@@ -280,6 +280,10 @@
           "status": "done"
         },
         {
+          "name": "Song mode / pattern mode",
+          "status": "done"
+        },
+        {
           "name": "Time sig changes",
           "status": "not_started"
         }
