@@ -21,6 +21,7 @@ use crossbeam_channel::{Receiver, Sender};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind};
 use rustdaw_mixer::ChannelStrip;
+use rustdaw_playlist::automation::AutomationClip;
 use rustdaw_playlist::{Marker, Region, TimeSigMap};
 use rustdaw_record::{BitDepth, RecordFormat, RecordOptions, Recorder, Take};
 use rustdaw_sequencer::note::Note;
@@ -223,6 +224,8 @@ pub struct PlaybackSession {
     audio_clips: Vec<TimelineAudioClip>,
     markers: Vec<Marker>,
     regions: Vec<Region>,
+    track_ids: Vec<u32>,
+    automations: Vec<AutomationClip>,
     next_audio_clip_id: u64,
     channel_strips: Vec<Option<ChannelStrip>>,
     track_blocks: Vec<Option<AudioBlock>>,
@@ -318,6 +321,8 @@ impl PlaybackSession {
             audio_clips: Vec::new(),
             markers: Vec::new(),
             regions: Vec::new(),
+            track_ids: Vec::new(),
+            automations: Vec::new(),
             next_audio_clip_id: 1,
             channel_strips: Vec::new(),
             track_blocks: Vec::new(),
@@ -527,6 +532,70 @@ impl PlaybackSession {
         Ok(())
     }
 
+    /// Install the track ids and automation clips. Parameter 0 is track gain
+    /// (linear 0..=4) and parameter 1 is pan (-1..=1). Values apply to the
+    /// audio-clip channel strip at the start of each block.
+    pub fn set_automation(
+        &mut self,
+        track_ids: Vec<u32>,
+        automations: Vec<AutomationClip>,
+    ) -> Result<(), ProjectError> {
+        if self.running {
+            return Err(ProjectError::Transport(
+                "stop before changing automation".to_string(),
+            ));
+        }
+        self.track_ids = track_ids;
+        self.automations = automations;
+        Ok(())
+    }
+
+    fn apply_automation(&mut self, tick: Tick) -> Result<(), ProjectError> {
+        if self.automations.is_empty() {
+            return Ok(());
+        }
+        for (track, track_id) in self.track_ids.iter().copied().enumerate() {
+            let Some(strip) = self.channel_strips.get_mut(track).and_then(Option::as_mut) else {
+                continue;
+            };
+            let mut gain = None;
+            let mut pan = None;
+            for clip in self
+                .automations
+                .iter()
+                .filter(|clip| clip.track == track_id && tick >= clip.start && tick < clip.end())
+            {
+                match clip.target.parameter {
+                    0 => gain = Some(clip.value_at(tick)),
+                    1 => pan = Some(clip.value_at(tick)),
+                    _ => {}
+                }
+            }
+            if let Some(value) = gain {
+                let value = if value.is_finite() {
+                    value.clamp(0.0, 4.0)
+                } else {
+                    0.0
+                };
+                let db = if value <= 0.0 {
+                    -96.0_f32
+                } else {
+                    (20.0 * value.log10()) as f32
+                };
+                strip
+                    .set_gain_db(db)
+                    .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            }
+            if let Some(value) = pan {
+                let value = if value.is_finite() { value } else { 0.0 };
+                strip
+                    .set_pan(value.clamp(-1.0, 1.0) as f32)
+                    .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Install the project markers and regions for transport navigation.
     pub fn set_navigation(&mut self, mut markers: Vec<Marker>, regions: Vec<Region>) {
         markers.sort_by_key(|marker| marker.tick);
@@ -679,6 +748,7 @@ impl PlaybackSession {
         self.engine
             .render_next(output)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        self.apply_automation(block.start_tick as Tick)?;
         self.mix_audio_clips(output, &block, block_start)?;
         if self.recording {
             self.audio
@@ -1234,6 +1304,7 @@ mod tests {
     use crate::Project;
     use rustdaw_engine::graph::Constant;
     use rustdaw_engine::{DeviceConfig, Lane, LaneSet, SineInstrument};
+    use rustdaw_playlist::automation::{AutomationMode, AutomationPoint, AutomationTarget};
     use rustdaw_sequencer::note::Note;
     use rustdaw_sequencer::pattern::Clip;
 
@@ -1496,6 +1567,63 @@ mod tests {
         project.apply_to_session(&mut session).unwrap();
         assert_eq!(session.transport().bar_ticks_at(0), 336);
         assert_eq!(session.transport().bar_ticks_at(384), 288);
+    }
+
+    #[test]
+    fn gain_automation_moves_the_audio_clip_fader() {
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-automation-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = crate::RenderedAudio {
+            sample_rate: RATE,
+            channels: 1,
+            frames: 48_000,
+            samples: vec![0.5; 48_000],
+        };
+        crate::write_wav(&path, &audio, crate::WavDepth::Float32).unwrap();
+
+        let mut project = Project::new("automation", 120.0).unwrap();
+        let mut automation = AutomationClip::new(
+            1,
+            AutomationTarget::new(0, "Gain").unwrap(),
+            0,
+            96,
+            0,
+            AutomationMode::Envelope,
+        )
+        .unwrap();
+        automation
+            .add_point(AutomationPoint::new(0, 1.0).unwrap())
+            .unwrap();
+        automation
+            .add_point(AutomationPoint::new(95, 0.0).unwrap())
+            .unwrap();
+        project.add_automation(automation).unwrap();
+
+        let mut session = make_session(false);
+        project.apply_to_session(&mut session).unwrap();
+        session.add_audio_clip(0, 0, &path).unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        let mut first = 0.0;
+        let mut later = 0.0;
+        for index in 0..40 {
+            session.render(&mut block).unwrap();
+            if index == 0 {
+                first = peak(&block);
+            }
+            if index == 30 {
+                later = peak(&block);
+            }
+        }
+        println!("automation first {first}, later {later}");
+        assert!(later < first * 0.9, "the fader did not follow the envelope");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

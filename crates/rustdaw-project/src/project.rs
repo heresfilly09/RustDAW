@@ -967,6 +967,10 @@ impl Project {
         *session.metronome_mut() = self.metronome;
         session.reload_timeline(&self.bank, &self.arrangement)?;
         session.set_navigation(self.markers.clone(), self.regions.clone());
+        session.set_automation(
+            self.tracks.iter().map(|track| track.id).collect(),
+            self.automations.clone(),
+        )?;
         for (index, track) in self.tracks.iter().enumerate() {
             session.set_track_strip(
                 index as u32,

@@ -305,8 +305,8 @@
         },
         {
           "name": "Automation lanes",
-          "status": "in_progress",
-          "progress": "envelope model; playback not wired"
+          "status": "done",
+          "progress": "gain/pan envelopes drive the live clip strip"
         },
         {
           "name": "Clip operations",
