@@ -245,6 +245,10 @@
         {
           "name": "Playback scheduler",
           "status": "done"
+        },
+        {
+          "name": "Sine instrument",
+          "status": "done"
         }
       ]
     },

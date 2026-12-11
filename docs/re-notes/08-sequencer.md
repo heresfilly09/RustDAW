@@ -367,8 +367,11 @@ sequence and the payload.
   `schedule_into` pushes the same events into `Engine::schedule_note`, so the
   engine owns the queue and the render path.
 - `Engine::render_block_into` drains the note queue for the block and calls
-  the `NoteSink` with the block offset, before it renders the lanes. A real
-  sink runs on the render thread and must not allocate or lock.
+  the `NoteSink` and the optional `Instrument` with the block offset, before
+  it renders the lanes. A real sink runs on the render thread and must not
+  allocate or lock.
+- `SineInstrument` turns note-on into a sine voice and note-off into a gate
+  stop. It renders after the lanes and mixes into every channel.
 - `NoteEvent` and `NoteEventKind` live in `rustdaw-engine`; the sequencer
   re-exports them.
 - The tick-to-sample rounding mode is candidate. The reference stores
@@ -442,6 +445,8 @@ The Rust model:
   6000, 12000 and 24000 and the matching note ids;
 - the same clip scheduled into a real `Engine`, rendered in 47 blocks of 512
   frames, with the sink receiving samples 0, 6000, 12000 and 24000;
+- a one-note clip with a sine instrument, where every rendered sample up to
+  sample 24000 matches `sin(2*pi*f*t) * gain`, and the next samples are zero;
 - the note-off after the horizon, an empty queue and a negative range.
 
 ## 12. Open questions

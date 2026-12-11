@@ -169,8 +169,24 @@ mod tests {
     use rustdaw_engine::graph::Constant;
     use rustdaw_engine::{
         AudioBlock, DeviceConfig, Lane, LaneSet, NoteEventKind as EngineNoteKind, NoteSink,
+        SineInstrument,
     };
     use std::sync::{Arc, Mutex};
+
+    fn single_note_clip() -> (PatternBank, Arrangement) {
+        let mut bank = PatternBank::new();
+        let id = bank.create("sine", 1).unwrap();
+        let pattern: &mut Pattern = bank.get_mut(id).unwrap();
+        pattern
+            .notes
+            .add(Note::new(60, 0, 96).unwrap().with_velocity(127).unwrap())
+            .unwrap();
+        let mut arrangement = Arrangement::new(1).unwrap();
+        arrangement
+            .add_clip(Clip::new(id, 0, 0, 96, 0).unwrap())
+            .unwrap();
+        (bank, arrangement)
+    }
 
     fn clip_fixture() -> (PatternBank, Arrangement) {
         let mut bank = PatternBank::new();
@@ -340,6 +356,46 @@ mod tests {
         assert_eq!(absolute[5].1.key, 67);
         assert_eq!(absolute[2].1.note_id, absolute[0].1.note_id);
         assert_eq!(absolute[3].1.note_id, absolute[1].1.note_id);
+    }
+
+    #[test]
+    fn one_pattern_clip_renders_sine_audio() {
+        let (bank, arrangement) = single_note_clip();
+        let scheduler = PlaybackScheduler::new(48_000, TempoMap::new(120.0).unwrap()).unwrap();
+        let mut lanes = LaneSet::new(1, 512).unwrap();
+        let mut lane = Lane::new("silent", 1, 512).unwrap();
+        lane.add(Constant::new(0.0)).unwrap();
+        lanes.add(lane).unwrap();
+        let config = DeviceConfig::new(48_000, 1, 512).unwrap();
+        let mut engine = Engine::new(config, lanes, 1).unwrap();
+        let mut instrument = SineInstrument::new(48_000).unwrap();
+        instrument.set_gain(0.5);
+        engine.set_instrument(instrument);
+        assert_eq!(
+            scheduler
+                .schedule_into(&mut engine, &bank, &arrangement, 96)
+                .unwrap(),
+            1
+        );
+
+        let mut block = AudioBlock::new(1, 512).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..47 {
+            block.clear();
+            engine.render_next(&mut block).unwrap();
+            samples.extend_from_slice(block.channel(0));
+        }
+        assert_eq!(samples.len(), 24_064);
+        let frequency = 440.0 * 2.0_f64.powf((60.0 - 69.0) / 12.0);
+        let step = std::f64::consts::TAU * frequency / 48_000.0;
+        for (index, sample) in samples[..24_000].iter().enumerate() {
+            let expected = (index as f64 * step).sin() as f32 * 0.5;
+            assert!(
+                (sample - expected).abs() < 1e-5,
+                "sample {index}: {sample} != {expected}"
+            );
+        }
+        assert!(samples[24_000..].iter().all(|&sample| sample == 0.0));
     }
 
     struct CollectNotes {

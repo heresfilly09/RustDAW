@@ -9,6 +9,7 @@
 use crate::buffer::{AudioBlock, BufferPool};
 use crate::device::{CpalDevice, DeviceConfig, StreamHandle};
 use crate::graph::BlockContext;
+use crate::instrument::Instrument;
 use crate::notes::{NoteEvent, NoteSink, NullNoteSink};
 use crate::render::LaneSet;
 use crate::schedule::{EventQueue, SampleClock};
@@ -33,6 +34,7 @@ pub struct Engine {
     schedule: EventQueue<EngineEvent>,
     notes: EventQueue<NoteEvent>,
     note_sink: Box<dyn NoteSink>,
+    instrument: Option<Box<dyn Instrument>>,
     clock: SampleClock,
     workers: usize,
     pool: BufferPool,
@@ -63,6 +65,7 @@ impl Engine {
             schedule: EventQueue::new(),
             notes: EventQueue::new(),
             note_sink: Box::new(NullNoteSink),
+            instrument: None,
             clock: SampleClock::new(config.sample_rate),
             workers,
             pool,
@@ -109,6 +112,16 @@ impl Engine {
         self.note_sink = Box::new(sink);
     }
 
+    /// Set the instrument that renders scheduled notes into the block.
+    pub fn set_instrument(&mut self, instrument: impl Instrument + 'static) {
+        self.instrument = Some(Box::new(instrument));
+    }
+
+    /// Remove the instrument. Notes still reach the note sink.
+    pub fn clear_instrument(&mut self) {
+        self.instrument = None;
+    }
+
     /// Render one block at an explicit sample position.
     pub fn render_block_into(
         &mut self,
@@ -128,6 +141,7 @@ impl Engine {
             schedule,
             notes,
             note_sink,
+            instrument,
             workers,
             ..
         } = self;
@@ -135,6 +149,9 @@ impl Engine {
         for event in note_events {
             if let Some(offset) = event.offset_in(context.start_sample, context.frames) {
                 note_sink.handle(&event.data, offset);
+                if let Some(instrument) = instrument.as_mut() {
+                    instrument.note(&event.data, offset);
+                }
             }
         }
         let events = schedule.drain_block(context.start_sample, context.frames)?;
@@ -143,7 +160,11 @@ impl Engine {
                 EngineEvent::LaneGain { lane, gain } => lanes.set_gain(lane, gain)?,
             }
         }
-        lanes.render(context, output, *workers)
+        lanes.render(context, output, *workers)?;
+        if let Some(instrument) = instrument.as_mut() {
+            instrument.render(output)?;
+        }
+        Ok(())
     }
 
     /// Acquire a pooled block and render at an explicit sample position.

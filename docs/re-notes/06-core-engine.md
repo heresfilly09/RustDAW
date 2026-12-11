@@ -121,10 +121,18 @@ which is a deliberate safety choice.
 
 `Engine` uses one queue for control events (lane gains) and a second queue for
 `NoteEvent`. `render_block_into` drains the note queue first and calls the
-`NoteSink` with the frame offset before it renders the lanes. `schedule_note`
-rejects an event in the past, and a sink runs on the render thread, so a sink
-must not allocate or lock. The sink is a placeholder for the instrument host,
-not a reference-behaviour claim.
+`NoteSink` and the optional `Instrument` with the frame offset before it
+renders the lanes. It renders the instrument after the lanes and mixes the
+result into the block. `schedule_note` rejects an event in the past, and both
+callbacks run on the render thread, so they must not allocate or lock. The sink
+is a placeholder for the instrument host, not a reference-behaviour claim.
+
+`SineInstrument` is the model instrument. On note-on it adds a voice with a
+phase step from the MIDI key (`440 * 2^((key - 69) / 12)`), and on note-off it
+removes the voice at that block offset. The voice has a straight gate, no
+envelope, and a mono signal goes to every channel. The rendered clip test
+compares every sample against the expected sine. The straight gate can click;
+it is a model limit, not a reference claim.
 
 ## 4. Multi-threaded rendering
 
