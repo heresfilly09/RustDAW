@@ -80,7 +80,7 @@
         },
         {
           "name": "Multi-threaded rendering",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "Buffer management",
