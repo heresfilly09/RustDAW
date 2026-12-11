@@ -16,10 +16,10 @@
 //! reference and releases it on drop. `Vst3Instance` keeps the library field
 //! last so the module unloads after the objects are released.
 //!
-//! Limits: the host needs one audio bus in and one out. It passes a minimal
-//! `IHostApplication` and no process context. It does not create the edit
-//! controller, send parameter changes or save plugin state. Those layers come
-//! later; see section 11.
+//! Limits: the host drives the main audio bus in each direction and deactivates
+//! auxiliary buses. It passes a minimal `IHostApplication` and no process
+//! context. It does not create the edit controller, send parameter changes or
+//! save plugin state. Those layers come later; see section 11.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -46,15 +46,31 @@ const MAX_CLASSES: i32 = 4_096;
 /// Widest speaker arrangement the host accepts.
 const MAX_CHANNELS: usize = 64;
 
-// Interface ids, in the big-endian byte order of the TUID. The values are the
-// public ids of `Vst::IComponent`, `Vst::IAudioProcessor` and
-// `Vst::IHostApplication`.
+// Interface ids of `Vst::IComponent`, `Vst::IAudioProcessor` and
+// `Vst::IHostApplication`. Windows uses the COM GUID byte order; the other
+// platforms use the big-endian TUID order. A Windows plugin rejects the wrong
+// layout with `kNoInterface`, so the two forms are kept apart.
+#[cfg(windows)]
+const IID_COMPONENT: [u8; 16] = [
+    0x31, 0xFF, 0x31, 0xE8, 0xD5, 0xF2, 0x01, 0x43, 0x92, 0x8E, 0xBB, 0xEE, 0x25, 0x69, 0x78, 0x02,
+];
+#[cfg(not(windows))]
 const IID_COMPONENT: [u8; 16] = [
     0xE8, 0x31, 0xFF, 0x31, 0xF2, 0xD5, 0x43, 0x01, 0x92, 0x8E, 0xBB, 0xEE, 0x25, 0x69, 0x78, 0x02,
 ];
+#[cfg(windows)]
+const IID_AUDIO_PROCESSOR: [u8; 16] = [
+    0x99, 0x3F, 0x04, 0x42, 0xDA, 0xB7, 0x3C, 0x45, 0xA5, 0x69, 0xE7, 0x9D, 0x9A, 0xAE, 0xC3, 0x3D,
+];
+#[cfg(not(windows))]
 const IID_AUDIO_PROCESSOR: [u8; 16] = [
     0x42, 0x04, 0x3F, 0x99, 0xB7, 0xDA, 0x45, 0x3C, 0xA5, 0x69, 0xE7, 0x9D, 0x9A, 0xAE, 0xC3, 0x3D,
 ];
+#[cfg(windows)]
+const IID_HOST_APPLICATION: [u8; 16] = [
+    0xCC, 0x95, 0xE5, 0x58, 0x2D, 0xDB, 0x69, 0x49, 0x8B, 0x6A, 0xAF, 0x8C, 0x36, 0xA6, 0x64, 0xE5,
+];
+#[cfg(not(windows))]
 const IID_HOST_APPLICATION: [u8; 16] = [
     0x58, 0xE5, 0x95, 0xCC, 0xDB, 0x2D, 0x49, 0x69, 0x8B, 0x6A, 0xAF, 0x8C, 0x36, 0xA6, 0x64, 0xE5,
 ];
@@ -93,11 +109,18 @@ struct ProcessSetup {
 
 /// One audio bus and its planar channel pointers.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct AudioBusBuffers {
     num_channels: i32,
     silence_flags: u64,
     channel_buffers32: *mut *mut f32,
 }
+
+const EMPTY_BUS: AudioBusBuffers = AudioBusBuffers {
+    num_channels: 0,
+    silence_flags: 1,
+    channel_buffers32: std::ptr::null_mut(),
+};
 
 /// The block description that `process` reads. The field order is the SDK
 /// order, not the order of the C++ constructor call list.
@@ -125,13 +148,19 @@ const _: () = assert!(std::mem::size_of::<AudioBusBuffers>() == 24);
 const _: () = assert!(std::mem::size_of::<ProcessData>() == 80);
 
 impl ProcessData {
-    fn new(inputs: *mut AudioBusBuffers, outputs: *mut AudioBusBuffers, frames: usize) -> Self {
+    fn new(
+        inputs: *mut AudioBusBuffers,
+        outputs: *mut AudioBusBuffers,
+        input_buses: usize,
+        output_buses: usize,
+        frames: usize,
+    ) -> Self {
         Self {
             process_mode: 0,
             symbolic_sample_size: 0,
             num_samples: frames as i32,
-            num_inputs: 1,
-            num_outputs: 1,
+            num_inputs: input_buses as i32,
+            num_outputs: output_buses as i32,
             inputs,
             outputs,
             input_parameter_changes: std::ptr::null_mut(),
@@ -361,6 +390,27 @@ impl Component {
         }
     }
 
+    fn activate_bus(
+        &self,
+        media: i32,
+        direction: i32,
+        index: i32,
+        active: bool,
+    ) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        // SAFETY: `object` is a live component.
+        let result =
+            unsafe { ((*table).activate_bus)(object, media, direction, index, u8::from(active)) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "activateBus({direction}, {index}) returned {result}"
+            )))
+        }
+    }
+
     fn set_active(&self, active: bool) -> Result<(), PluginError> {
         let object = self.raw.as_ptr();
         let table = unsafe { vtbl::<ComponentVtbl>(object) };
@@ -398,13 +448,21 @@ impl Processor {
             .ok_or_else(|| PluginError::Ffi("audio processor is null".into()))
     }
 
-    fn set_bus_arrangements(&self, input: u64, output: u64) -> Result<(), PluginError> {
+    fn set_bus_arrangements(&self, input: &[u64], output: &[u64]) -> Result<(), PluginError> {
         let object = self.raw.as_ptr();
         let table = unsafe { vtbl::<ProcessorVtbl>(object) };
-        // SAFETY: `object` is a live processor and the two arrays hold one
-        // element each.
-        let result = unsafe { ((*table).set_bus_arrangements)(object, &input, 1, &output, 1) };
-        if result == K_RESULT_OK || result == K_RESULT_FALSE {
+        // SAFETY: `object` is a live processor and the arrays hold one entry
+        // per bus in each direction.
+        let result = unsafe {
+            ((*table).set_bus_arrangements)(
+                object,
+                input.as_ptr(),
+                input.len() as i32,
+                output.as_ptr(),
+                output.len() as i32,
+            )
+        };
+        if result == K_RESULT_OK {
             Ok(())
         } else {
             Err(PluginError::Ffi(format!(
@@ -413,13 +471,13 @@ impl Processor {
         }
     }
 
-    fn bus_arrangement(&self, direction: i32) -> Result<u64, PluginError> {
+    fn bus_arrangement(&self, direction: i32, index: i32) -> Result<u64, PluginError> {
         let object = self.raw.as_ptr();
         let table = unsafe { vtbl::<ProcessorVtbl>(object) };
         let mut arrangement = 0u64;
         // SAFETY: `object` is a live processor and `arrangement` is writable.
         let result =
-            unsafe { ((*table).get_bus_arrangement)(object, direction, 0, &mut arrangement) };
+            unsafe { ((*table).get_bus_arrangement)(object, direction, index, &mut arrangement) };
         if result == K_RESULT_OK && arrangement != 0 {
             Ok(arrangement)
         } else {
@@ -607,6 +665,10 @@ pub struct Vst3Instance {
     /// place, so the audio path does not allocate.
     input_ptrs: Vec<*mut f32>,
     output_ptrs: Vec<*mut f32>,
+    /// One descriptor per component bus. The main bus points at the channel
+    /// lists above; auxiliary buses stay empty.
+    input_buses: Vec<AudioBusBuffers>,
+    output_buses: Vec<AudioBusBuffers>,
 }
 
 impl Vst3Instance {
@@ -648,9 +710,13 @@ impl Vst3Instance {
         let processor =
             unsafe { Processor::from_raw(component.query_interface(&IID_AUDIO_PROCESSOR)?) }?;
 
-        if component.bus_count(0, 0) != 1 || component.bus_count(0, 1) != 1 {
+        let input_bus_count = component.bus_count(0, 0);
+        let output_bus_count = component.bus_count(0, 1);
+        if !(1..=MAX_CLASSES).contains(&input_bus_count)
+            || !(1..=MAX_CLASSES).contains(&output_bus_count)
+        {
             return Err(PluginError::Ffi(format!(
-                "`{}` needs one audio bus in and one out",
+                "`{}` has {input_bus_count} audio buses in and {output_bus_count} out",
                 class.name
             )));
         }
@@ -660,8 +726,8 @@ impl Vst3Instance {
                 class.name
             )));
         }
-        let input_arrangement = processor.bus_arrangement(0)?;
-        let output_arrangement = processor.bus_arrangement(1)?;
+        let input_arrangement = processor.bus_arrangement(0, 0)?;
+        let output_arrangement = processor.bus_arrangement(1, 0)?;
         let channels = input_arrangement.count_ones() as usize;
         let output_channels = output_arrangement.count_ones() as usize;
         if channels == 0 || channels > MAX_CHANNELS || channels != output_channels {
@@ -670,7 +736,36 @@ impl Vst3Instance {
                 class.name
             )));
         }
-        processor.set_bus_arrangements(input_arrangement, output_arrangement)?;
+
+        let mut input_arrangements = Vec::with_capacity(input_bus_count as usize);
+        for index in 0..input_bus_count {
+            input_arrangements.push(if index == 0 {
+                input_arrangement
+            } else {
+                processor
+                    .bus_arrangement(0, index)
+                    .unwrap_or(input_arrangement)
+            });
+        }
+        let mut output_arrangements = Vec::with_capacity(output_bus_count as usize);
+        for index in 0..output_bus_count {
+            output_arrangements.push(if index == 0 {
+                output_arrangement
+            } else {
+                processor
+                    .bus_arrangement(1, index)
+                    .unwrap_or(output_arrangement)
+            });
+        }
+        processor.set_bus_arrangements(&input_arrangements, &output_arrangements)?;
+        component.activate_bus(0, 0, 0, true)?;
+        component.activate_bus(0, 1, 0, true)?;
+        for index in 1..input_bus_count {
+            component.activate_bus(0, 0, index, false)?;
+        }
+        for index in 1..output_bus_count {
+            component.activate_bus(0, 1, index, false)?;
+        }
         processor.setup(sample_rate, max_frames)?;
         component.set_active(true)?;
         processor.set_processing(true)?;
@@ -690,6 +785,8 @@ impl Vst3Instance {
             active: true,
             input_ptrs: vec![std::ptr::null_mut(); channels],
             output_ptrs: vec![std::ptr::null_mut(); channels],
+            input_buses: vec![EMPTY_BUS; input_bus_count as usize],
+            output_buses: vec![EMPTY_BUS; output_bus_count as usize],
         })
     }
 
@@ -804,17 +901,21 @@ impl Vst3Instance {
             self.input_ptrs[channel] = input.channel(channel).as_ptr().cast_mut();
             self.output_ptrs[channel] = output.channel_mut(channel).as_mut_ptr();
         }
-        let mut input_bus = AudioBusBuffers {
+        self.input_buses[0] = AudioBusBuffers {
             num_channels: self.channels as i32,
             silence_flags: 0,
             channel_buffers32: self.input_ptrs.as_mut_ptr(),
         };
-        let mut output_bus = AudioBusBuffers {
+        self.output_buses[0] = AudioBusBuffers {
             num_channels: self.channels as i32,
             silence_flags: 0,
             channel_buffers32: self.output_ptrs.as_mut_ptr(),
         };
-        let mut data = ProcessData::new(&mut input_bus, &mut output_bus, frames);
+        let input_buses = self.input_buses.len();
+        let output_buses = self.output_buses.len();
+        let inputs = self.input_buses.as_mut_ptr();
+        let outputs = self.output_buses.as_mut_ptr();
+        let mut data = ProcessData::new(inputs, outputs, input_buses, output_buses, frames);
         self.processor.process(&mut data)
     }
 }

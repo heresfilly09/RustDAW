@@ -385,7 +385,9 @@ module with `libloading` (which
 calls `LoadLibraryW` and `GetProcAddress` on Windows) and drives the published
 VST3 ABI. The layouts and interface ids come from the VST3 SDK headers
 `ivstcomponent.h`, `ivstaudioprocessor.h`, `ivsthostapplication.h` and
-`ipluginbase.h`.
+`ipluginbase.h`. Windows uses COM GUID byte order for the interface ids; the
+other platforms use the big-endian TUID order. Surge XT rejects the wrong order
+with `kNoInterface`, so `real_vst3` covers the real module.
 
 The load order:
 
@@ -396,13 +398,14 @@ The load order:
 4. `IComponent::initialize` receives a minimal `IHostApplication` named
    `RustDAW`.
 5. `queryInterface(IID_IAudioProcessor)` returns the audio processor.
-6. The host needs one audio bus in and one out, checks
-   `canProcessSampleSize(kSample32)`, reads the input arrangement, then calls
-   `setBusArrangements`, `setupProcessing`, `setActive(true)` and
-   `setProcessing(true)`.
+6. The host uses the main audio bus in each direction, deactivates auxiliary
+   buses such as Surge's sidechain, checks `canProcessSampleSize(kSample32)`,
+   reads the input arrangement, then calls `setBusArrangements`,
+   `setupProcessing`, `setActive(true)` and `setProcessing(true)`.
 
-`process_block` builds one `ProcessData` with one `AudioBusBuffers` for input
-and one for output, each holding one pointer per channel. The block is planar
+`process_block` builds one `ProcessData` with one `AudioBusBuffers` per
+component bus in each direction. Bus 0 holds one pointer per channel; the
+auxiliary buses carry zero channels and a silence flag. The block is planar
 f32. The sample rate must match the prepared rate. `prepare` stops the
 component, changes the rate or block size and starts it again.
 
@@ -424,8 +427,9 @@ count; the host rejects a mismatch with a message that names both counts.
 SDK.
 
 Limits: no edit controller, no parameter changes, no process context, no
-`getState` or `setState`, and one bus pair only. A module that needs a
-controller before `setActive` can fail. CLAP modules are probed only; CLAP
+`getState` or `setState`, and only the main bus pair is driven; auxiliary
+buses are deactivated. A module that needs a controller before `setActive` can
+fail. CLAP modules are probed only; CLAP
 processing still belongs to the model in section 3. The error is
 `PluginError::Ffi` or `PluginError::Module`, with the failing call and result
 code where the call returns one.
@@ -433,7 +437,9 @@ code where the call returns one.
 Tests use a mock module built by `build.rs` from
 `tests/fixture/mock_plugin.rs`. It is a real DLL with a factory, a component
 and a stereo gain processor, so the tests exercise the ABI and not a Rust
-trait.
+trait. On Windows, `real_vst3` also loads Surge XT Effects from the standard
+VST3 folder and fails when the module is missing; it checks a non-silent
+stereo block through the main bus with the sidechain deactivated.
 
 ## 10. Rust tests
 
@@ -465,7 +471,10 @@ trait.
 - loading the mock module, two-channel gain flow, latency, shape refusal and
   `prepare`;
 - a chain that runs a loaded module;
-- a steady block through a loaded module with no allocation.
+- a steady block through a loaded module with no allocation;
+- `real_vst3` loading Surge XT Effects from the standard Windows VST3 folder,
+  processing one non-silent stereo buffer with the sidechain deactivated; a
+  missing Surge install fails the test.
 
 ## 11. Open questions
 
@@ -480,5 +489,6 @@ trait.
    and `IComponentHandler`. The `param.rs` model is not wired to a module.
 6. The process context: tempo, transport state and sample position. The host
    passes a null `processContext`.
-7. Multi-bus and side-chain arrangements. The host accepts one bus pair.
+7. Auxiliary bus layouts and side-chain routing. The host drives bus 0 and
+deactivates the remaining input and output buses.
 8. Module state over `IBStream`. `getState` and `setState` are not called.

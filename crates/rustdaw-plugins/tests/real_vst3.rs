@@ -1,4 +1,4 @@
-//! Load the real VST3 test module and run audio through it.
+//! Load real VST3 modules and run audio through them.
 
 use std::path::PathBuf;
 
@@ -19,6 +19,52 @@ fn module_path() -> PathBuf {
     } else {
         deps.parent().expect("target directory").join(name)
     }
+}
+
+#[cfg(windows)]
+fn surge_xt_effects_path() -> PathBuf {
+    PathBuf::from(r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3")
+}
+
+#[cfg(windows)]
+#[test]
+fn surge_xt_effects_processes_non_silent_audio() {
+    let path = surge_xt_effects_path();
+    assert!(
+        path.is_dir(),
+        "Surge XT Effects is not installed at {}; install Surge XT 1.3.4 before running this test",
+        path.display()
+    );
+
+    let mut plugin = Vst3Instance::load_with(&path, 48_000.0, 512)
+        .unwrap_or_else(|error| panic!("load {}: {error}", path.display()));
+    assert_eq!(plugin.channels(), 2);
+    assert!(plugin.is_active());
+
+    let mut input = AudioBlock::new(2, 512).expect("input block");
+    let mut output = AudioBlock::new(2, 512).expect("output block");
+    let step = std::f32::consts::TAU * 440.0 / 48_000.0;
+    for frame in 0..512 {
+        let sample = (frame as f32 * step).sin() * 0.25;
+        for channel in 0..2 {
+            input.channel_mut(channel)[frame] = sample;
+        }
+    }
+
+    let context = ProcessContext::new(48_000, 512, 0);
+    plugin
+        .process_block(&context, &input, &mut output)
+        .expect("process through Surge XT Effects");
+    let heard = (0..2).fold(0.0_f32, |peak, channel| {
+        output
+            .channel(channel)
+            .iter()
+            .fold(peak, |peak, sample| peak.max(sample.abs()))
+    });
+
+    println!("Surge XT Effects peak {heard:.4}");
+    assert!(heard.is_finite(), "Surge XT produced a non-finite sample");
+    assert!(heard > 1e-5, "Surge XT Effects was silent: {heard}");
 }
 
 #[test]
