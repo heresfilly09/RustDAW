@@ -22,8 +22,8 @@ offset or value that proves it.
 flowchart LR
   host["reference-host.exe<br/>host shell"]
   export["reference-engine.dll<br/>CreateEngineInstance"]
-  a["TEngineInstanceA<br/>facade, 20 slots"]
-  w["TEngineInstanceW<br/>implementation, 20 slots"]
+  a["TFruityInstanceA<br/>facade, 20 slots"]
+  w["TFruityInstanceW<br/>implementation, 20 slots"]
   teardown["W slot 0 teardown<br/>0xDC2790 finalizer"]
   unload["FreeLibrary<br/>host exits 0"]
 

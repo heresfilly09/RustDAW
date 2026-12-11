@@ -114,7 +114,7 @@ recovered at load time. The import *list* is still usable as an architecture map
 
 ## What is still unknown
 
-1. The returned object is `TEngineInstanceA`; its 20 slots and the `TEngineInstanceW`
+1. The returned object is `TFruityInstanceA`; its 20 slots and the `TFruityInstanceW`
    object it forwards to are in `04-engine-instance.md`. 0xDC2790 is a finalizer.
 2. Whether `.wd0` is keyed by the host, and what it holds (licence data or a code blob).
 3. The purpose of the obfuscated stubs in `.wd1`/`.wd3`: 873 functions, plus the entry point.
@@ -127,5 +127,5 @@ recovered at load time. The import *list* is still usable as an architecture map
    slots, then `Mixer.Voices` (`05-mixer-voices.md`).
 2. Enumerate every `mov [reg], <addr>` of a `.data` slot to find the singleton objects the
    host can touch.
-3. The singleton is matched (`TEngineInstanceA`); the W class is matched too. Next match
+3. The singleton is matched (`TFruityInstanceA`); the W class is matched too. Next match
    the 0x11DC110 object against the class map; 0xDC2790 is a finalizer.

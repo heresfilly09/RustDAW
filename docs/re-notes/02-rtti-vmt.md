@@ -111,7 +111,17 @@ Examples read from the dump:
 The slot value is an RVA into `.text`, so a class reference leads straight to code:
 `tools/disasm_at.py reference/reference-engine.dll --rva <slot> --follow` disassembles it.
 
+`tools/attribute.py` closes the reverse direction. It inverts all 51,931 slot
+pointers into 9,981 distinct targets; every target is an exact function start,
+and 2,757 are shared through inheritance. `--rva` lists every owner class, slot
+and unit. The same scan confirmed the engine classes are `TFruityInstanceA`
+(`0xE52A38`) and `TFruityInstanceW` (`0xE52BF8`), not `TEngineInstanceA/W`.
+See `code-attribution.md`.
+
 ## 5. Method table and limits
+
+The virtual slots now have a one-to-one reverse map. The published method table
+is still undecoded, so a slot index, not a source method name, is the identity.
 
 `vmtMethodTable` (−152) has at least two shapes. 1,368 classes point at a header with a
 `u32`, a `u16`, the class name and then a pointer to the `TTypeInfo` from §3. The other 2,136

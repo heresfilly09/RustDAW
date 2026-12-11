@@ -197,8 +197,8 @@ On an accepted status the host does exactly this:
 
 The host calls slot 0 once and then unloads the engine. Only `rcx` is set, so the method
 takes no arguments other than `this`. Slot 0 is a teardown chain, not the application
-entry. The object is `TEngineInstanceA`; its slot 0 (0xE52EA0) clears the A slot at
-0x11C60E8, calls slot 0 of the `TEngineInstanceW` object at 0x11C60F0 if present, then
+entry. The object is `TFruityInstanceA`; its slot 0 (0xE52EA0) clears the A slot at
+0x11C60E8, calls slot 0 of the `TFruityInstanceW` object at 0x11C60F0 if present, then
 destroys A. W calls 0xDC2790, destroys W, and tail-calls 0xDC2790. 0xDC2790 is a
 finalizer: it resets globals and frees lists and a 502 x 10 pointer table.
 
@@ -297,7 +297,7 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
   record with a 1/0 tag at +8/+0xC, a product name at +0x18 and a 32 KB ANSI path buffer
   at +0x30, and `instance` is the A object; slot 0 is teardown. The app lifetime is
   inside create; the Frida trace confirmed it for this build.
-- The returned object (`TEngineInstanceA`) is the host's handle to the engine, not a
+- The returned object (`TFruityInstanceA`) is the host's handle to the engine, not a
   plugin or a document. The engine owns the UI (its 78 forms are the UI surface in
   `00-triage.md` §6). The host has no other wait; it calls slot 0 and unloads.
 - The signature check is anti-tamper around the engine DLL. It is not part of the API and
@@ -313,7 +313,7 @@ runtime `LoadLibraryW` argument by itself; the loader uses the resolved path.
 2. `ShowEngineChoice`: is the returned string a path, a file name, or a build variant?
    The `"Builds\"` directory is checked before the probe; how it relates to the returned
    choice is open.
-3. The instance classes are resolved: `TEngineInstanceA`/`W`, 20 slots
+3. The instance classes are resolved: `TFruityInstanceA`/`W`, 20 slots
    (`04-engine-instance.md`). 0x11C60F0 holds W; 0xDC2790 is a finalizer. The semantics of
    W slots 1-19 are still open.
 4. Why the host accepts status 2 as well as 0, and what produces 2.

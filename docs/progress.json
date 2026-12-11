@@ -34,7 +34,8 @@
         },
         {
           "name": "Code attribution",
-          "status": "in_progress"
+          "status": "done",
+          "progress": "9,981 targets, 100% function starts"
         },
         {
           "name": "Per-subsystem RE notes",

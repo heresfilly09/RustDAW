@@ -1,4 +1,4 @@
-# Engine instance — `TEngineInstanceA` and `TEngineInstanceW`
+# Engine instance — `TFruityInstanceA` and `TFruityInstanceW`
 
 Scope: the object returned by `CreateEngineInstance`, its two classes, and the
 20-slot interface. Addresses are RVAs in `reference-engine.dll` (preferred base
@@ -10,11 +10,11 @@ The engine builds two 32-byte, 20-slot objects:
 
 | Global slot | Object | Class |
 |-------------|--------|-------|
-| 0x11C60E8 | A | `TEngineInstanceA` |
-| 0x11C60F0 | W | `TEngineInstanceW` |
+| 0x11C60E8 | A | `TFruityInstanceA` |
+| 0x11C60F0 | W | `TFruityInstanceW` |
 
 `0x11C60F0` is **not** an application object. The unit init stores the
-`TEngineInstanceW` object there. A is the facade; W is the implementation.
+`TFruityInstanceW` object there. A is the facade; W is the implementation.
 
 The host calls A slot 0. A clears 0x11C60E8, calls W slot 0, then destroys A.
 W clears 0x11C60F0, calls 0xDC2790, destroys W, then tail-calls 0xDC2790. The
@@ -43,8 +43,8 @@ separate application object.
 
 | Class | Class ref (slot table) | Unit | Parent | Size | Slots |
 |-------|------------------------|------|--------|------|-------|
-| `TEngineInstanceA` | 0xE52A38 | `Engine_Instance` | `TEngineComInstance` (0x582FA8, `FL_DLLOpen`) | 32 | 20 |
-| `TEngineInstanceW` | 0xE52BF8 | `Engine_Instance` | `TEngineComInstanceW` (0x583178, `FL_DLLOpen`) | 32 | 20 |
+| `TFruityInstanceA` | 0xE52A38 | `Engine_Instance` | `TFruityComInstance` (0x582FA8, `FL_DLLOpen`) | 32 | 20 |
+| `TFruityInstanceW` | 0xE52BF8 | `Engine_Instance` | `TFruityComInstanceW` (0x583178, `FL_DLLOpen`) | 32 | 20 |
 
 The class refs come from `dumps/rtti-classes.txt` (lines 1715-1716, 3368-3369).
 The parent classes are 32 bytes with 20 slots; their entries point at 0xC820, a
@@ -91,7 +91,7 @@ The export returns A through the same indirection:
 
 ```
 0x00F73591  mov rcx, [0x11D9F30]     ; -> 0x15C60E8
-0x00F73598  mov rcx, [rcx]           ; -> TEngineInstanceA object
+0x00F73598  mov rcx, [rcx]           ; -> TFruityInstanceA object
 0x00F7359B  mov [arg4], rcx          ; *instance_out
 ```
 
@@ -313,8 +313,8 @@ Dumps:
 |------|---------|
 | `dumps/instance-init.disasm.txt` | unit init: W and A constructors, global slots |
 | `dumps/instance-globals.txt` | the two pointer tables and the four slots |
-| `dumps/instance-slots.disasm.txt` | all 20 `TEngineInstanceA` slots |
-| `dumps/instance-w-slots.disasm.txt` | `TEngineInstanceW` class table and slots |
+| `dumps/instance-slots.disasm.txt` | all 20 `TFruityInstanceA` slots |
+| `dumps/instance-w-slots.disasm.txt` | `TFruityInstanceW` class table and slots |
 | `dumps/w-slot0-callees.disasm.txt` | 0xDC2790 and its cleanup callees |
 | `dumps/w-slots-analysis.txt` | W slot entry, string and call summary |
 | `dumps/w-slots-full.disasm.txt` | recursive bodies for W slots 1, 2, 5, 15, 18 |

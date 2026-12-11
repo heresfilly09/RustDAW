@@ -1,0 +1,66 @@
+classes scanned        3504
+virtual slot pointers  51931
+distinct targets       9981
+targets in .text       9981
+exact function starts   9981 (100.0%)
+shared targets         2757
+classes with a target  3050
+
+top units by slot pointers
+   4223  Data.DBXCommon
+   3023  System.Generics.Collections
+   1499  VirtualTrees
+   1483  CommonQuickControls
+   1390  gui.WelcomeWizard
+   1284  Vcl.StdCtrls
+   1027  Vcl.Controls
+   1007  WPControl
+    694  System.Rtti
+    615  MIDIDevice_nanoKONTROL
+    607  MyTransBtn
+    556  System.Classes
+    549  Vcl.Dialogs
+    519  DragDropFile
+    518  BrowserOnlineData
+
+most shared targets (top 40)
+  0xc820  2330 owners  FUnknown, IAttributeList, IAudioPluginHost, IAudioPluginStream, IBStream, ICommandList, IComponent, IComponentHandler, I
+  0x10cb90   382 owners  TAboutForm, TAction, TActionList, TAddMarkerSettingsForm, TApplication, TAskGopherModule, TBaseAnimForm, TBaseGlassForm,
+  0x1272f0   359 owners  TAboutForm, TAction, TActionList, TAddMarkerSettingsForm, TApplication, TAskGopherModule, TBaseAnimForm, TBaseGlassForm,
+  0x128580   359 owners  TAboutForm, TAction, TActionList, TAddMarkerSettingsForm, TApplication, TAskGopherModule, TBaseAnimForm, TBaseGlassForm,
+  0x1288a0   359 owners  TAboutForm, TAction, TActionList, TAddMarkerSettingsForm, TApplication, TAskGopherModule, TBaseAnimForm, TBaseGlassForm,
+  0x128760   352 owners  TAboutForm, TAction, TActionList, TAddMarkerSettingsForm, TApplication, TAskGopherModule, TBaseAnimForm, TBaseGlassForm,
+  0x1286f0   350 owners  TAboutForm, TAction, TAddMarkerSettingsForm, TApplication, TAskGopherModule, TBaseAnimForm, TBaseGlassForm, TBaseImageLi
+  0x128750   349 owners  TAboutForm, TAction, TActionList, TAddMarkerSettingsForm, TApplication, TAskGopherModule, TBaseAnimForm, TBaseGlassForm,
+  0x208670   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x208680   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x2087b0   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x208a70   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x209b90   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x20a220   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x20a440   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x20e040   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x20e800   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x20e8d0   266 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x209a40   265 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x209fe0   265 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x20d390   263 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x209fa0   259 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrows
+  0x127310   244 owners  TAboutForm, TAction, TActionList, TApplication, TAskGopherModule, TBaseAnimForm, TBaseImageList, TBaseScanner, TBaseVect
+  0x20d2e0   242 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x20d310   235 owners  TAddMarkerSettingsForm, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x1288b0   232 owners  TAboutForm, TAction, TActionList, TApplication, TAskGopherModule, TBaseAnimForm, TBaseImageList, TBaseScanner, TBaseVect
+  0x20d370   231 owners  TAddMarkerSettingsForm, TBaseGlassForm, TBaseVectorWheel, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x20ab20   209 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x2121a0   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x2121e0   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x212710   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x216cb0   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x217290   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x217480   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x2176b0   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x217a50   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x218da0   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x219130   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x21aa30   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T
+  0x21ad90   203 owners  TAddMarkerSettingsForm, TAskGopherModule, TBaseGlassForm, TBaseVirtualTree, TBridgedEditorForm, TBrowserForm, TButton, T

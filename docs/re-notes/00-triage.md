@@ -4,7 +4,7 @@ Status: **Phase 1 triage, layers 1–5 complete.** The module is analysed; the s
 below is confirmed by evidence, not inference. Decompilation has started on the hosting
 surface: `01-module-shell.md` (engine packaging), `03-host-shell.md` (the `reference-host.exe`
 caller and the exact `CreateEngineInstance` contract), `04-engine-instance.md` (the
-returned `TEngineInstanceA` and its 20-slot interface), `05-mixer-voices.md` (the
+returned `TFruityInstanceA` and its 20-slot interface), `05-mixer-voices.md` (the
 first `Mixer.Voices` class inventory) and `06-core-engine.md` (the six Core Engine
 layers: device, graph, scheduling, threads, buffers and latency). The living
 review map is `code-review-graph.md`.
@@ -50,14 +50,15 @@ The host calls `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | Artefact | What it gives |
 |----------|---------------|
 | `dumps/engine.triage.txt` | headers, identity, sections, imports, exports, version resource, function table, strings, keyword hits, unit/class map, form list |
+| `dumps/code-attribution.txt` | 3,504 classes, 51,931 slot pointers, 9,981 distinct targets, all exact function starts |
 | `dumps/export-createfruityinstance.disasm.txt` | the only real export, all 601 instructions |
 | `dumps/host.triage.txt` | `reference-host.exe` headers, imports, version, 1,116 functions, strings |
 | `dumps/host-launch.disasm.txt` | host startup 0x7560: Media Foundation check, descriptor, instance call |
 | `dumps/host-loader.disasm.txt` | host loader 0x62a0: path build, signature check, `CreateEngineInstance` call |
 | `dumps/host-engine-probe.disasm.txt` | engine probe 0x5d80: candidate load, `ShowEngineChoice` |
 | `dumps/instance-init.disasm.txt` | unit init: W and A constructors, global slots |
-| `dumps/instance-slots.disasm.txt` | all 20 `TEngineInstanceA` virtual slots |
-| `dumps/instance-w-slots.disasm.txt` | `TEngineInstanceW` class table and slots |
+| `dumps/instance-slots.disasm.txt` | all 20 `TFruityInstanceA` virtual slots |
+| `dumps/instance-w-slots.disasm.txt` | `TFruityInstanceW` class table and slots |
 | `dumps/w-slot0-callees.disasm.txt` | 0xDC2790 and its cleanup callees |
 | `dumps/w-slots-analysis.txt` | W slot entry, string and call summary |
 | `dumps/w-slots-full.disasm.txt` | recursive bodies for W slots 1, 2, 5, 15, 18 |
@@ -173,9 +174,9 @@ name (`FlpLoad`) is recovered; the chunk layout still needs work.
    `reference-host.exe` calls `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)` and then
    `instance->vtable[0]()` with no arguments. The host record is 0x38 bytes, with a 1/0 tag
    at +8/+0xC, `"the reference DAW"` at +0x18, and a 32 KB ANSI engine-path buffer at +0x30 (written
-   by the host; not read in the export path). The returned object is `TEngineInstanceA`
-   (unit `Engine_Instance`, parent `TEngineComInstance`), 20 slots. 0x11C60F0 holds the
-   `TEngineInstanceW` implementation. A slot 0 hands off to W slot 0 and frees both
+   by the host; not read in the export path). The returned object is `TFruityInstanceA`
+   (unit `Engine_Instance`, parent `TFruityComInstance`), 20 slots. 0x11C60F0 holds the
+   `TFruityInstanceW` implementation. A slot 0 hands off to W slot 0 and frees both
    wrappers; the exact chain and slot map are in `04-engine-instance.md`. This is the
    teardown. A Frida trace confirms create blocks until the FL window closes; the
    lifetime is inside create for this build. The export returns A.
@@ -217,9 +218,11 @@ but the behaviour is unread. Unknown means nothing yet.
 | `tools/xref.py` | ready, needs `capstone`; index of 58,455 functions, 234,786 call edges, 47,197 refs into `.data`, cached per module MD5 and index format |
 | `tools/disp_refs.py` | ready, needs `capstone`; raw x86 memory-reference scan for a fixed displacement |
 | `tools/probe_calls.py` | ready, needs `capstone`; the call-resolution numbers above come from it |
+| `tools/attribute.py` | ready; maps every VMT slot target to class, slot and unit, and checks it against the function table |
 | `capstone` 5.0.7 | ready, global Python 3.12 |
 | `objdump` (GNU binutils) | ready |
 | Rust toolchain 1.100.1 | ready |
+| `tools/attribute.py` | ready; 9,981 targets, 100% exact function starts |
 | Borer 0.2.12 | ready; CLI at `%LOCALAPPDATA%\Programs\borer\borer.exe`; workspace MCP alias `borer-workspace` |
 | radare2 / Ghidra / IDA / REA | **not present** — no decompiler, only disassembly |
 | Runtime probing | used for the host lifetime trace (Frida, one run); cdb cannot trace reference-host because it exits under cdb |
@@ -242,8 +245,8 @@ Open:
 
 1. **Host contract (mostly resolved).** The call and the entry point are read: `reference-host.exe`
    passes `(0xC0, 0xEDE95A, host, &instance)` and calls slot 0 of the returned object
-   (`03-host-shell.md`). The object is `TEngineInstanceA`, 20 slots (`04-engine-instance.md`).
-   0x11C60F0 holds `TEngineInstanceW`; 0xDC2790 is a finalizer. The semantics of W slots
+   (`03-host-shell.md`). The object is `TFruityInstanceA`, 20 slots (`04-engine-instance.md`).
+   0x11C60F0 holds `TFruityInstanceW`; 0xDC2790 is a finalizer. The semantics of W slots
    1-19 are open.
 2. **Effect and instrument DSP.** The reference's built-in plugins are separate modules
    in the install directory. The engine strings only name them. Reproducing them needs those
@@ -279,6 +282,13 @@ Why this is not a tool bug, and what it implies:
 Alternatives, if RTTI proves insufficient: a runtime dump on Windows (IAT and page contents
 become readable after load), or `reference-host.exe` as a second static target.
 
+**Resolved.** `tools/attribute.py` inverts all 51,931 VMT slot pointers and
+finds 9,981 distinct targets. Every target is a function start from the
+exception directory; 2,757 are shared by inheritance. The tool answers
+`--rva <address>` with every owner class, slot and unit. The scan also corrected
+the engine class names to `TFruityInstanceA`/`W`, unit `FL_Instance`. See
+`code-attribution.md`.
+
 ## 10. Data structures identified so far
 
 Phase 1 asks for function boundaries and data structures. Boundaries are complete. These are
@@ -289,9 +299,9 @@ the structures the binary actually shows; nothing wider is inferred.
 | `CreateEngineInstance` ABI | host call site 0x6f11-0x6f37: `(0xC0, 0xEDE95A, host, &instance)`; engine prologue saves all four registers | confirmed |
 | Host descriptor | 0x38 bytes; +0 pointer to 3 thunks, +8/+0xC 1/0 tag, +0x18 `"the reference DAW"`, +0x30 32 KB ANSI path buffer | partial: host writes and engine +8/+0xC reads confirmed; +0x30 use unproven |
 | Host thunk table | rva 0x69cf0 -> 0x7520 (forwards to `[rcx+0x10]`), 0x7530 (`ret 0`), 0x7540 (size compare) | shape only |
-| Engine singleton | engine global rva 0x11d9f30; written to the caller's out pointer at 0xf7359b; host calls its slot 0; class `TEngineInstanceA` | confirmed |
-| `TEngineInstanceA` / `W` | class refs 0xE52A38 / 0xE52BF8; 32 bytes, 20 slots; parent `TEngineComInstance` / `W`; slot 0 is teardown: A calls W, W calls finalizer 0xDC2790, both destroy | confirmed |
-| `TEngineInstanceW` object | pointer at 0x11C60F0; class W; 20 slots; most A forwarding slots call it; zero at load, set by unit init | confirmed |
+| Engine singleton | engine global rva 0x11d9f30; written to the caller's out pointer at 0xf7359b; host calls its slot 0; class `TFruityInstanceA` | confirmed |
+| `TFruityInstanceA` / `W` | class refs 0xE52A38 / 0xE52BF8; 32 bytes, 20 slots; parent `TFruityComInstance` / `W`; slot 0 is teardown: A calls W, W calls finalizer 0xDC2790, both destroy | confirmed |
+| `TFruityInstanceW` object | pointer at 0x11C60F0; class W; 20 slots; most A forwarding slots call it; zero at load, set by unit init | confirmed |
 | Mix voice classes | 5 classes in `Mixer.Voices`; sizes 688-960 bytes; 17 slots each; base slots 1-3 are `ret` | confirmed (`05-mixer-voices.md`) |
 | Call gate entry | `e9 <rel32>` for intra-image, `ff 25 <rel32>` for import; 4,503 sites to 999 destinations | confirmed |
 | `RUNTIME_FUNCTION` array | 58,455 entries × 12 bytes at rva 0x19f1740 | confirmed |
