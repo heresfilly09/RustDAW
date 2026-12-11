@@ -5,8 +5,10 @@
 //! metronome. The chosen instrument is installed on channel 0, and the clip
 //! sits on track 0, so its notes reach that instrument through the sequencer
 //! and engine playback path. `--instrument` picks the sound, `--seconds` sets
-//! the maximum play time, and `--list` names the choices. Type `play`,
-//! `record`, `stop` or `quit` while the demo runs.
+//! the maximum play time, and `--list` names the choices. `--audio-clip`
+//! places an imported WAV, FLAC or MP3 at tick zero. `--sandbox-effect` hosts
+//! a VST3 effect in a child process. Type `play`, `record`, `stop` or `quit`
+//! while the demo runs.
 
 use core::f32::consts::TAU;
 use std::io::BufRead;
@@ -23,7 +25,7 @@ use rustdaw_instruments::{
     Waveform,
 };
 use rustdaw_mixer::{InsertChain, InsertEffect as Effect, InsertedInstrument};
-use rustdaw_plugins::{Vst3Instance, Vst3Instrument};
+use rustdaw_plugins::{SandboxMode, SandboxPolicy, SandboxedVst3, Vst3Instance, Vst3Instrument};
 use rustdaw_project::{LiveMidiKind, MidiInputDevice, PlaybackSession, SessionHandle};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
@@ -40,7 +42,7 @@ const DEFAULT_SECONDS: f32 = 12.0;
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;
 
-const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --vst3-effect <path>, --vst3-instrument <path>, --no-loop, --no-click, --list or --list-midi";
+const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --audio-clip <path>, --vst3-effect <path>, --sandbox-effect <path>, --vst3-instrument <path>, --no-loop, --no-click, --list or --list-midi";
 
 /// What the demo does for this run.
 #[derive(Debug)]
@@ -62,7 +64,9 @@ struct Options {
     click: bool,
     midi_port: Option<usize>,
     vst3_effect: Option<String>,
+    sandbox_effect: Option<String>,
     vst3_instrument: Option<String>,
+    audio_clip: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -93,7 +97,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut click = true;
     let mut midi_port = None;
     let mut vst3_effect = None;
+    let mut sandbox_effect = None;
     let mut vst3_instrument = None;
+    let mut audio_clip = None;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -146,6 +152,24 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
                     bail!("--vst3-instrument needs a path");
                 }
             }
+            "--sandbox-effect" => {
+                sandbox_effect = Some(
+                    args.next()
+                        .context("--sandbox-effect needs a VST3 bundle or module path")?,
+                );
+                if sandbox_effect.as_deref() == Some("") {
+                    bail!("--sandbox-effect needs a path");
+                }
+            }
+            "--audio-clip" => {
+                audio_clip = Some(
+                    args.next()
+                        .context("--audio-clip needs an audio file path")?,
+                );
+                if audio_clip.as_deref() == Some("") {
+                    bail!("--audio-clip needs a path");
+                }
+            }
             other => bail!("unknown argument {other}; {USAGE}"),
         }
     }
@@ -156,7 +180,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
         click,
         midi_port,
         vst3_effect,
+        sandbox_effect,
         vst3_instrument,
+        audio_clip,
     }))
 }
 
@@ -174,10 +200,27 @@ fn play(options: Options) -> Result<()> {
         &name,
         &config,
         options.vst3_effect.as_deref(),
+        options.sandbox_effect.as_deref(),
         options.vst3_instrument.as_deref(),
     )?;
     let (bank, arrangement) = song()?;
     let mut session = PlaybackSession::new(engine, bank, arrangement, TempoMap::new(120.0)?)?;
+    if let Some(path) = options.audio_clip.as_deref() {
+        let id = session
+            .add_audio_clip(0, 0, Path::new(path))
+            .with_context(|| format!("cannot import audio clip {path}"))?;
+        let clip = session
+            .timeline_audio_clips()
+            .iter()
+            .find(|clip| clip.id == id)
+            .context("audio clip was just added")?;
+        println!(
+            "audio clip {id}: {} frames at {} Hz, {} ticks on track 0",
+            clip.source.frames(),
+            clip.source.sample_rate(),
+            clip.length_tick
+        );
+    }
     if options.loop_enabled {
         session.set_loop(0, 4 * BAR_TICKS)?;
     }
@@ -204,7 +247,7 @@ fn play(options: Options) -> Result<()> {
     };
 
     println!(
-        "playing channel 0 through the {name} instrument and 2 inserts; loop {}, click {}",
+        "playing channel 0 through the {name} instrument and its insert chain; loop {}, click {}",
         if options.loop_enabled { "on" } else { "off" },
         if options.click { "on" } else { "off" }
     );
@@ -269,6 +312,7 @@ fn install(
     name: &str,
     config: &DeviceConfig,
     vst3_effect: Option<&str>,
+    sandbox_effect: Option<&str>,
     vst3_instrument: Option<&str>,
 ) -> Result<()> {
     let rate = config.sample_rate;
@@ -276,7 +320,7 @@ fn install(
         let instrument =
             Vst3Instrument::load(Path::new(path), rate, config.block_frames, config.channels)
                 .with_context(|| format!("cannot load VST3 instrument {path}"))?;
-        let channel = channel_instrument(rate, config, instrument, vst3_effect)?;
+        let channel = channel_instrument(rate, config, instrument, vst3_effect, sandbox_effect)?;
         engine.set_channel_instrument(0, channel)?;
         return Ok(());
     }
@@ -284,23 +328,27 @@ fn install(
         "sine" => {
             let mut instrument = SineInstrument::new(rate)?;
             instrument.set_gain(0.25);
-            let channel = channel_instrument(rate, config, instrument, vst3_effect)?;
+            let channel =
+                channel_instrument(rate, config, instrument, vst3_effect, sandbox_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "synth" => {
-            let channel = channel_instrument(rate, config, synth(rate)?, vst3_effect)?;
+            let channel =
+                channel_instrument(rate, config, synth(rate)?, vst3_effect, sandbox_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "sampler" => {
-            let channel = channel_instrument(rate, config, sampler(rate)?, vst3_effect)?;
+            let channel =
+                channel_instrument(rate, config, sampler(rate)?, vst3_effect, sandbox_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "drums" => {
-            let channel = channel_instrument(rate, config, drums(rate)?, vst3_effect)?;
+            let channel =
+                channel_instrument(rate, config, drums(rate)?, vst3_effect, sandbox_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         "fm" => {
-            let channel = channel_instrument(rate, config, fm(rate)?, vst3_effect)?;
+            let channel = channel_instrument(rate, config, fm(rate)?, vst3_effect, sandbox_effect)?;
             engine.set_channel_instrument(0, channel)?;
         }
         other => bail!("unknown instrument {other}"),
@@ -314,6 +362,7 @@ fn channel_instrument(
     config: &DeviceConfig,
     instrument: impl rustdaw_engine::Instrument + 'static,
     vst3_effect: Option<&str>,
+    sandbox_effect: Option<&str>,
 ) -> Result<InsertedInstrument> {
     let mut chain = InsertChain::new("channel 0", config.channels, config.block_frames)?;
     let mut eq = ParametricEq::new(rate)?;
@@ -323,6 +372,17 @@ fn channel_instrument(
     if let Some(path) = vst3_effect {
         let effect = Vst3Instance::load_with(Path::new(path), f64::from(rate), config.block_frames)
             .with_context(|| format!("cannot load VST3 effect {path}"))?;
+        chain.add(Effect::external(effect))?;
+    }
+    if let Some(path) = sandbox_effect {
+        let effect = SandboxedVst3::spawn(
+            Path::new(path),
+            rate,
+            config.block_frames,
+            config.channels,
+            SandboxPolicy::new(SandboxMode::SharedMemory).with_timeouts(500, 250),
+        )
+        .with_context(|| format!("cannot start sandboxed VST3 effect {path}"))?;
         chain.add(Effect::external(effect))?;
     }
     Ok(InsertedInstrument::new(rate, instrument, chain)?)
@@ -521,5 +581,19 @@ mod tests {
         assert_eq!(options(&["--midi", "2"]).midi_port, Some(2));
         assert!(parse(&["--midi"]).is_err());
         assert!(parse(&["--midi", "fast"]).is_err());
+    }
+
+    #[test]
+    fn an_audio_clip_and_a_sandbox_effect_are_optional_paths() {
+        let options = options(&[
+            "--audio-clip",
+            "drums.wav",
+            "--sandbox-effect",
+            "effect.vst3",
+        ]);
+        assert_eq!(options.audio_clip.as_deref(), Some("drums.wav"));
+        assert_eq!(options.sandbox_effect.as_deref(), Some("effect.vst3"));
+        assert!(parse(&["--audio-clip"]).is_err());
+        assert!(parse(&["--sandbox-effect", ""]).is_err());
     }
 }

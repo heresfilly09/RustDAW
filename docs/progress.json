@@ -189,7 +189,7 @@
         {
           "name": "VST3 scanning",
           "status": "done",
-          "progress": "recursive + cached + isolated probe"
+          "progress": "recursive + bundle-aware cache + isolated probe"
         },
         {
           "name": "VST3 processing",
@@ -219,7 +219,7 @@
         {
           "name": "Sandboxing",
           "status": "done",
-          "progress": "child process + VST3 block IPC"
+          "progress": "child process + live app mode + timeout"
         },
         {
           "name": "GUI hosting",
@@ -301,7 +301,7 @@
         {
           "name": "Audio clips",
           "status": "done",
-          "progress": "WAV/FLAC/MP3 decode + resample + live mix"
+          "progress": "WAV/FLAC/MP3 app playback; master mix only"
         },
         {
           "name": "Automation lanes",

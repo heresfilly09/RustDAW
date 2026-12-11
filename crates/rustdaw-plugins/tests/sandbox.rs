@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Once;
 
 use rustdaw_engine::AudioBlock;
 use rustdaw_plugins::process::ProcessContext;
@@ -14,6 +15,16 @@ use rustdaw_plugins::sandbox::{SandboxMode, SandboxPolicy, SandboxedVst3};
 use rustdaw_plugins::scan::{scan_dir_cached, ScanOptions};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+static WORKER: Once = Once::new();
+
+fn use_built_worker() {
+    WORKER.call_once(|| {
+        std::env::set_var(
+            "RUSTDAW_PLUGIN_WORKER",
+            env!("CARGO_BIN_EXE_rustdaw-plugin-worker"),
+        );
+    });
+}
 
 struct TempDir(PathBuf);
 
@@ -58,6 +69,7 @@ fn peak(block: &AudioBlock) -> f32 {
 #[cfg(windows)]
 #[test]
 fn a_sandboxed_effect_processes_audio_in_the_worker() {
+    use_built_worker();
     let path = surge_effects();
     assert!(path.is_dir(), "Surge XT Effects is missing");
     let mut sandbox = SandboxedVst3::spawn(
@@ -94,6 +106,7 @@ fn a_sandboxed_effect_processes_audio_in_the_worker() {
 #[cfg(windows)]
 #[test]
 fn a_corrupt_module_ends_only_the_worker() {
+    use_built_worker();
     let temp = TempDir::new("corrupt");
     let path = temp.path().join("corrupt.vst3");
     fs::write(&path, b"not a native module").unwrap();
@@ -114,6 +127,7 @@ fn a_corrupt_module_ends_only_the_worker() {
 #[cfg(windows)]
 #[test]
 fn the_scan_finds_surge_xt_and_reuses_the_cache() {
+    use_built_worker();
     let root = surge_root();
     assert!(root.is_dir(), "the VST3 folder is missing");
     let temp = TempDir::new("cache");
@@ -140,7 +154,34 @@ fn the_scan_finds_surge_xt_and_reuses_the_cache() {
 
 #[cfg(windows)]
 #[test]
+fn a_changed_bundle_module_is_probed_again() {
+    use_built_worker();
+    let temp = TempDir::new("bundle-cache");
+    let module = temp
+        .path()
+        .join("gain.vst3")
+        .join("Contents")
+        .join("x86_64-win")
+        .join("gain.vst3");
+    fs::create_dir_all(module.parent().unwrap()).unwrap();
+    fs::write(&module, b"first module").unwrap();
+    let cache = temp.path().join("cache.json");
+    let first = scan_dir_cached(temp.path(), ScanOptions::default(), &cache).unwrap();
+    assert_eq!(first.probes, 1);
+    let second = scan_dir_cached(temp.path(), ScanOptions::default(), &cache).unwrap();
+    assert_eq!(second.cache_hits, 1);
+    assert_eq!(second.probes, 0);
+
+    fs::write(&module, b"a different module body").unwrap();
+    let third = scan_dir_cached(temp.path(), ScanOptions::default(), &cache).unwrap();
+    assert_eq!(third.probes, 1, "the bundle change was not probed");
+    assert_eq!(third.cache_hits, 0);
+}
+
+#[cfg(windows)]
+#[test]
 fn a_corrupt_module_is_recorded_without_a_host_crash() {
+    use_built_worker();
     let temp = TempDir::new("scan-corrupt");
     fs::write(temp.path().join("broken.vst3"), b"broken").unwrap();
     let cache = temp.path().join("cache.json");

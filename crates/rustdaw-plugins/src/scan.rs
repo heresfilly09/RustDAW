@@ -490,7 +490,14 @@ fn save_cache(path: &Path, entries: &[CachedEntry]) -> Result<(), PluginError> {
 }
 
 fn fingerprint(path: &Path) -> (u64, u64) {
-    let metadata = fs::metadata(path).ok();
+    // A bundle directory can keep its own timestamp when the inner module is
+    // replaced. Fingerprint the module the loader would open instead.
+    let target = if path.is_dir() {
+        inner_module(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    let metadata = fs::metadata(target).ok();
     let modified = metadata
         .as_ref()
         .and_then(|metadata| metadata.modified().ok())

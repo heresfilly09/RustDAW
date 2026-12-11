@@ -67,9 +67,10 @@ The Rust model keeps the scan boundaries, not the Delphi memory image:
   into it, because the inner module file also ends in `.vst3`.
 - `scan_dir_cached` probes each new or changed module in
   `rustdaw-plugin-worker` and caches path, size, modification time and entry
-  point in JSON. A matching file skips the probe; a changed file is probed
-  again. A crashed probe is recorded as no entry point and does not stop the
-  scan.
+  point in JSON. A bundle is fingerprinted by its inner module, so replacing
+  that module forces a new probe. A matching file skips the probe; a changed
+  file is probed again. A crashed probe is recorded as no entry point and
+  does not stop the scan.
 - A missing root is `PluginError::NotFound`. A file error is
   `PluginError::Io`.
 
@@ -316,10 +317,12 @@ The Rust model keeps the policy and the lifecycle:
 `rustdaw-plugin-worker host <path> <rate> <frames> <channels>`, waits for
 `READY <latency> <tail>`, and sends one planar f32 block over stdin. The worker
 loads the module, runs `Vst3Instance::process_block` and writes the planar
-result to stdout. A load or process crash ends only the worker; the parent
-returns `PluginError::Sandbox`, clears the block and keeps the host alive. The
-round trip is synchronous in this version, so it does not yet meet a real-time
-callback budget; a shared-memory ring with a worker thread is the next step.
+result to stdout. A load has a 10 s bounded handshake; each block has a
+watchdog timeout (250 ms in the app). A crash or a hang ends only the worker;
+the parent returns `PluginError::Sandbox`, clears the block and keeps the host
+alive. The `--sandbox-effect` app mode uses this path. The round trip is still
+synchronous, so it does not meet a real-time callback budget; a shared-memory
+ring with a worker thread is the next step.
 
 The message field layout is not recovered from the image; the kind, request and
 payload fields are the host's contract, so they are candidate. The classes,

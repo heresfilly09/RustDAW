@@ -33,6 +33,8 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, EngineError};
@@ -399,15 +401,18 @@ impl Sandbox {
 /// callback stall of an IPC round trip to gain crash isolation.
 pub struct SandboxedVst3 {
     path: PathBuf,
-    child: Child,
+    child: Arc<Mutex<Child>>,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     frames: usize,
     channels: usize,
     latency: u32,
     tail: u32,
+    timeout: Duration,
     failed: Option<String>,
     sandbox: Sandbox,
+    scratch: Vec<u8>,
+    read_bytes: Vec<u8>,
 }
 
 impl SandboxedVst3 {
@@ -437,7 +442,7 @@ impl SandboxedVst3 {
             .arg(channels.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()
             .map_err(|error| PluginError::Sandbox(format!("worker spawn: {error}")))?;
         let stdin = child
@@ -448,17 +453,34 @@ impl SandboxedVst3 {
             .stdout
             .take()
             .ok_or_else(|| PluginError::Sandbox("worker has no stdout".into()))?;
-        let mut stdout = BufReader::new(stdout);
-        let mut line = String::new();
-        if let Err(error) = stdout.read_line(&mut line) {
-            let _ = child.kill();
-            let _ = child.wait();
+        let child = Arc::new(Mutex::new(child));
+        let timeout = Duration::from_millis(u64::from(policy.timeout_ms));
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            let mut line = String::new();
+            let result = stdout.read_line(&mut line);
+            let _ = sender.send((stdout, result, line));
+        });
+        let (stdout, read_result, line) =
+            match receiver.recv_timeout(timeout.max(Duration::from_secs(10))) {
+                Ok(value) => value,
+                Err(_) => {
+                    kill_child(&child);
+                    return Err(PluginError::Sandbox(format!(
+                        "worker did not load {} within {} ms",
+                        path.display(),
+                        timeout.max(Duration::from_secs(10)).as_millis()
+                    )));
+                }
+            };
+        if let Err(error) = read_result {
+            kill_child(&child);
             return Err(PluginError::Sandbox(format!("worker handshake: {error}")));
         }
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() != 3 || parts[0] != "READY" {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_child(&child);
             return Err(PluginError::Sandbox(format!(
                 "worker did not load {}: {}",
                 path.display(),
@@ -484,8 +506,11 @@ impl SandboxedVst3 {
             channels,
             latency,
             tail,
+            timeout,
             failed: None,
             sandbox,
+            scratch: Vec::with_capacity(frames * channels * 4 + 8),
+            read_bytes: Vec::new(),
         })
     }
 
@@ -551,67 +576,90 @@ impl SandboxedVst3 {
             .checked_mul(self.channels)
             .and_then(|count| count.checked_mul(4))
             .ok_or_else(|| PluginError::Sandbox("block is too large".into()))?;
-        self.stdin
-            .write_all(b"BLCK")
-            .and_then(|()| self.stdin.write_all(&(samples as u32).to_le_bytes()))
-            .map_err(|error| PluginError::Sandbox(format!("worker write: {error}")))?;
+        self.scratch.clear();
+        self.scratch.extend_from_slice(b"BLCK");
+        self.scratch
+            .extend_from_slice(&(samples as u32).to_le_bytes());
         for channel in 0..self.channels {
             for sample in input.channel(channel) {
-                self.stdin
-                    .write_all(&sample.to_le_bytes())
-                    .map_err(|error| PluginError::Sandbox(format!("worker write: {error}")))?;
+                self.scratch.extend_from_slice(&sample.to_le_bytes());
             }
         }
-        self.stdin
-            .flush()
-            .map_err(|error| PluginError::Sandbox(format!("worker flush: {error}")))?;
-
-        let mut header = [0_u8; 8];
-        self.stdout
-            .read_exact(&mut header)
-            .map_err(|error| self.worker_error("read header", error))?;
-        if &header[..4] != b"AOUT" {
-            return Err(PluginError::Sandbox(
-                "worker replied with a bad header".into(),
-            ));
-        }
-        let length = u32::from_le_bytes(header[4..8].try_into().expect("four bytes")) as usize;
-        if length != samples {
-            return Err(PluginError::Sandbox(format!(
-                "worker returned {length} bytes, expected {samples}"
-            )));
-        }
-        let mut bytes = vec![0_u8; length];
-        self.stdout
-            .read_exact(&mut bytes)
-            .map_err(|error| self.worker_error("read audio", error))?;
-        let frames = self.frames;
-        for channel in 0..self.channels {
-            let target = output.channel_mut(channel);
-            for (frame, sample) in target.iter_mut().enumerate() {
-                let offset = (channel * frames + frame) * 4;
-                *sample =
-                    f32::from_le_bytes(bytes[offset..offset + 4].try_into().expect("four bytes"));
+        let done = Arc::new((Mutex::new(false), Condvar::new()));
+        let watchdog = Arc::clone(&self.child);
+        let timeout = self.timeout;
+        let finished = Arc::clone(&done);
+        let guard = std::thread::spawn(move || {
+            let (lock, ready) = &*finished;
+            let state = lock.lock().unwrap_or_else(|error| error.into_inner());
+            let (state, _) = ready
+                .wait_timeout(state, timeout)
+                .unwrap_or_else(|error| error.into_inner());
+            if !*state {
+                kill_child(&watchdog);
             }
-        }
-        Ok(())
+        });
+        let result = (|| {
+            self.stdin
+                .write_all(&self.scratch)
+                .and_then(|()| self.stdin.flush())
+                .map_err(|error| PluginError::Sandbox(format!("worker write: {error}")))?;
+            let mut header = [0_u8; 8];
+            self.stdout
+                .read_exact(&mut header)
+                .map_err(|error| PluginError::Sandbox(format!("worker read header: {error}")))?;
+            if &header[..4] != b"AOUT" {
+                return Err(PluginError::Sandbox(
+                    "worker replied with a bad header".into(),
+                ));
+            }
+            let length = u32::from_le_bytes(header[4..8].try_into().expect("four bytes")) as usize;
+            if length != samples {
+                return Err(PluginError::Sandbox(format!(
+                    "worker returned {length} bytes, expected {samples}"
+                )));
+            }
+            self.read_bytes.resize(length, 0);
+            self.stdout
+                .read_exact(&mut self.read_bytes)
+                .map_err(|error| PluginError::Sandbox(format!("worker read audio: {error}")))?;
+            let frames = self.frames;
+            for channel in 0..self.channels {
+                let target = output.channel_mut(channel);
+                for (frame, sample) in target.iter_mut().enumerate() {
+                    let offset = (channel * frames + frame) * 4;
+                    *sample = f32::from_le_bytes(
+                        self.read_bytes[offset..offset + 4]
+                            .try_into()
+                            .expect("four bytes"),
+                    );
+                }
+            }
+            Ok(())
+        })();
+        let (lock, ready) = &*done;
+        *lock.lock().unwrap_or_else(|error| error.into_inner()) = true;
+        ready.notify_one();
+        let _ = guard.join();
+        result.map_err(|error: PluginError| {
+            PluginError::Sandbox(format!(
+                "worker block failed within {} ms: {error}",
+                self.timeout.as_millis()
+            ))
+        })
     }
+}
 
-    fn worker_error(&mut self, stage: &str, error: std::io::Error) -> PluginError {
-        let status = self.child.try_wait().ok().flatten();
-        match status {
-            Some(status) => {
-                PluginError::Sandbox(format!("worker exited during {stage} ({status}): {error}"))
-            }
-            None => PluginError::Sandbox(format!("worker {stage}: {error}")),
-        }
+fn kill_child(child: &Arc<Mutex<Child>>) {
+    if let Ok(mut child) = child.lock() {
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
 impl Drop for SandboxedVst3 {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        kill_child(&self.child);
     }
 }
 
