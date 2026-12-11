@@ -216,7 +216,25 @@ engine controls.
 - graph input views, graph order, unknown input and shape rejection;
 - lane chains, serial/parallel equality, worker reuse, prepared startup, worker-count clamp, gain after start, worker-error recovery, PDC after start and lane latency;
 - PDC plan, delay-line block boundary and compensator construction;
-- engine block path: scheduled gain, clock, pooled block, PDC lock and aligned output.
+- engine block path: scheduled gain, clock, pooled block, PDC lock and aligned output;
+- allocation count over sixteen prepared engine blocks, with a scheduled gain and a PDC delay lane, on four lanes and two workers (`tests/block_alloc.rs`).
+
+`block_alloc.rs` installs a counting global allocator. The test first proves
+that the counter sees an allocation, then measures spans of sixteen blocks of
+64 frames on four lanes and two workers. A gain event and a lane latency of two
+samples sit inside the span, so it covers the event queue, the gain scratch and
+the PDC delay write loop. The counter adds every thread, so a lane worker
+allocation also fails the test.
+
+A channel waiter list grows once, on the first blocking receive. A prepared
+pool pays that at startup. The test makes it happen before the span with lanes
+that finish at different times, and repeats the span when the first one is not
+clean. It passes only on a clean span and allows at most one setup allocation
+per channel, so a per-block allocation cannot pass.
+
+The span covers the device callback path (`render_next`). `Engine::render_block`
+draws from the block pool and allocates when the free list is empty, so it is
+not on that path.
 
 The device stream itself is not opened in tests. It needs a real output device;
 the build check and the config tests cover the safe part.
