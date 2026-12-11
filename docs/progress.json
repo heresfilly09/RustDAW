@@ -455,7 +455,7 @@
         {
           "name": "Real CPAL output",
           "status": "done",
-          "progress": "default-device sine example"
+          "progress": "device sine + variable-callback adapter"
         },
         {
           "name": "Real VST3 module",
@@ -479,7 +479,8 @@
         },
         {
           "name": "Full pipeline integration",
-          "status": "not_started"
+          "status": "done",
+          "progress": "115 real callbacks, peak 0.099"
         }
       ]
     },

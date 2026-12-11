@@ -142,21 +142,45 @@ impl CpalDevice {
         let mut block = AudioBlock::new(config.channels, config.block_frames)?;
         let channels = config.channels;
         let frames = config.block_frames;
+        // WASAPI can deliver a different frame count than the requested fixed
+        // size. Render whole engine blocks here and hand the device exactly
+        // the frames it asks for; the leftover starts the next callback. The
+        // vector keeps its capacity, so the steady path does not allocate.
+        let mut pending: Vec<f32> = Vec::with_capacity(frames * channels);
+        let mut read = 0_usize;
 
         let error_callback = |error| eprintln!("audio stream error: {error}");
         let stream = device
             .build_output_stream(
                 &stream_config,
                 move |data: &mut [f32], _info| {
-                    if data.len() != channels * frames {
+                    if data.is_empty() {
+                        return;
+                    }
+                    if data.len() % channels != 0 {
                         data.fill(0.0);
                         return;
                     }
-                    render(&mut block);
-                    for frame in 0..frames {
-                        for channel in 0..channels {
-                            data[frame * channels + channel] = block.channel(channel)[frame];
+                    let mut written = 0_usize;
+                    while written < data.len() {
+                        if read >= pending.len() {
+                            render(&mut block);
+                            pending.clear();
+                            for frame in 0..frames {
+                                for channel in 0..channels {
+                                    pending.push(block.channel(channel)[frame]);
+                                }
+                            }
+                            read = 0;
                         }
+                        let available = (pending.len() - read) / channels;
+                        let needed = (data.len() - written) / channels;
+                        let take = available.min(needed).max(1);
+                        let samples = take * channels;
+                        data[written..written + samples]
+                            .copy_from_slice(&pending[read..read + samples]);
+                        read += samples;
+                        written += samples;
                     }
                 },
                 error_callback,
