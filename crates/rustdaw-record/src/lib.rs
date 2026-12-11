@@ -20,8 +20,13 @@
 //! See `docs/re-notes/10-audio-recording.md`.
 
 pub mod monitor;
+pub mod recorder;
 
 pub use monitor::{MonitorBus, MonitorInput, MonitorMode};
+pub use recorder::{
+    ArmedTrack, BitDepth, RecordFormat, RecordOptions, Recorder, RecorderState, Take, SILENCE_PEAK,
+    TAKE_GROWTH, TAKE_INITIAL_CAPACITY, TAKE_PATH_LIMIT,
+};
 
 use core::fmt;
 
@@ -68,6 +73,21 @@ pub enum RecordError {
     BufferTooLarge(usize),
     /// An engine buffer operation failed.
     Engine(rustdaw_engine::EngineError),
+    /// A block has the wrong channel count for a take.
+    ChannelMismatch {
+        /// Expected channels.
+        expected: usize,
+        /// Actual channels.
+        actual: usize,
+    },
+    /// A sample rate is zero.
+    InvalidSampleRate(u32),
+    /// A track is already armed.
+    AlreadyArmed(u32),
+    /// A track or take name is empty.
+    EmptyName,
+    /// A take path is longer than the 0x104 character limit.
+    PathTooLong(usize),
 }
 
 impl fmt::Display for RecordError {
@@ -94,6 +114,13 @@ impl fmt::Display for RecordError {
             Self::UnknownTake(id) => write!(f, "unknown take {id}"),
             Self::BufferTooLarge(samples) => write!(f, "take buffer too large: {samples} samples"),
             Self::Engine(error) => write!(f, "audio buffer error: {error}"),
+            Self::ChannelMismatch { expected, actual } => {
+                write!(f, "block has {actual} channels, expected {expected}")
+            }
+            Self::InvalidSampleRate(rate) => write!(f, "invalid sample rate {rate}"),
+            Self::AlreadyArmed(track) => write!(f, "track {track} is already armed"),
+            Self::EmptyName => f.write_str("name must not be empty"),
+            Self::PathTooLong(length) => write!(f, "take path has {length} characters"),
         }
     }
 }

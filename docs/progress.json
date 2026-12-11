@@ -299,7 +299,8 @@
         },
         {
           "name": "Multi-track recording",
-          "status": "not_started"
+          "status": "done",
+          "progress": "4 depths"
         },
         {
           "name": "Punch in/out",

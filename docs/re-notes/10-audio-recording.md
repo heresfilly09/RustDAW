@@ -191,3 +191,92 @@ The Rust model keeps one `MonitorBus` with a list of `MonitorInput` records:
 `cargo test -p rustdaw-record` covers the four mode gates, gain and stereo
 separation, metering with monitoring off, latency delay and bypass, direct
 monitoring, invalid gain/separation and the armed gate.
+
+## 2. Multi-track recording
+
+### 2.1 Evidence
+
+**Take factory.** `0xE65660` creates a take from a source object and a mode
+word (`0xFF00`). It lazily creates one allocator through `0xE65910`, calls the
+take constructor `0xE65F00` with that allocator, and either registers the take
+through `0xE65790` (when `[take+0xAC]` is set) or frees it. The factory is
+**confirmed**.
+
+**Take constructor.** `0xE65F00` fills the 200-byte record:
+
+| Offset | Type | Role |
+|--------|------|------|
+| `+0x18` | i64 | first timeline value; zeroed |
+| `+0x20` | i64 | second timeline value; zeroed |
+| `+0x28` | i64 | third timeline value; zeroed |
+| `+0x40` | pointer | sample buffer, allocated with `0x40000` frames |
+| `+0x48` | i64 | capacity in frames, set to `0x40000` |
+| `+0x50` | i64 | written frames, set to zero |
+| `+0x58` | lock | first critical section |
+| `+0x80` | lock | second critical section |
+| `+0xA8` | i32 | zeroed flag |
+| `+0xAC` | u8 | registered flag, set to 1 at the end |
+| `+0xAD` | u8 | second flag, zeroed |
+
+The constructor checks the 0x104 (260) character path limit, splits the path
+on `/` and `\`, checks the extension, opens the writer through `0x1130B0`, and
+stores the stream. The three `+0x18/+0x20/+0x28` fields are **candidate**
+start, end and write positions. The buffer, capacity, write position and both
+locks are **confirmed** by the body and the append body.
+
+**Append.** `0xE65D80` grows the buffer when `written + frames > capacity`:
+`capacity = capacity + frames + 0x40000`. It then copies the block at
+`buffer + written` and advances `written`. Both the growth formula and the
+`0x40000` step are **confirmed**.
+
+**Recorder format setup.** `0xE6C080` creates the take at `this+0x24` from the
+source at `this+0x1C`, sets three 4-byte properties, builds a 0x1C-byte format
+record and passes it to `0x274E80`. The record length is
+`channels * 2 + 0x12` (minus 2 when there are no channels), the classic
+WAVEFORMATEX `cbSize` rule (**confirmed** shape). The depth branch at
+`this+0x5C` selects 24-bit (mode 1), 32-bit float (mode 2), 32-bit integer
+(mode 3) or 16-bit (other) (**confirmed** branches, **candidate** mode labels).
+The writer position at `this+0xC` is read from `0x1122D0` and written to the
+take.
+
+**Names.** Take names use `%s (Take %d)`, and `Get track recording file name`
+reads the per-track file name. `&Arm recording`, `&Disarm recording`,
+`&Disk recording`, `&32Bit float recording`, `Apply track level and mute when
+recording`, `Recording starts playback`, `Countdown before recording` and
+`Recording precount` are **confirmed** menu strings.
+
+### 2.2 Model
+
+- `Take` holds id, track, one-based index, name, optional disk path, format,
+  start and end sample, capacity, planar samples and a peak. It starts with a
+  `0x40000`-frame capacity and grows by `frames + 0x40000` when full, exactly
+  like `0xE65D80`.
+- `RecordFormat` carries channels, sample rate and `BitDepth`. The four depth
+  variants follow the `0xE6C175` branches: 16-bit, 24-bit, 32-bit integer and
+  32-bit float. Mode mapping is `from_mode`.
+- `Recorder` arms tracks, opens one take per armed track at `start`, appends
+  each block to the open take, and closes the takes at `stop`. Take names use
+  the reference format and continue the per-track take number.
+- `RecordOptions` maps the menu names: disk recording, bit depth, track level
+  and mute, ignore silent takes, recording starts playback and precount bars.
+- `apply_track_level` scales every appended sample by the track gain, and a
+  muted track records zeros. `ignore_silent_takes` drops takes whose peak stays
+  below `SILENCE_PEAK` (1e-6).
+
+### 2.3 Limits
+
+- The file writer is **open**. The model keeps the path and the take flags,
+  but it does not write a WAV file. `Get track recording file name` and the
+  `0x1130B0` file open are the evidence for the disk path.
+- The take header fields `+0x18/+0x20/+0x28` and `+0xA8` are **candidate**.
+- Track-to-input mapping (`AudioRecorderRoutingMenu`) is **open**. The Rust
+  `process` takes a `(track, block)` list from the caller.
+- The reference allocates the take buffer with `0x9410` and locks it at
+  `+0x58` and `+0x80`. The Rust type is a safe `Vec<f32>`, not a byte image.
+
+### 2.4 Tests
+
+`cargo test -p rustdaw-record` covers one take per armed track, the exact
+`0x40000` growth and the `frames + 0x40000` step, track level and mute,
+silent-take removal, bad recorder state, continued take numbering, disk paths
+and the four depth branches.
