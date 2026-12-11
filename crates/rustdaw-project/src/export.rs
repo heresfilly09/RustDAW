@@ -1,0 +1,499 @@
+//! Offline arrangement render and audio export.
+//!
+//! The reference renders through `gui.RenderWindow`: `TMixDownWorker` (56 B,
+//! one slot) derives from `TRenderWorker`, and the window has WAV, FLAC, MP3
+//! and OGG format controls (`forms.wavrenderform.formatbox.flacbox` and
+//! `mp3box`). The preserved trace shows the host render switch
+//! `/R /Ewav /F<project>`. The Rust path renders the project arrangement into
+//! planar blocks with the same engine that plays live, then writes the file.
+//!
+//! The render drops the engine latency at the start, so the first musical
+//! sample is at frame zero. The default tail is zero; a caller can add a tail
+//! for reverbs and release envelopes.
+//!
+//! WAV uses `hound`. FLAC uses the pure-Rust `flacenc` encoder. Dither is not
+//! applied, so a 16-bit write has plain rounding. The reference dither box is
+//! documented as an open item.
+//!
+//! See `docs/re-notes/11-transport-project.md` section 6.
+
+use std::path::Path;
+
+use flacenc::component::BitRepr;
+use flacenc::error::Verify;
+use hound::{SampleFormat, WavSpec, WavWriter};
+use rustdaw_engine::graph::Constant;
+use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Instrument, Lane, LaneSet};
+use rustdaw_sequencer::playback::PlaybackScheduler;
+use rustdaw_sequencer::Tick;
+
+use crate::project::Project;
+use crate::ProjectError;
+
+/// Options for one offline render.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExportOptions {
+    /// Output sample rate.
+    pub sample_rate: u32,
+    /// Output channels.
+    pub channels: usize,
+    /// Frames per engine block.
+    pub block_frames: usize,
+    /// First musical tick to keep.
+    pub start_tick: Tick,
+    /// Exclusive last musical tick. Zero renders to the last clip end.
+    pub end_tick: Tick,
+    /// Extra frames after the last tick, in milliseconds.
+    pub tail_ms: u64,
+    /// Scale the result so its peak is 0.99.
+    pub normalize: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: 512,
+            start_tick: 0,
+            end_tick: 0,
+            tail_ms: 0,
+            normalize: false,
+        }
+    }
+}
+
+impl ExportOptions {
+    /// Validate the device shape.
+    pub fn validate(&self) -> Result<(), ProjectError> {
+        DeviceConfig::new(self.sample_rate, self.channels, self.block_frames)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        if self.start_tick < 0 || self.end_tick < 0 || self.end_tick <= self.start_tick {
+            return Err(ProjectError::Encode(format!(
+                "invalid export range {}..{}",
+                self.start_tick, self.end_tick
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// A rendered stereo or mono result in planar order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderedAudio {
+    /// Sample rate in Hz.
+    pub sample_rate: u32,
+    /// Channel count.
+    pub channels: usize,
+    /// Frames per channel.
+    pub frames: usize,
+    /// Channel planes, `frames` samples each.
+    pub samples: Vec<f32>,
+}
+
+impl RenderedAudio {
+    /// One channel plane.
+    pub fn channel(&self, channel: usize) -> &[f32] {
+        let start = channel * self.frames;
+        &self.samples[start..start + self.frames]
+    }
+
+    /// Highest absolute sample.
+    pub fn peak(&self) -> f32 {
+        self.samples
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+    }
+
+    /// Duration in seconds.
+    pub fn seconds(&self) -> f64 {
+        self.frames as f64 / f64::from(self.sample_rate)
+    }
+
+    /// Interleaved frames.
+    pub fn interleaved(&self) -> Vec<f32> {
+        let mut out = Vec::with_capacity(self.samples.len());
+        for frame in 0..self.frames {
+            for channel in 0..self.channels {
+                out.push(self.samples[channel * self.frames + frame]);
+            }
+        }
+        out
+    }
+
+    /// Scale every sample. A non-finite or non-positive gain is ignored.
+    pub fn scale(&mut self, gain: f32) {
+        if gain.is_finite() && gain > 0.0 {
+            for sample in &mut self.samples {
+                *sample *= gain;
+            }
+        }
+    }
+
+    /// Scale the result so the peak is `target`. Silence stays silent.
+    pub fn normalize(&mut self, target: f32) {
+        let peak = self.peak();
+        if peak > 0.0 && target.is_finite() && target > 0.0 {
+            self.scale(target / peak);
+        }
+    }
+}
+
+/// Render a project through the live engine path.
+///
+/// `instruments` holds one optional instrument per channel. A channel without
+/// an instrument uses the sine fallback. Install order is the vector order.
+pub fn render_project(
+    project: &Project,
+    options: ExportOptions,
+    instruments: Vec<(u32, Box<dyn Instrument>)>,
+) -> Result<RenderedAudio, ProjectError> {
+    let end_tick = if options.end_tick > 0 {
+        options.end_tick
+    } else {
+        project_end_tick(project)
+    };
+    let mut options = options;
+    options.end_tick = end_tick;
+    options.validate()?;
+    if end_tick <= options.start_tick {
+        return Err(ProjectError::Encode(format!(
+            "export range {}..{} is empty",
+            options.start_tick, end_tick
+        )));
+    }
+
+    let scheduler = PlaybackScheduler::new(options.sample_rate, project.tempo().clone())
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let start_sample = scheduler.sample_at(options.start_tick);
+    let end_sample = scheduler.sample_at(end_tick);
+    let tail = options.sample_rate as u64 * options.tail_ms / 1_000;
+
+    let config = DeviceConfig::new(options.sample_rate, options.channels, options.block_frames)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let mut lanes = LaneSet::new(config.channels, config.block_frames)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let mut lane = Lane::new("render", config.channels, config.block_frames)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    lane.add(Constant::new(0.0))
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    lanes
+        .add(lane)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let mut engine =
+        Engine::new(config, lanes, 1).map_err(|error| ProjectError::Encode(error.to_string()))?;
+    engine.set_sine_instrument(0.2);
+    for (channel, instrument) in instruments {
+        engine
+            .set_channel_instrument(channel as usize, instrument)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    }
+    engine
+        .start_routing()
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let latency = u64::from(engine.latency());
+    let target = end_sample.saturating_add(tail).saturating_add(latency);
+
+    scheduler
+        .schedule_into(&mut engine, project.bank(), project.arrangement(), end_tick)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+
+    let frames = usize::try_from(target)
+        .map_err(|_| ProjectError::Encode("render is too long".to_string()))?;
+    let mut planes: Vec<Vec<f32>> = vec![Vec::with_capacity(frames); config.channels];
+    let mut block = AudioBlock::new(config.channels, config.block_frames)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let mut cursor = 0_u64;
+    while cursor < target {
+        block.clear();
+        engine
+            .render_next(&mut block)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        let take = usize::try_from((target - cursor).min(config.block_frames as u64))
+            .unwrap_or(config.block_frames);
+        for (channel, plane) in planes.iter_mut().enumerate() {
+            plane.extend_from_slice(&block.channel(channel)[..take]);
+        }
+        cursor += take as u64;
+    }
+
+    let from = usize::try_from(start_sample.saturating_add(latency))
+        .map_err(|_| ProjectError::Encode("range start is too large".to_string()))?;
+    let to = usize::try_from(target)
+        .map_err(|_| ProjectError::Encode("range end is too large".to_string()))?;
+    let frames = to.saturating_sub(from);
+    let mut samples = Vec::with_capacity(frames * config.channels);
+    for plane in &planes {
+        let available = plane.len().min(to);
+        if available <= from {
+            samples.extend(std::iter::repeat_n(0.0, frames));
+        } else {
+            samples.extend_from_slice(&plane[from..available]);
+            samples.extend(std::iter::repeat_n(0.0, to - available));
+        }
+    }
+    let mut rendered = RenderedAudio {
+        sample_rate: config.sample_rate,
+        channels: config.channels,
+        frames,
+        samples,
+    };
+    if options.normalize {
+        rendered.normalize(0.99);
+    }
+    Ok(rendered)
+}
+
+/// Last clip end, or one bar when the arrangement is empty.
+pub fn project_end_tick(project: &Project) -> Tick {
+    project
+        .arrangement()
+        .clips()
+        .iter()
+        .map(|clip| clip.end())
+        .max()
+        .unwrap_or_else(|| project.time_signature().bar_ticks_at(0))
+        .max(1)
+}
+
+/// WAV sample format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WavDepth {
+    /// Signed 16-bit PCM.
+    Int16,
+    /// Signed 24-bit PCM.
+    Int24,
+    /// IEEE 32-bit float.
+    Float32,
+}
+
+impl WavDepth {
+    const fn bits(self) -> u16 {
+        match self {
+            Self::Int16 => 16,
+            Self::Int24 => 24,
+            Self::Float32 => 32,
+        }
+    }
+
+    const fn format(self) -> SampleFormat {
+        match self {
+            Self::Float32 => SampleFormat::Float,
+            Self::Int16 | Self::Int24 => SampleFormat::Int,
+        }
+    }
+}
+
+/// Write a rendered result as a WAV file.
+pub fn write_wav(
+    path: impl AsRef<Path>,
+    audio: &RenderedAudio,
+    depth: WavDepth,
+) -> Result<(), ProjectError> {
+    let spec = WavSpec {
+        channels: audio.channels as u16,
+        sample_rate: audio.sample_rate,
+        bits_per_sample: depth.bits(),
+        sample_format: depth.format(),
+    };
+    let mut writer =
+        WavWriter::create(path, spec).map_err(|error| ProjectError::Encode(error.to_string()))?;
+    for frame in 0..audio.frames {
+        for channel in 0..audio.channels {
+            let sample = audio.samples[channel * audio.frames + frame].clamp(-1.0, 1.0);
+            match depth {
+                WavDepth::Int16 => writer
+                    .write_sample((sample * 32_767.0).round() as i16)
+                    .map_err(|error| ProjectError::Encode(error.to_string()))?,
+                WavDepth::Int24 => writer
+                    .write_sample((sample * 8_388_607.0).round() as i32)
+                    .map_err(|error| ProjectError::Encode(error.to_string()))?,
+                WavDepth::Float32 => writer
+                    .write_sample(sample)
+                    .map_err(|error| ProjectError::Encode(error.to_string()))?,
+            }
+        }
+    }
+    writer
+        .finalize()
+        .map_err(|error| ProjectError::Encode(error.to_string()))
+}
+
+/// Write a rendered result as a 16-bit FLAC file.
+pub fn write_flac(path: impl AsRef<Path>, audio: &RenderedAudio) -> Result<(), ProjectError> {
+    let mut samples = Vec::with_capacity(audio.samples.len());
+    for frame in 0..audio.frames {
+        for channel in 0..audio.channels {
+            let sample = audio.samples[channel * audio.frames + frame].clamp(-1.0, 1.0);
+            samples.push((sample * 32_767.0).round() as i32);
+        }
+    }
+    let config = flacenc::config::Encoder::default()
+        .into_verified()
+        .map_err(|error| ProjectError::Encode(format!("FLAC config: {error:?}")))?;
+    let source = flacenc::source::MemSource::from_samples(
+        &samples,
+        audio.channels,
+        16,
+        audio.sample_rate as usize,
+    );
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
+        .map_err(|error| ProjectError::Encode(format!("FLAC encode: {error:?}")))?;
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream
+        .write(&mut sink)
+        .map_err(|error| ProjectError::Encode(format!("FLAC stream: {error:?}")))?;
+    std::fs::write(path, sink.as_slice()).map_err(|error| ProjectError::Io(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustdaw_sequencer::note::Note;
+    use rustdaw_sequencer::pattern::Clip;
+    use rustdaw_sequencer::BAR_TICKS;
+
+    fn project() -> Project {
+        let mut project = Project::new("render", 120.0).unwrap();
+        project.bank_mut().create("clip", 1).unwrap();
+        project
+            .bank_mut()
+            .get_mut(1)
+            .unwrap()
+            .notes
+            .add(Note::new(69, 48, 48).unwrap())
+            .unwrap();
+        project
+            .arrangement_mut()
+            .add_clip(Clip::new(1, 0, 0, BAR_TICKS, 0).unwrap())
+            .unwrap();
+        project
+    }
+
+    fn temp_path(extension: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "rustdaw-export-{}-{}.{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            extension
+        ))
+    }
+
+    #[test]
+    fn a_project_renders_its_clip() {
+        let project = project();
+        let options = ExportOptions {
+            channels: 1,
+            end_tick: 96,
+            ..ExportOptions::default()
+        };
+        let audio = render_project(&project, options, Vec::new()).unwrap();
+        assert_eq!(audio.sample_rate, 48_000);
+        assert_eq!(audio.channels, 1);
+        assert_eq!(audio.frames, 24_000);
+        assert!((audio.seconds() - 0.5).abs() < 1e-9);
+        assert!(audio.peak() > 0.1);
+        assert!(audio.samples.iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn a_render_range_and_normalize_are_honoured() {
+        let project = project();
+        let options = ExportOptions {
+            channels: 1,
+            start_tick: 48,
+            end_tick: 96,
+            normalize: true,
+            ..ExportOptions::default()
+        };
+        let audio = render_project(&project, options, Vec::new()).unwrap();
+        assert_eq!(audio.frames, 12_000);
+        assert!((audio.peak() - 0.99).abs() < 1e-5);
+        assert!(ExportOptions {
+            start_tick: 96,
+            end_tick: 96,
+            ..options
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn wav_round_trips_through_hound() {
+        let project = project();
+        let audio = render_project(
+            &project,
+            ExportOptions {
+                channels: 2,
+                end_tick: 96,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let path = temp_path("wav");
+        write_wav(&path, &audio, WavDepth::Int16).unwrap();
+        let reader = hound::WavReader::open(&path).unwrap();
+        let spec = reader.spec();
+        assert_eq!(spec.channels, 2);
+        assert_eq!(spec.sample_rate, 48_000);
+        assert_eq!(spec.bits_per_sample, 16);
+        assert_eq!(reader.len() as usize, audio.frames * 2);
+        std::fs::remove_file(path).unwrap();
+
+        let path = temp_path("wav");
+        write_wav(&path, &audio, WavDepth::Float32).unwrap();
+        let reader = hound::WavReader::open(&path).unwrap();
+        assert_eq!(reader.spec().sample_format, hound::SampleFormat::Float);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn flac_round_trips_through_claxon() {
+        let project = project();
+        let audio = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                end_tick: 96,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let path = temp_path("flac");
+        write_flac(&path, &audio).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..4], b"fLaC");
+        let mut reader = claxon::FlacReader::open(&path).unwrap();
+        assert_eq!(reader.streaminfo().sample_rate, 48_000);
+        assert_eq!(reader.streaminfo().channels, 1);
+        let decoded: Vec<i32> = reader.samples().map(Result::unwrap).collect();
+        assert_eq!(decoded.len(), audio.frames);
+        assert!(decoded.iter().any(|sample| *sample != 0));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_empty_project_still_renders_one_bar_of_silence() {
+        let project = Project::new("empty", 120.0).unwrap();
+        assert_eq!(
+            project_end_tick(&project),
+            project.time_signature().bar_ticks_at(0)
+        );
+        let audio = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(audio.frames, 96_000);
+        assert_eq!(audio.peak(), 0.0);
+    }
+}

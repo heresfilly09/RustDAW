@@ -15,11 +15,13 @@
 //!
 //! See `docs/re-notes/11-transport-project.md`.
 
+pub mod export;
 pub mod loop_points;
 pub mod metronome;
 pub mod project;
 pub mod transport;
 
+pub use export::{render_project, write_flac, write_wav, ExportOptions, RenderedAudio, WavDepth};
 pub use loop_points::LoopPoints;
 pub use metronome::{Click, ClickVoice, Metronome};
 pub use project::{Project, ProjectDocument, ProjectTrack};

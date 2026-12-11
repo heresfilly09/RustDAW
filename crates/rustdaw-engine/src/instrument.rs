@@ -163,6 +163,20 @@ impl Instrument for SineInstrument {
     }
 }
 
+impl Instrument for Box<dyn Instrument> {
+    fn note(&mut self, event: &NoteEvent, offset: usize) {
+        self.as_mut().note(event, offset);
+    }
+
+    fn render(&mut self, output: &mut AudioBlock) -> Result<(), EngineError> {
+        self.as_mut().render(output)
+    }
+
+    fn latency(&self) -> u32 {
+        self.as_ref().latency()
+    }
+}
+
 /// An instrument that the engine drives with scheduled notes.
 ///
 /// `note` runs on the render thread before the lanes render. `render` runs

@@ -420,7 +420,8 @@
         },
         {
           "name": "Audio export",
-          "status": "not_started"
+          "status": "done",
+          "progress": "WAV + FLAC"
         },
         {
           "name": "MP3 export",
