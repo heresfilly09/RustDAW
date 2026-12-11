@@ -39,7 +39,7 @@
         {
           "name": "Per-subsystem RE notes",
           "status": "in_progress",
-          "progress": "9/20"
+          "progress": "10/20"
         },
         {
           "name": "Code review graph",
@@ -349,35 +349,43 @@
       "components": [
         {
           "name": "Parametric EQ",
-          "status": "not_started"
+          "status": "done",
+          "progress": "3 bands"
         },
         {
           "name": "Compressor",
-          "status": "not_started"
+          "status": "done",
+          "progress": "lookahead"
         },
         {
           "name": "Reverb",
-          "status": "not_started"
+          "status": "done",
+          "progress": "algorithmic"
         },
         {
           "name": "Delay",
-          "status": "not_started"
+          "status": "done",
+          "progress": "tempo sync"
         },
         {
           "name": "Limiter",
-          "status": "not_started"
+          "status": "done",
+          "progress": "lookahead"
         },
         {
           "name": "Chorus/Flanger/Phaser",
-          "status": "not_started"
+          "status": "done",
+          "progress": "3 effects"
         },
         {
           "name": "Distortion",
-          "status": "not_started"
+          "status": "done",
+          "progress": "4 curves"
         },
         {
           "name": "Convolution reverb",
-          "status": "not_started"
+          "status": "done",
+          "progress": "FFT partitioned"
         }
       ]
     },

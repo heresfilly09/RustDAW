@@ -1,0 +1,7 @@
+[package]
+name = "rustdaw-effects"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustdaw-engine = { path = "../rustdaw-engine" }
