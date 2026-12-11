@@ -17,6 +17,7 @@ below separate what the binary confirms from what the model assumes.
 | Generator channel | `TChanPlugin` 336 B / 34 slots, `TExPlugin` 312 B / 34, `TPluginRack` 368 B / 34, `TDSPPlugin` 200 B / 30; `TChannel` 1944 B / 54, `TPublicChannel` 2216 B / 54 | engine channel boundary | class sizes and slot counts confirmed; field map open |
 | Shared modulation | `DSP_MEnvelope`: `TCustomMEnvelope` 160 B / 16 slots, `TMEnvelope` 208 B / 16, `TMLFO` 240 B / 16, `TMMap` 200 B / 17, `TArticulator` 56 B / 8; `TMEnvEditor` 5776 B / 92 with `EnvAttWheel`…`EnvRelWheel` and the LFO wheels | `common.rs` | classes and control names confirmed; curve math open |
 | Subtractive synth | `TTS404` 256 B / 0 slots, unit `TS404`; `TMixVoice404` 688 B / 17 slots; oscillator, filter, FM/RM, LFO and envelope controls at 0xB55Fxx | `synth.rs` | control set confirmed; DSP open |
+| Sampler | `TWAVSample` 376 B / 3, `TChanWAVSample` 1176 B / 3; `TChannelSample` 208 B, loop points 200 B, pool 128 B; panel and zone controls at 0x84Dxxx and 0x86Cxxx | `sampler.rs` | classes and zone controls confirmed; decode and resampler kernels open |
 
 ## 1. Shared generator architecture
 
@@ -146,7 +147,7 @@ names and RVAs are:
 The block also names `DistThresWheel`, `DistAmountWheel` and `DistTypeSelect`
 (0xB560DF, 0xB560F4, 0xB561B1). Those belong to the generator distortion, not
 to the oscillator or filter. The Rust synth does not model distortion; the
-open item is listed in section 7.
+open item is listed under Open questions.
 
 Two sustain controls (`TSSusLevelWheel` and `TSSustainWheel`) exist. The
 model keeps one sustain value because one level is enough for the ADSR; the
@@ -197,7 +198,115 @@ The control set is **confirmed** by the editor names and RVAs.
 - The 17th note steals the oldest voice and stays finite.
 - Oscillator sync changes the waveform.
 
-## 3. Rust mapping
+## 3. Sampler
+
+### Evidence
+
+The sample classes are split between the WAV layer and the channel layer:
+
+| Class | Class ref | Size | Slots | Parent | Unit |
+|-------|-----------|------|-------|--------|------|
+| `TWAVSample` | 0x28FED8 | 376 | 3 | `TObject` | `WAV` |
+| `TCompressedWAVSample` | see class map | 400 | 3 | `TWAVSample` | `WAVFiles` |
+| `TChanWAVSample` | 0x5CE550 | 1176 | 3 | `TWAVSample` | `Instruments` |
+| `TChannelSample` | 0x697468 | 208 | 0 | `TObject` | `il.ChannelSample` |
+| `TChannelSampleLoopPoints` | 0xBDDB80 | 200 | 0 | `TObject` | `Channels` |
+| `TChannelSamplePool` | see class map | 128 | 0 | `TObject` | `ChannelSamplePool` |
+| `TChannelSamplePoolItem` | 0xA21D48 | 104 | 0 | `TObject` | `ChannelSamplePool` |
+
+`TChanWAVSample` is the generator-side sample object. It is 1176 bytes, 800
+bytes larger than `TWAVSample`. The earlier voice work found five 0xA0-byte
+send-level envelopes at `+0x170`, so the channel sample carries level data in
+addition to the raw frames.
+
+`TChannelSample` has 23 published properties and no field table. Its property
+names are therefore **open**; the class size and unit are confirmed.
+`TChannelSampleLoopPoints` (200 B) is large enough for the sample id, two loop
+frames, crossfade length and snap fields that the render form exposes.
+
+The editor surface has two parts. The sampler panel is
+`SamplerPanel` at 0x86CDE1 with:
+
+| RVA | Control | Model field |
+|-----|---------|-------------|
+| 0x86CDF4 | `MiddleNoteSel` | `Sample::root_key` |
+| 0x86CF08 | `LowNoteSel` | Layer `key_low` |
+| 0x86CF19 | `HighNoteSel` | Layer `key_high` |
+| 0x86CF2B | `NumChansSel` | Channel count; not modeled |
+| 0x86CEE3 | `FineTuneEdit` | Fine tune; not modeled |
+| 0x86CF64 | `ResampleBox` | Interpolation mode; model uses linear |
+| 0x86CEA9 | `TempoSyncBox` | Tempo sync; **open** |
+| 0x86CED2 | `PitchDetectBtn` | Pitch detection; **open** |
+| 0x86CE74 | `SmpRateEdit` | Sample rate |
+| 0x86CEF6 | `FormatLabel` | Sample format |
+
+The DW render form `TDWPRenderForm` (2520 B, 110 slots, unit `RenderDWP`)
+adds the multisample zone fields:
+
+| RVA | Control | Model field |
+|-----|---------|-------------|
+| 0x84DB53 | `MIDILowNoteSelect` | Zone key low |
+| 0x84DBA3 | `MIDIHighNoteSelect` | Zone key high |
+| 0x84DBCE | `ZoneKeySteps` | Key zone root |
+| 0x84DC16 | `ZoneVelocitySteps` | Velocity zone steps |
+| 0x84DBF3 | `ZoneOffset` | Zone offset |
+| 0x84DD5C | `EnableLoopingBox` | `Sample::loops` |
+| 0x84DD8A | `dwLoopStart` | `Sample::loop_start` |
+| 0x84DDAC | `dwCFLength` | Loop crossfade; **open** |
+| 0x84DDF4 | `dwLoopSnap` | Loop snap; **open** |
+| 0x84DE7E | `DeclickInBox` | `declick_in` |
+| 0x84DE91 | `DeClickOutBox` | `declick_out` |
+| 0x84DEE0 | `dwMultiSample` | Layer set |
+| 0x84DD0C | `LinkVelGainBox` | Velocity to gain; part of layer gain |
+
+`TResampler` (class ref 0x278980, 352 B, 1 slot, unit `DSP_Resample`) is the
+resampling block. The model uses a linear interpolator and the
+`TDeclicker` gate for fade-in and fade-out. The reference interpolation mode
+is selected by `ResampleBox`; its exact kernels are **open**.
+
+### Model
+
+`Sample` is one mono frame vector with a sample rate, a root key and a loop.
+It accepts any non-empty finite frame vector. `set_loop` requires at least two
+frames and an end inside the sample, so a voice cannot divide by a zero loop
+length.
+
+`SamplerLayer` is one key and velocity zone. Layers in different groups stack,
+which models a key or velocity layer. Layers in the same non-zero group are
+round-robin variants; each note-on advances that group's counter and picks the
+next variant. `group` is 0..15.
+
+`Sampler` keeps up to 64 samples, 32 layers and 16 voices. A note-on selects
+every matching group, picks one variant per group and starts one voice for
+each. A new voice starts at position zero:
+
+- Playback rate is `sample_rate / engine_rate * 2^((key - root + cents / 100) / 12)`.
+- Linear interpolation reads the next frame; at a loop end it reads the loop
+  start, so the seam crosses correctly.
+- A loop wraps by the loop length.
+- A one-shot voice ends when the position passes the last frame.
+- A declick fade-in ramps the start. Note-off sets the fade-out; the voice is
+  freed when the level reaches zero.
+- The note velocity scales the sample, `gain` scales the instrument and pan
+  uses the shared equal-power law.
+- A 17th voice steals the oldest.
+
+Tempo sync, pitch detection, crossfade length, loop snap and the resampler
+kernels are **open**.
+
+### Tests
+
+`cargo test -p rustdaw-instruments sampler::` covers:
+
+- The root key plays the frames at their own rate.
+- An octave up doubles the rate and skips every other frame.
+- A loop repeats the loop range.
+- Key and velocity zones select the right layer, and a miss is silent.
+- Round-robin alternates two variants in one group.
+- Declick fades in, releases and frees the voice.
+- An invalid loop, unknown sample and bad group are rejected.
+
+## 4. Rust mapping
 
 | Reference part | Rust type |
 |----------------|-----------|
@@ -205,7 +314,7 @@ The control set is **confirmed** by the editor names and RVAs.
 | `TEnvEditor` / `TMEnvelope` / `TMLFO` | `Adsr`, `AdsrState`, `Waveform` |
 | `TTS404` / `TMixVoice404` | `SubSynth`, `SynthParams` |
 
-## 4. Open questions
+## 5. Open questions
 
 1. The `TTS404` field offsets and the 256-byte record map.
 2. The `TTS404` oscillator, filter and FM/RM DSP; the Rust filter is a TPT
@@ -215,7 +324,7 @@ The control set is **confirmed** by the editor names and RVAs.
 5. The generator distortion path (`DistThresWheel`, `DistAmountWheel`,
    `DistTypeSelect`).
 
-## 5. Verification
+## 6. Verification
 
 ```text
 reference: C:/Users/user/RustDAW/reference/reference-engine.dll

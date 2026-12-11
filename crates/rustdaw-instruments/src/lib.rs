@@ -15,16 +15,20 @@
 //! - `StepSeq`: `TStepSeqForm` 2704 B / 129 slots; `Patterns`: `TSSGrid`
 //!   8992 B / 59 slots.
 //!
-//! This crate keeps the instruments behind the engine `Instrument` boundary.
-//! The first one is `synth`: the two-oscillator subtractive voice.
+//! This crate keeps the instruments behind the engine `Instrument` boundary:
+//!
+//! - `synth`: the two-oscillator subtractive voice.
+//! - `sampler`: key, velocity and round-robin sample layers.
 //!
 //! The crate is safe: it has no FFI and no raw pointer. The render calls do
 //! not allocate. See `docs/re-notes/11-instruments.md`.
 
 pub mod common;
+pub mod sampler;
 pub mod synth;
 
 pub use common::{midi_hz, pan_gains, sample_rate_for, Adsr, AdsrState, Waveform};
+pub use sampler::{Sample, Sampler, SamplerLayer};
 pub use synth::{FilterType, LfoTarget, SubSynth, SynthParams};
 
 use core::fmt;
