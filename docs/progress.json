@@ -59,7 +59,8 @@
         },
         {
           "name": "Data structures",
-          "status": "in_progress"
+          "status": "done",
+          "progress": "byte-level catalog"
         },
         {
           "name": "Decompiler",

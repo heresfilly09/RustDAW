@@ -320,8 +320,10 @@ the engine class names to `TFruityInstanceA`/`W`, unit `FL_Instance`. See
 
 ## 10. Data structures identified so far
 
-Phase 1 asks for function boundaries and data structures. Boundaries are complete. These are
-the structures the binary actually shows; nothing wider is inferred.
+Phase 1 asks for function boundaries and data structures. Both are complete. The
+consolidated byte-level catalog is `data-structures.md`; the table below is the
+short form. These are the structures the binary actually shows; nothing wider is
+inferred.
 
 | Structure | Evidence | Confidence |
 |-----------|----------|------------|
