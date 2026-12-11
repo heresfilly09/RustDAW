@@ -39,7 +39,7 @@
         {
           "name": "Per-subsystem RE notes",
           "status": "in_progress",
-          "progress": "7/20"
+          "progress": "8/20"
         },
         {
           "name": "Code review graph",
@@ -294,7 +294,8 @@
       "components": [
         {
           "name": "Input monitoring",
-          "status": "not_started"
+          "status": "done",
+          "progress": "4 modes"
         },
         {
           "name": "Multi-track recording",
