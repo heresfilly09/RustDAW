@@ -173,7 +173,7 @@
       "components": [
         {
           "name": "VST3 scanning",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "VST3 processing",

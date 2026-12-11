@@ -1,1 +1,97 @@
 #![forbid(unsafe_code)]
+//! Safe model of the Plugin Host layers in `reference-engine.dll`.
+//!
+//! The crate keeps the reference boundaries: a format scanner, a block
+//! processor chain, a CLAP factory, a parameter queue, a state container, a
+//! bridge sandbox and an editor host. It does not load native modules; the
+//! RVAs in the notes are evidence labels only.
+//!
+//! See `docs/re-notes/07-plugin-host.md`.
+
+pub mod scan;
+
+pub use scan::{identify, scan_dir, scan_dirs, PluginInfo, PluginKind, ScanOptions};
+
+use core::fmt;
+
+/// A plugin host error. It names the failed layer and the invalid value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginError {
+    /// A path or file name does not name a supported plugin.
+    InvalidKind(String),
+    /// Two blocks must have the same shape.
+    ShapeMismatch {
+        /// Expected channels.
+        expected_channels: usize,
+        /// Expected frames.
+        expected_frames: usize,
+        /// Actual channels.
+        actual_channels: usize,
+        /// Actual frames.
+        actual_frames: usize,
+    },
+    /// A parameter index is not in the set.
+    InvalidParam {
+        /// Requested parameter.
+        id: u32,
+    },
+    /// A parameter range is empty or not finite.
+    InvalidRange {
+        /// Lower bound.
+        min: f32,
+        /// Upper bound.
+        max: f32,
+    },
+    /// A path does not exist or is not a directory.
+    NotFound(String),
+    /// The plugin instance is not active.
+    NotActive,
+    /// A CLAP factory or descriptor breaks the ABI rules.
+    Clap(String),
+    /// A state blob has a bad magic, version or length.
+    BadState(String),
+    /// A state blob is larger than the host allows.
+    StateTooLarge {
+        /// Blob size.
+        bytes: usize,
+        /// Allowed size.
+        limit: usize,
+    },
+    /// The sandbox bridge refused a message or stopped.
+    Sandbox(String),
+    /// The editor host refused a change.
+    Editor(String),
+    /// A file operation failed.
+    Io(String),
+}
+
+impl fmt::Display for PluginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidKind(value) => write!(f, "invalid plugin kind: {value}"),
+            Self::ShapeMismatch {
+                expected_channels,
+                expected_frames,
+                actual_channels,
+                actual_frames,
+            } => write!(
+                f,
+                "block shape {actual_channels}x{actual_frames} does not match {expected_channels}x{expected_frames}"
+            ),
+            Self::InvalidParam { id } => write!(f, "parameter {id} is not in the set"),
+            Self::InvalidRange { min, max } => write!(f, "invalid parameter range {min}..{max}"),
+            Self::NotFound(path) => write!(f, "not found: {path}"),
+            Self::NotActive => f.write_str("plugin instance is not active"),
+            Self::Clap(message) => write!(f, "CLAP error: {message}"),
+            Self::BadState(message) => write!(f, "bad plugin state: {message}"),
+            Self::StateTooLarge { bytes, limit } => {
+                write!(f, "state of {bytes} bytes is larger than {limit}")
+            }
+            Self::Sandbox(message) => write!(f, "sandbox error: {message}"),
+            Self::Editor(message) => write!(f, "editor error: {message}"),
+            Self::Io(message) => write!(f, "file error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for PluginError {}
