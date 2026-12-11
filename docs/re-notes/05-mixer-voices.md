@@ -56,6 +56,11 @@ all five classes. Slot 2 is shared by four; AutomationClip overrides it at
 0, 1, 3-16 have at least one override. The base class does
 not define a pure-virtual table; most base slots are defaults.
 
+`MixVoice::state()` now exposes the resolved fields as one `VoiceState` value:
+owner, bind handle, sample handle, buffer handle, kind, mode, the two table
+bytes, the bind branch, all five send records and the route record. The field
+names still candidate in this section keep that label in the code.
+
 Slot 13 is the first non-default slot with a proven downstream path:
 `TMixVoiceAudioClip` 0x926B90 calls 0x27EB90 and reaches the sample-copy
 bodies. The render-bridge role is a candidate; the call path and sample

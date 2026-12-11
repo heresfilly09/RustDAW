@@ -112,7 +112,8 @@
         },
         {
           "name": "Voice state",
-          "status": "in_progress"
+          "status": "done",
+          "progress": "typed state view"
         },
         {
           "name": "Voice records",

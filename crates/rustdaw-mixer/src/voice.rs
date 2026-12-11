@@ -107,6 +107,33 @@ pub mod field {
     pub const Q3B0: usize = 0x3B0;
 }
 
+/// Decoded state of one voice at its documented fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoiceState {
+    /// Channel pointer at `+0x260`.
+    pub owner: u64,
+    /// Bind handle at `+0x14`.
+    pub bind_handle: Option<u64>,
+    /// `TChanWAVSample` handle at `+0x0C`.
+    pub sample: u64,
+    /// `TResampler` handle at `+0x2E8`.
+    pub buffer_handle: Option<u64>,
+    /// Candidate voice-kind value at `+0x22C`.
+    pub kind: i32,
+    /// Mode value at `+0x230`.
+    pub mode: u32,
+    /// Signed table value at `+0x15C`.
+    pub table_value: i8,
+    /// Auxiliary table byte at `+0x235`.
+    pub table_aux: u8,
+    /// Bind branch byte at `+0x237`.
+    pub bind_branch: bool,
+    /// Five copied send-envelope states.
+    pub sends: [SendRecord; SEND_RECORD_COUNT],
+    /// Route record at `+0x2B0`.
+    pub route: Option<RouteRecord>,
+}
+
 /// Initial state for `TMixVoiceGenPlug` slot 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GenPlugInit {
@@ -371,6 +398,27 @@ impl MixVoice {
             2
         } else {
             1
+        }
+    }
+
+    /// Decode every documented state field in one value.
+    pub fn state(&self) -> VoiceState {
+        let mut sends = [SendRecord::default(); SEND_RECORD_COUNT];
+        for (index, send) in sends.iter_mut().enumerate() {
+            *send = self.send(index).unwrap_or_default();
+        }
+        VoiceState {
+            owner: self.owner(),
+            bind_handle: self.bind_handle(),
+            sample: self.sample(),
+            buffer_handle: self.buffer_handle(),
+            kind: self.kind_field(),
+            mode: self.get_u32(field::D230),
+            table_value: self.get_i32(field::TABLE_VALUE) as i8,
+            table_aux: self.raw()[field::B235],
+            bind_branch: self.raw()[field::B237] != 0,
+            sends,
+            route: self.route(),
         }
     }
 
@@ -667,6 +715,44 @@ mod tests {
         init.apply_buffer_entry(&mut buffer);
         assert_eq!(buffer.entry_100(), 0x60);
         assert_eq!(&buffer.raw()[0x100..0x104], &0x60u32.to_le_bytes());
+    }
+
+    #[test]
+    fn voice_state_decodes_every_documented_field() {
+        let mut init = HybridInit {
+            owner: 7,
+            sample: 8,
+            bind_handle: Some(9),
+            buffer_handle: 10,
+            d8: 2,
+            table_value: -4,
+            table_aux: 3,
+            bind_branch: true,
+            ..HybridInit::default()
+        };
+        init.sends[1] = SendRecord::from_source(&crate::records::SendSource {
+            flags: 4,
+            gate: 0,
+            selector: 0,
+            active: 0,
+            mode: 0,
+            position: 2,
+        });
+        let mut voice = voice(VoiceKind::Hybrid);
+        voice.initialize_hybrid(init).unwrap();
+        let state = voice.state();
+        assert_eq!(state.owner, 7);
+        assert_eq!(state.sample, 8);
+        assert_eq!(state.bind_handle, Some(9));
+        assert_eq!(state.buffer_handle, Some(10));
+        assert_eq!(state.kind, 0);
+        assert_eq!(state.mode, 2);
+        assert_eq!(state.table_value, -4);
+        assert_eq!(state.table_aux, 3);
+        assert!(state.bind_branch);
+        assert_eq!(state.sends[1].state, 3);
+        assert_eq!(state.sends[1].gain, 1.0);
+        assert_eq!(state.route.expect("route").defaults()[0], 0x7FFF_FFFF);
     }
 
     #[test]
