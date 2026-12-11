@@ -130,9 +130,13 @@ is a placeholder for the instrument host, not a reference-behaviour claim.
 `SineInstrument` is the model instrument. On note-on it adds a voice with a
 phase step from the MIDI key (`440 * 2^((key - 69) / 12)`), and on note-off it
 removes the voice at that block offset. The voice has a straight gate, no
-envelope, and a mono signal goes to every channel. The rendered clip test
-compares every sample against the expected sine. The straight gate can click;
-it is a model limit, not a reference claim.
+envelope, and a mono signal goes to every channel. Engine rate ownership stays
+with `Engine::set_sine_instrument`, which builds the instrument from the
+device rate. Voice and pending-event storage is fixed, so the note and render
+calls do not allocate. The mix is clamped to `-1.0..=1.0`. `MAX_VOICES` is 32
+and `MAX_PENDING` is 128; extra events are dropped. The rendered clip tests
+compare one-note and overlapping-note samples against the expected sines. The
+straight gate can click; it is a model limit, not a reference claim.
 
 ## 4. Multi-threaded rendering
 
@@ -234,14 +238,17 @@ engine controls.
 - lane chains, serial/parallel equality, worker reuse, prepared startup, worker-count clamp, gain after start, worker-error recovery, PDC after start and lane latency;
 - PDC plan, delay-line block boundary and compensator construction;
 - engine block path: scheduled gain, clock, pooled block, PDC lock and aligned output;
-- allocation count over sixteen prepared engine blocks, with a scheduled gain and a PDC delay lane, on four lanes and two workers (`tests/block_alloc.rs`).
+- sine instrument: block offsets, phase continuity, note-off gate, channel mix, clipping, bad gain and fixed voice capacity;
+- playback clip render: one note and three overlapping notes match the expected sine samples;
+- allocation count over sixteen prepared engine blocks, with a scheduled gain, a sine note on/off and a PDC delay lane, on four lanes and two workers (`tests/block_alloc.rs`).
 
 `block_alloc.rs` installs a counting global allocator. The test first proves
 that the counter sees an allocation, then measures spans of sixteen blocks of
-64 frames on four lanes and two workers. A gain event and a lane latency of two
-samples sit inside the span, so it covers the event queue, the gain scratch and
-the PDC delay write loop. The counter adds every thread, so a lane worker
-allocation also fails the test.
+64 frames on four lanes and two workers. A gain event, a sine note on/off and a
+lane latency of two samples sit inside the span, so it covers the event queue,
+the note dispatch, the fixed instrument storage, the gain scratch and the PDC
+delay write loop. The counter adds every thread, so a lane worker allocation
+also fails the test.
 
 A channel waiter list grows once, on the first blocking receive. A prepared
 pool pays that at startup. The test makes it happen before the span with lanes

@@ -169,7 +169,6 @@ mod tests {
     use rustdaw_engine::graph::Constant;
     use rustdaw_engine::{
         AudioBlock, DeviceConfig, Lane, LaneSet, NoteEventKind as EngineNoteKind, NoteSink,
-        SineInstrument,
     };
     use std::sync::{Arc, Mutex};
 
@@ -368,9 +367,7 @@ mod tests {
         lanes.add(lane).unwrap();
         let config = DeviceConfig::new(48_000, 1, 512).unwrap();
         let mut engine = Engine::new(config, lanes, 1).unwrap();
-        let mut instrument = SineInstrument::new(48_000).unwrap();
-        instrument.set_gain(0.5);
-        engine.set_instrument(instrument);
+        engine.set_sine_instrument(0.5);
         assert_eq!(
             scheduler
                 .schedule_into(&mut engine, &bank, &arrangement, 96)
@@ -390,6 +387,52 @@ mod tests {
         let step = std::f64::consts::TAU * frequency / 48_000.0;
         for (index, sample) in samples[..24_000].iter().enumerate() {
             let expected = (index as f64 * step).sin() as f32 * 0.5;
+            assert!(
+                (sample - expected).abs() < 1e-5,
+                "sample {index}: {sample} != {expected}"
+            );
+        }
+        assert!(samples[24_000..].iter().all(|&sample| sample == 0.0));
+    }
+
+    #[test]
+    fn one_pattern_clip_renders_overlapping_sine_audio() {
+        let (bank, arrangement) = clip_fixture();
+        let scheduler = PlaybackScheduler::new(48_000, TempoMap::new(120.0).unwrap()).unwrap();
+        let mut lanes = LaneSet::new(1, 512).unwrap();
+        let mut lane = Lane::new("silent", 1, 512).unwrap();
+        lane.add(Constant::new(0.0)).unwrap();
+        lanes.add(lane).unwrap();
+        let config = DeviceConfig::new(48_000, 1, 512).unwrap();
+        let mut engine = Engine::new(config, lanes, 1).unwrap();
+        engine.set_sine_instrument(0.25);
+        assert_eq!(
+            scheduler
+                .schedule_into(&mut engine, &bank, &arrangement, BAR_TICKS)
+                .unwrap(),
+            3
+        );
+
+        let mut block = AudioBlock::new(1, 512).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..47 {
+            block.clear();
+            engine.render_next(&mut block).unwrap();
+            samples.extend_from_slice(block.channel(0));
+        }
+        assert_eq!(samples.len(), 24_064);
+        let voices = [(0, 12_000, 60), (6_000, 12_000, 64), (12_000, 24_000, 67)];
+        let amplitude = 0.25 * 100.0 / 127.0;
+        for (index, sample) in samples[..24_000].iter().enumerate() {
+            let mut expected = 0.0;
+            for &(start, end, key) in &voices {
+                if index >= start && index < end {
+                    let frequency = 440.0 * 2.0_f64.powf((f64::from(key) - 69.0) / 12.0);
+                    let step = std::f64::consts::TAU * frequency / 48_000.0;
+                    expected += (step * (index - start) as f64).sin();
+                }
+            }
+            let expected = (expected * amplitude) as f32;
             assert!(
                 (sample - expected).abs() < 1e-5,
                 "sample {index}: {sample} != {expected}"

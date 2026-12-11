@@ -6,8 +6,9 @@
 //!
 //! `Engine::schedule_note` places one event in the note queue. During
 //! `render_block_into`, the engine drains the note queue for the block and
-//! calls the sink with the block offset. The sink runs on the render thread,
-//! so a real sink must not allocate or lock.
+//! calls the sink and the optional instrument with the block offset. Both run
+//! on the render thread, so neither must allocate or lock. `SineInstrument`
+//! is the built-in instrument; see `instrument.rs`.
 
 /// Note-on or note-off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

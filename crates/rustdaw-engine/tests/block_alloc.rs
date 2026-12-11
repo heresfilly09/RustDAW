@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use rustdaw_engine::graph::{BlockContext, Constant, Gain};
 use rustdaw_engine::{
-    AudioBlock, DeviceConfig, Engine, EngineError, Inputs, Lane, LaneSet, Processor,
+    AudioBlock, DeviceConfig, Engine, EngineError, Inputs, Lane, LaneSet, NoteEvent, NoteEventKind,
+    Processor,
 };
 
 struct CountingAllocator;
@@ -148,6 +149,7 @@ fn prepared_block_path_does_not_allocate_in_steady_state() {
 
     let config = DeviceConfig::new(48_000, 2, FRAMES).unwrap();
     let mut engine = Engine::new(config, lanes, WORKERS).unwrap();
+    engine.set_sine_instrument(0.0);
     let mut output = AudioBlock::new(2, FRAMES).unwrap();
 
     // Warm-up: one slow block, one normal block, then let the workers park.
@@ -159,6 +161,30 @@ fn prepared_block_path_does_not_allocate_in_steady_state() {
     // and the per-worker gain scratch, the parts that could allocate.
     engine
         .schedule_gain(engine.clock().position() + FRAMES as u64 * 2, 0, 0.25)
+        .unwrap();
+
+    // A note on and off inside the measured span exercises the instrument
+    // dispatch and fixed-capacity voice storage. Gain zero keeps the lane
+    // assertion below unchanged.
+    let note = |kind, note_id| NoteEvent {
+        kind,
+        tick: 0,
+        track: 0,
+        pattern: 1,
+        key: 60,
+        velocity: 100,
+        pan: 0,
+        pitch: 0.0,
+        slide: false,
+        porta: false,
+        note_id,
+    };
+    let now = engine.clock().position();
+    engine
+        .schedule_note(now, note(NoteEventKind::On, 1))
+        .unwrap();
+    engine
+        .schedule_note(now + FRAMES as u64 * 2, note(NoteEventKind::Off, 1))
         .unwrap();
 
     // A waiter list grows once, on the first blocking receive. That is startup

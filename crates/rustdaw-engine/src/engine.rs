@@ -9,7 +9,7 @@
 use crate::buffer::{AudioBlock, BufferPool};
 use crate::device::{CpalDevice, DeviceConfig, StreamHandle};
 use crate::graph::BlockContext;
-use crate::instrument::Instrument;
+use crate::instrument::{Instrument, SineInstrument};
 use crate::notes::{NoteEvent, NoteSink, NullNoteSink};
 use crate::render::LaneSet;
 use crate::schedule::{EventQueue, SampleClock};
@@ -112,8 +112,16 @@ impl Engine {
         self.note_sink = Box::new(sink);
     }
 
-    /// Set the instrument that renders scheduled notes into the block.
+    /// Set the instrument that renders scheduled notes into the block. The
+    /// instrument must use the engine sample rate.
     pub fn set_instrument(&mut self, instrument: impl Instrument + 'static) {
+        self.instrument = Some(Box::new(instrument));
+    }
+
+    /// Install the built-in sine instrument at the engine sample rate.
+    pub fn set_sine_instrument(&mut self, gain: f32) {
+        let mut instrument = SineInstrument::at_rate(self.config.sample_rate);
+        instrument.set_gain(gain);
         self.instrument = Some(Box::new(instrument));
     }
 

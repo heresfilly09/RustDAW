@@ -6,6 +6,10 @@
 //! note-off. It has a straight gate, no envelope, and it adds the same mono
 //! signal to every output channel.
 //!
+//! Storage is fixed, so the note and render calls do not allocate. The voice
+//! and pending-event limits drop extra events; a dense block can lose a note.
+//! The mixed signal is clamped to `-1.0..=1.0`.
+//!
 //! This is a model for the note-to-audio boundary, not a reference class.
 //! See `06-core-engine.md` section 3.
 
@@ -18,14 +22,22 @@ use crate::EngineError;
 /// Default gain for a sine voice.
 pub const DEFAULT_GAIN: f32 = 0.2;
 
-/// A note sink that renders sine waves into the engine block.
+/// Maximum voices that can sound at once.
+pub const MAX_VOICES: usize = 32;
+
+/// Maximum note events that one block can hold.
+pub const MAX_PENDING: usize = 128;
+
+/// A simple sine instrument that renders into the engine block.
 pub struct SineInstrument {
     sample_rate: f64,
     gain: f64,
-    voices: Vec<Voice>,
-    pending: Vec<(usize, NoteEvent)>,
+    voices: [Option<Voice>; MAX_VOICES],
+    pending: [Option<(usize, NoteEvent)>; MAX_PENDING],
+    pending_len: usize,
 }
 
+#[derive(Clone, Copy)]
 struct Voice {
     key: u8,
     note_id: u64,
@@ -43,17 +55,25 @@ impl SineInstrument {
                 "sample rate {sample_rate} is outside 8000..=384000"
             )));
         }
-        Ok(Self {
-            sample_rate: f64::from(sample_rate),
-            gain: f64::from(DEFAULT_GAIN),
-            voices: Vec::with_capacity(16),
-            pending: Vec::with_capacity(16),
-        })
+        Ok(Self::at_rate(sample_rate))
     }
 
-    /// Output gain, clamped to `0.0..=1.0`.
+    /// Build at a rate that the device config already validated.
+    pub(crate) fn at_rate(sample_rate: u32) -> Self {
+        Self {
+            sample_rate: f64::from(sample_rate),
+            gain: f64::from(DEFAULT_GAIN),
+            voices: [None; MAX_VOICES],
+            pending: [None; MAX_PENDING],
+            pending_len: 0,
+        }
+    }
+
+    /// Output gain, clamped to `0.0..=1.0`. A non-finite value is ignored.
     pub fn set_gain(&mut self, gain: f32) {
-        self.gain = f64::from(gain.clamp(0.0, 1.0));
+        if gain.is_finite() {
+            self.gain = f64::from(gain.clamp(0.0, 1.0));
+        }
     }
 
     /// Current output gain.
@@ -67,8 +87,11 @@ impl SineInstrument {
                 if event.key >= 128 || event.velocity == 0 {
                     return;
                 }
+                let Some(slot) = self.voices.iter_mut().find(|slot| slot.is_none()) else {
+                    return;
+                };
                 let frequency = 440.0 * 2.0_f64.powf((f64::from(event.key) - 69.0) / 12.0);
-                self.voices.push(Voice {
+                *slot = Some(Voice {
                     key: event.key,
                     note_id: event.note_id,
                     phase: 0.0,
@@ -77,10 +100,17 @@ impl SineInstrument {
                 });
             }
             NoteEventKind::Off => {
-                if event.note_id != 0 {
-                    self.voices.retain(|voice| voice.note_id != event.note_id);
-                } else {
-                    self.voices.retain(|voice| voice.key != event.key);
+                for slot in &mut self.voices {
+                    let matches = slot.as_ref().is_some_and(|voice| {
+                        if event.note_id != 0 {
+                            voice.note_id == event.note_id
+                        } else {
+                            voice.key == event.key
+                        }
+                    });
+                    if matches {
+                        *slot = None;
+                    }
                 }
             }
         }
@@ -89,7 +119,11 @@ impl SineInstrument {
 
 impl Instrument for SineInstrument {
     fn note(&mut self, event: &NoteEvent, offset: usize) {
-        self.pending.push((offset, *event));
+        if self.pending_len == MAX_PENDING {
+            return;
+        }
+        self.pending[self.pending_len] = Some((offset, *event));
+        self.pending_len += 1;
     }
 
     fn render(&mut self, output: &mut AudioBlock) -> Result<(), EngineError> {
@@ -97,28 +131,34 @@ impl Instrument for SineInstrument {
         let channels = output.channels();
         let mut index = 0;
         for frame in 0..frames {
-            while index < self.pending.len() && self.pending[index].0 == frame {
-                let event = self.pending[index].1;
+            while index < self.pending_len {
+                let Some((offset, event)) = self.pending[index] else {
+                    break;
+                };
+                if offset != frame {
+                    break;
+                }
                 self.apply(&event);
                 index += 1;
             }
-            if self.voices.is_empty() {
-                continue;
-            }
             let mut sample = 0.0;
-            for voice in &mut self.voices {
+            for voice in self.voices.iter_mut().flatten() {
                 sample += voice.phase.sin() * voice.amplitude;
                 voice.phase += voice.step;
                 if voice.phase >= TAU {
                     voice.phase -= TAU;
                 }
             }
-            let sample = (sample * self.gain) as f32;
+            if sample == 0.0 {
+                continue;
+            }
+            let sample = (sample * self.gain).clamp(-1.0, 1.0) as f32;
             for channel in 0..channels {
                 output.channel_mut(channel)[frame] += sample;
             }
         }
-        self.pending.clear();
+        self.pending = [None; MAX_PENDING];
+        self.pending_len = 0;
         Ok(())
     }
 }
@@ -126,7 +166,8 @@ impl Instrument for SineInstrument {
 /// An instrument that the engine drives with scheduled notes.
 ///
 /// `note` runs on the render thread before the lanes render. `render` runs
-/// after the lanes and adds the instrument output to the block.
+/// after the lanes and adds the instrument output to the block. Both calls
+/// must not allocate.
 pub trait Instrument: Send {
     /// Receive one note event at a block offset.
     fn note(&mut self, event: &NoteEvent, offset: usize);
@@ -174,5 +215,34 @@ mod tests {
         instrument.render(&mut next).unwrap();
         assert!(next.channel(0)[0] != 0.0);
         assert_eq!(&next.channel(0)[3..], &[0.0; 5]);
+    }
+
+    #[test]
+    fn sine_mixes_into_every_channel() {
+        let mut instrument = SineInstrument::new(48_000).unwrap();
+        instrument.set_gain(0.5);
+        instrument.note(&note(NoteEventKind::On, 69, 1), 0);
+        let mut block = AudioBlock::filled(2, 8, 0.25).unwrap();
+        instrument.render(&mut block).unwrap();
+
+        assert_eq!(block.channel(0)[0], 0.25);
+        assert_ne!(block.channel(0)[1], 0.25);
+        assert_eq!(block.channel(0), block.channel(1));
+    }
+
+    #[test]
+    fn sine_clips_and_ignores_a_bad_gain() {
+        let mut instrument = SineInstrument::new(48_000).unwrap();
+        instrument.set_gain(0.4);
+        instrument.set_gain(f32::NAN);
+        assert_eq!(instrument.gain(), 0.4);
+        instrument.set_gain(1.0);
+        for id in 0..MAX_VOICES as u64 {
+            instrument.note(&note(NoteEventKind::On, 69, id), 0);
+        }
+        let mut block = AudioBlock::new(1, 64).unwrap();
+        instrument.render(&mut block).unwrap();
+        assert!(block.channel(0).iter().all(|sample| sample.abs() <= 1.0));
+        assert!(block.channel(0).contains(&1.0));
     }
 }

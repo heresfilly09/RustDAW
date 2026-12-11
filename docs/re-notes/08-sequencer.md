@@ -372,6 +372,8 @@ sequence and the payload.
   allocate or lock.
 - `SineInstrument` turns note-on into a sine voice and note-off into a gate
   stop. It renders after the lanes and mixes into every channel.
+  `Engine::set_sine_instrument` builds it at the engine rate, and its voice and
+  event storage is fixed, so the render thread does not allocate.
 - `NoteEvent` and `NoteEventKind` live in `rustdaw-engine`; the sequencer
   re-exports them.
 - The tick-to-sample rounding mode is candidate. The reference stores
@@ -447,6 +449,8 @@ The Rust model:
   frames, with the sink receiving samples 0, 6000, 12000 and 24000;
 - a one-note clip with a sine instrument, where every rendered sample up to
   sample 24000 matches `sin(2*pi*f*t) * gain`, and the next samples are zero;
+- the three-note clip with overlapping notes 60, 64 and 67, where every sample
+  matches the sum of the active sines;
 - the note-off after the horizon, an empty queue and a negative range.
 
 ## 12. Open questions
