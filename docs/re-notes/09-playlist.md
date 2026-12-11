@@ -136,3 +136,62 @@ reference fade curve.
 
 Audio clips carry no sample data in this crate. Their placement, timing and
 fade tests are real; audio decoding and playback are **open**.
+
+## 3. Automation clips
+
+`TPLMEnvEditor` is a 240-byte class with no virtual slots, class ref 0x9D5408,
+unit `PLMEnv`. It is the automation envelope editor.
+
+The point records are visible as extended RTTI:
+
+| Type | Type-info RVA | Size | Role |
+|------|---------------|------|------|
+| `TAutomationControlPoint` | 0xEDDC5A | 0x18 = 24 B | One point |
+| `TAutomationControlPoints` | 0xEDDC92 | 0x18 = 24 B | Point container |
+| `TCreateAutoClipInfo` | 0xC076E2 | 0x14 = 20 B | Create-clip request |
+
+`TMixVoiceAutomationClip` is 920 bytes with 17 slots in `Mixer.Voices`. It is
+the playback voice, not the editor record.
+
+The automation undo classes are:
+
+| Class | Class ref | Size | Slots |
+|-------|-----------|------|-------|
+| `TUndoEvent_AutoClip` | 0xC0C2F8 | 40 | 3 |
+| `TUndoEvent_CreateAutoClip` | 0xC0C8E8 | 48 | 3 |
+
+The command strings pin the point operations:
+
+| RVA | Text |
+|-----|------|
+| 0x9DA3BC | `automation add point` |
+| 0x9DA30C | `automation delete point` |
+| 0x9DA384 | `automation move point` |
+| 0x9DA348 | `automation move tension` |
+| 0x9DAE74 | `automation change point curve` |
+| 0x9DB504 | `automation set point value` |
+| 0x9DB094 | `automation paste point value` |
+| 0x9DA288 | `automation step editing` |
+| 0x9DA2C8 | `automation default tension` |
+| 0x829068 | `Adding target links to automation` |
+| 0x8294C4 | `Automation clips merging approximation` |
+
+The minimum-point rules are explicit:
+
+- `0x9DABD8`: "The automation LFO must have at least one point."
+- `0x9DAC84`: "The automation envelope must have at least two points."
+
+The 24-byte point is large enough for a tick, two doubles and a curve mode
+(4 + 8 + 8 + 4 = 24). That field assignment is **candidate**; the exact
+offsets are not read. The Rust point uses tick, value, tension and curve,
+because the commands name all four.
+
+The Rust `AutomationClip` keeps a target link, track, start, length, source
+offset, mode, muted flag and sorted local points. `value_at` maps a song tick
+to the local point range and interpolates. Linear and hold are direct; the
+curve uses `t^(2^tension)`, which is a **model**, not a recovered formula.
+Envelope removal keeps at least two points and LFO removal keeps at least one.
+The clip cannot have two points on one tick.
+
+The automation rows in the tracker and README move to Done with this section.
+The exact target-link encoding and the envelope render path are **open**.
