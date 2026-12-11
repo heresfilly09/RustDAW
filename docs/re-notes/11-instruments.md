@@ -19,6 +19,7 @@ below separate what the binary confirms from what the model assumes.
 | Subtractive synth | `TTS404` 256 B / 0 slots, unit `TS404`; `TMixVoice404` 688 B / 17 slots; oscillator, filter, FM/RM, LFO and envelope controls at 0xB55Fxx | `synth.rs` | control set confirmed; DSP open |
 | Sampler | `TWAVSample` 376 B / 3, `TChanWAVSample` 1176 B / 3; `TChannelSample` 208 B, loop points 200 B, pool 128 B; panel and zone controls at 0x84Dxxx and 0x86Cxxx | `sampler.rs` | classes and zone controls confirmed; decode and resampler kernels open |
 | Drum machine | `TStepSeqForm` 2704 B / 129, `TSSGrid` 8992 B / 59, `TChannelSelIndicator` 960 B / 59; pad, kit, loop and shuffle controls | `drums.rs` | form fields and kit strings confirmed; pad record and FX open |
+| FM synth | `OP 1`..`OP 6`, `OPERATOR [1..6]`, `MOD MATRIX`, carrier and modulator strings; `TMixVoiceGenPlug` 688 B / 17 | `fm.rs` | six-operator architecture confirmed; matrix entries and DSP open |
 
 ## 1. Shared generator architecture
 
@@ -399,15 +400,102 @@ record layout.
 - Tune +1200 doubles the playback rate.
 - A duplicate note, bad pad, zero velocity and bad gain are rejected.
 
-## 5. Rust mapping
+## 5. FM synthesizer
+
+### Evidence
+
+The engine hosts the FM generator as a plugin channel, like every other
+generator. `TChanPlugin` is 336 B with 34 slots, `TExPlugin` is 312 B with 34
+and `TDSPPlugin` is 200 B with 30. The generator voice is `TMixVoiceGenPlug`
+(688 B, 17 slots, unit `Mixer.Voices`), and the editor shell is
+`TWrapperSynthPanel` (1432 B, 82 slots, unit `Wrapper.Panel`).
+
+The FM parameter vocabulary is in the plugin parameter block:
+
+| RVA | Text | Meaning |
+|-----|------|---------|
+| 0x106F054 | `FM SYNTH` | Generator family |
+| 0x106F044 | `FM IN * MOD ENV` | FM input times modulator envelope |
+| 0x107AB79 | `RM IN * MOD ENV` | Ring-mod input times modulator envelope |
+| 0x106849F | `Carrier Synthesizer` | Carrier path |
+| 0x1074FFE | `MOD MATRIX` | Modulation matrix |
+| 0x107745B | `OP 1` | Operator 1 |
+| 0x1077460 | `OP 2` | Operator 2 |
+| 0x1077465 | `OP 3` | Operator 3 |
+| 0x107746A | `OP 4` | Operator 4 |
+| 0x107746F | `OP 5` | Operator 5 |
+| 0x1077474 | `OP 6` | Operator 6 |
+| 0x107747E | `OPERATOR [1..6]` | Operator count and range |
+| 0x1089700 | `operator 1` | Lower-case operator label |
+| 0x1089737 | `operator 6` | Last operator label |
+| 0x106F17D | `Factor coarse` | Coarse ratio |
+| 0x106EDB3 | `FEEDBACK` | Operator feedback |
+| 0x107E993 | `Sine (for FM operators)` | Operator waveform |
+| 0x107602A | `Modulator pass-through` | Modulator routing |
+| 0x1076041 | `Modulator pitch shift` | Modulator pitch |
+| 0x1076014 | `Modulator noise level` | Modulator noise |
+| 0x108F561 | `Modulator unison order` | Modulator unison |
+
+`OP 1` through `OP 6` plus `OPERATOR [1..6]` confirm six operators. `MOD
+MATRIX` and the carrier/modulator strings confirm a routing matrix with
+carrier and modulator roles. The exact matrix entries, the operator waveform
+table and the modulation depths are **open**. The bundled Sytrus and Fruity
+DX10 generators are separate plugin modules; their DSP is not in this binary.
+
+### Model
+
+`FmSynth` keeps six sine operators and eight fixed algorithms. An algorithm
+is a list of `(source, destination)` edges and a carrier list. Every edge runs
+from a higher operator index to a lower one, so one descending pass computes
+the voice without a graph walk. The algorithm names (`chain`, `two stacks`,
+`three pairs`, `five into one`, `branch`, `paired carrier`, `three carriers`,
+`parallel and chain`) are Rust labels, not reference names.
+
+An operator stores a frequency ratio, output level, detune in cents, feedback
+and ADSR. The default patch has operator 1 as a full-level carrier and the
+other five as silent modulators with ratios 2..6.
+
+For each voice and sample:
+
+1. The base increment is `midi_hz(key) / sample_rate`.
+2. Operators are computed from index 5 down to 0.
+3. Operator phase is its own phase plus the accumulated modulation from its
+   sources plus `last_output * feedback * 0.5`.
+4. The output is `sin(2π * phase) * level * envelope`.
+5. Each edge adds `output * 2.0` to the destination's phase input.
+6. The carriers are summed, scaled by velocity and gain, clamped and panned.
+
+The modulation index `2.0` and the feedback gain `0.5` are model values. The
+voice is freed when every operator that has a non-zero level is inactive.
+A 17th note steals the oldest voice.
+
+The exact six-operator matrix and the saturation path are **open**. The
+`MOD MATRIX` string says a matrix exists; it does not give its entries.
+
+### Tests
+
+`cargo test -p rustdaw-instruments fm::` covers:
+
+- Every algorithm is a valid lower-index DAG with a non-empty carrier list.
+- A carrier at ratio 1 plays A4 at 440 Hz.
+- Ratio 2 doubles the crossing count.
+- A modulating operator changes the waveform.
+- Note-off runs the release and frees the voice.
+- A bad algorithm, ratio, level and operator index are rejected.
+- Full feedback stays finite and inside `-1..=1`.
+
+## 6. Rust mapping
 
 | Reference part | Rust type |
 |----------------|-----------|
 | `TChanPlugin` / `TChannel` | Not modeled; the engine `Instrument` boundary is the host |
 | `TEnvEditor` / `TMEnvelope` / `TMLFO` | `Adsr`, `AdsrState`, `Waveform` |
 | `TTS404` / `TMixVoice404` | `SubSynth`, `SynthParams` |
+| `TWAVSample` / `TChanWAVSample` / loop points | `Sample`, `SamplerLayer`, `Sampler` |
+| `TStepSeqForm` / `TSSGrid` / `TDrumStretcher` | `DrumMachine`, `DrumPad` |
+| `OP 1..6` / `MOD MATRIX` / carrier strings | `FmSynth`, `FmOperator`, `FmAlgorithm` |
 
-## 6. Open questions
+## 7. Open questions
 
 1. The `TTS404` field offsets and the 256-byte record map.
 2. The `TTS404` oscillator, filter and FM/RM DSP; the Rust filter is a TPT
@@ -416,16 +504,25 @@ record layout.
 4. The meaning of the second sustain control.
 5. The generator distortion path (`DistThresWheel`, `DistAmountWheel`,
    `DistTypeSelect`).
+6. Sample decoding, tempo sync, loop crossfade (`dwCFLength`), loop snap
+   and the `ResampleBox` interpolation kernels.
+7. The drum pad record, per-pad effect slots and the choke-group format.
+8. The six-operator matrix entries, the operator waveform table and the FM
+   saturation path. The eight Rust algorithms are candidate routings.
 
-## 7. Verification
+## 8. Verification
 
 ```text
 reference: C:/Users/user/RustDAW/reference/reference-engine.dll
 MD5:       60a4e5191250b2f4dbaf33c1bc11ca7b
 class map: py -3 tools/rtti_map.py <dll> --class TTS404
            py -3 tools/rtti_map.py <dll> --unit DSP_MEnvelope
+           py -3 tools/rtti_map.py <dll> --class TChanWAVSample
+           py -3 tools/rtti_map.py <dll> --class TStepSeqForm
 forms:     TMEnvEditor fields at 0x500..0x760
-strings:   control block 0xB55E00..0xB56800
+           TStepSeqForm fields at 0x760..0x9e8
+strings:   control blocks 0xB55E00..0xB56800, 0x84D800..0x84F400,
+           0x86CC00..0x86D400, 0x106EF00..0x1078000
 tests:     cargo test -p rustdaw-instruments
 lint:      cargo clippy -p rustdaw-instruments --all-targets -- -D warnings
 ```

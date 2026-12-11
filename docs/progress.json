@@ -334,7 +334,8 @@
         },
         {
           "name": "FM synth",
-          "status": "not_started"
+          "status": "done",
+          "progress": "6 op, 8 algorithms"
         }
       ]
     },

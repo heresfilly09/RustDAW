@@ -20,17 +20,20 @@
 //! - `synth`: the two-oscillator subtractive voice.
 //! - `sampler`: key, velocity and round-robin sample layers.
 //! - `drums`: sixteen pads with gain, pan, tune, decay and choke groups.
+//! - `fm`: six sine operators with eight algorithms.
 //!
 //! The crate is safe: it has no FFI and no raw pointer. The render calls do
 //! not allocate. See `docs/re-notes/11-instruments.md`.
 
 pub mod common;
 pub mod drums;
+pub mod fm;
 pub mod sampler;
 pub mod synth;
 
 pub use common::{midi_hz, pan_gains, sample_rate_for, Adsr, AdsrState, Waveform};
 pub use drums::{DrumMachine, DrumPad, MAX_PADS};
+pub use fm::{FmAlgorithm, FmOperator, FmSynth, ALGORITHMS, OPERATORS};
 pub use sampler::{Sample, Sampler, SamplerLayer};
 pub use synth::{FilterType, LfoTarget, SubSynth, SynthParams};
 
