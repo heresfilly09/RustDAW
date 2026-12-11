@@ -425,7 +425,8 @@
         },
         {
           "name": "MP3 export",
-          "status": "not_started"
+          "status": "done",
+          "progress": "shine-rs 192k"
         },
         {
           "name": "MIDI import/export",

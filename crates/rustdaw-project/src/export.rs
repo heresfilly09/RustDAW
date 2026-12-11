@@ -11,9 +11,11 @@
 //! sample is at frame zero. The default tail is zero; a caller can add a tail
 //! for reverbs and release envelopes.
 //!
-//! WAV uses `hound`. FLAC uses the pure-Rust `flacenc` encoder. Dither is not
-//! applied, so a 16-bit write has plain rounding. The reference dither box is
-//! documented as an open item.
+//! WAV uses `hound`. FLAC uses the pure-Rust `flacenc` encoder. MP3 uses the
+//! pure-Rust shine encoder (`shine-rs`), with the bitrate control that the
+//! reference `mp3bitratelabel` exposes. Dither is not applied, so a 16-bit
+//! write has plain rounding. The reference dither box is documented as an
+//! open item.
 //!
 //! See `docs/re-notes/11-transport-project.md` section 6.
 
@@ -26,6 +28,7 @@ use rustdaw_engine::graph::Constant;
 use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Instrument, Lane, LaneSet};
 use rustdaw_sequencer::playback::PlaybackScheduler;
 use rustdaw_sequencer::Tick;
+use shine_rs::{encode_pcm_to_mp3, Mp3EncoderConfig, StereoMode};
 
 use crate::project::Project;
 use crate::ProjectError;
@@ -319,6 +322,46 @@ pub fn write_wav(
         .map_err(|error| ProjectError::Encode(error.to_string()))
 }
 
+/// Default MP3 bitrate in kbps.
+pub const DEFAULT_MP3_BITRATE: u32 = 192;
+
+/// Write a rendered result as an MP3 file.
+///
+/// The encoder accepts 32, 44.1 and 48 kHz. Other rates are refused before
+/// the encoder starts. Channels are limited to mono or stereo.
+pub fn write_mp3(
+    path: impl AsRef<Path>,
+    audio: &RenderedAudio,
+    bitrate_kbps: u32,
+) -> Result<(), ProjectError> {
+    if audio.channels != 1 && audio.channels != 2 {
+        return Err(ProjectError::Encode(format!(
+            "MP3 needs mono or stereo, got {} channels",
+            audio.channels
+        )));
+    }
+    let config = Mp3EncoderConfig::new()
+        .sample_rate(audio.sample_rate)
+        .bitrate(bitrate_kbps)
+        .channels(audio.channels as u8)
+        .stereo_mode(if audio.channels == 1 {
+            StereoMode::Mono
+        } else {
+            StereoMode::Stereo
+        });
+    config
+        .validate()
+        .map_err(|error| ProjectError::Encode(format!("MP3 config: {error:?}")))?;
+    let pcm: Vec<i16> = audio
+        .interleaved()
+        .into_iter()
+        .map(|sample| (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16)
+        .collect();
+    let bytes = encode_pcm_to_mp3(config, &pcm)
+        .map_err(|error| ProjectError::Encode(format!("MP3 encode: {error:?}")))?;
+    std::fs::write(path, bytes).map_err(|error| ProjectError::Io(error.to_string()))
+}
+
 /// Write a rendered result as a 16-bit FLAC file.
 pub fn write_flac(path: impl AsRef<Path>, audio: &RenderedAudio) -> Result<(), ProjectError> {
     let mut samples = Vec::with_capacity(audio.samples.len());
@@ -475,6 +518,103 @@ mod tests {
         assert_eq!(decoded.len(), audio.frames);
         assert!(decoded.iter().any(|sample| *sample != 0));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn mp3_round_trips_through_symphonia() {
+        use symphonia::core::audio::SampleBuffer;
+        use symphonia::core::codecs::DecoderOptions;
+        use symphonia::core::formats::FormatOptions;
+        use symphonia::core::io::MediaSourceStream;
+        use symphonia::core::meta::MetadataOptions;
+        use symphonia::core::probe::Hint;
+
+        let project = project();
+        let audio = render_project(
+            &project,
+            ExportOptions {
+                channels: 1,
+                end_tick: 96,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let path = temp_path("mp3");
+        write_mp3(&path, &audio, 128).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 1_000);
+        assert_eq!(bytes[0], 0xff);
+        assert_eq!(bytes[1] & 0xe0, 0xe0);
+
+        let file = std::fs::File::open(&path).unwrap();
+        let source = MediaSourceStream::new(Box::new(file), Default::default());
+        let mut hint = Hint::new();
+        hint.with_extension("mp3");
+        let probed = symphonia::default::get_probe()
+            .format(
+                &hint,
+                source,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .unwrap();
+        let mut format = probed.format;
+        let track = format.default_track().unwrap();
+        let track_id = track.id;
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&track.codec_params, &DecoderOptions::default())
+            .unwrap();
+        let mut frames = 0_usize;
+        let mut peak = 0.0_f32;
+        loop {
+            let packet = match format.next_packet() {
+                Ok(packet) => packet,
+                Err(symphonia::core::errors::Error::IoError(error))
+                    if error.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    break
+                }
+                Err(error) => panic!("MP3 read failed: {error}"),
+            };
+            if packet.track_id() != track_id {
+                continue;
+            }
+            match decoder.decode(&packet) {
+                Ok(decoded) => {
+                    frames += decoded.frames();
+                    let spec = *decoded.spec();
+                    let mut buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+                    buffer.copy_interleaved_ref(decoded);
+                    peak = buffer
+                        .samples()
+                        .iter()
+                        .fold(peak, |peak, sample| peak.max(sample.abs()));
+                }
+                Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+                Err(error) => panic!("MP3 decode failed: {error}"),
+            }
+        }
+        assert!(frames > 10_000, "decoded {frames} frames");
+        assert!(peak > 0.05, "decoded peak {peak}");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn mp3_refuses_a_bad_channel_count_and_rate() {
+        let mut audio = RenderedAudio {
+            sample_rate: 48_000,
+            channels: 6,
+            frames: 1,
+            samples: vec![0.0; 6],
+        };
+        assert!(write_mp3(temp_path("mp3"), &audio, 128).is_err());
+        audio.channels = 3;
+        assert!(write_mp3(temp_path("mp3"), &audio, 128).is_err());
+        audio.channels = 2;
+        audio.sample_rate = 96_000;
+        audio.samples = vec![0.0; 2];
+        assert!(write_mp3(temp_path("mp3"), &audio, 128).is_err());
     }
 
     #[test]

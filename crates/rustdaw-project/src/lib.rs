@@ -21,7 +21,9 @@ pub mod metronome;
 pub mod project;
 pub mod transport;
 
-pub use export::{render_project, write_flac, write_wav, ExportOptions, RenderedAudio, WavDepth};
+pub use export::{
+    render_project, write_flac, write_mp3, write_wav, ExportOptions, RenderedAudio, WavDepth,
+};
 pub use loop_points::LoopPoints;
 pub use metronome::{Click, ClickVoice, Metronome};
 pub use project::{Project, ProjectDocument, ProjectTrack};
