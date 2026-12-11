@@ -10,12 +10,14 @@ use core::f32::consts::TAU;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use rustdaw_effects::{Limiter, ParametricEq};
 use rustdaw_engine::graph::Constant;
-use rustdaw_engine::{CpalDevice, Engine, Lane, LaneSet, SineInstrument};
+use rustdaw_engine::{CpalDevice, DeviceConfig, Engine, Lane, LaneSet, SineInstrument};
 use rustdaw_instruments::{
     Adsr, DrumMachine, DrumPad, FmSynth, Sample, Sampler, SamplerLayer, SubSynth, SynthParams,
     Waveform,
 };
+use rustdaw_mixer::{InsertChain, InsertEffect as Effect, InsertedInstrument};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
 use rustdaw_sequencer::playback::PlaybackScheduler;
@@ -104,32 +106,60 @@ fn play(options: Options) -> Result<()> {
     lanes.add(lane)?;
     let mut engine = Engine::new(config, lanes, 1)?;
 
-    install(&mut engine, &name, config.sample_rate)?;
+    install(&mut engine, &name, &config)?;
     let (bank, arrangement) = song()?;
     let scheduler = PlaybackScheduler::new(config.sample_rate, TempoMap::new(120.0)?)?;
     let notes = scheduler.schedule_into(&mut engine, &bank, &arrangement, 4 * BAR_TICKS)?;
 
-    println!("playing {notes} notes on channel 0 through the {name} instrument");
+    println!("playing {notes} notes on channel 0 through the {name} instrument and 2 inserts");
     let stream = engine.open_device()?;
     std::thread::sleep(Duration::from_secs_f32(options.seconds));
     drop(stream);
     Ok(())
 }
 
-fn install(engine: &mut Engine, name: &str, rate: u32) -> Result<()> {
+fn install(engine: &mut Engine, name: &str, config: &DeviceConfig) -> Result<()> {
+    let rate = config.sample_rate;
     match name {
         "sine" => {
             let mut instrument = SineInstrument::new(rate)?;
             instrument.set_gain(0.25);
-            engine.set_channel_instrument(0, instrument)?;
+            let channel = channel_instrument(rate, config, instrument)?;
+            engine.set_channel_instrument(0, channel)?;
         }
-        "synth" => engine.set_channel_instrument(0, synth(rate)?)?,
-        "sampler" => engine.set_channel_instrument(0, sampler(rate)?)?,
-        "drums" => engine.set_channel_instrument(0, drums(rate)?)?,
-        "fm" => engine.set_channel_instrument(0, fm(rate)?)?,
+        "synth" => {
+            let channel = channel_instrument(rate, config, synth(rate)?)?;
+            engine.set_channel_instrument(0, channel)?;
+        }
+        "sampler" => {
+            let channel = channel_instrument(rate, config, sampler(rate)?)?;
+            engine.set_channel_instrument(0, channel)?;
+        }
+        "drums" => {
+            let channel = channel_instrument(rate, config, drums(rate)?)?;
+            engine.set_channel_instrument(0, channel)?;
+        }
+        "fm" => {
+            let channel = channel_instrument(rate, config, fm(rate)?)?;
+            engine.set_channel_instrument(0, channel)?;
+        }
         other => bail!("unknown instrument {other}"),
     }
     Ok(())
+}
+
+/// Put the channel instrument behind the insert chain.
+fn channel_instrument(
+    rate: u32,
+    config: &DeviceConfig,
+    instrument: impl rustdaw_engine::Instrument + 'static,
+) -> Result<InsertedInstrument> {
+    let mut chain = InsertChain::new("channel 0", config.channels, config.block_frames)?;
+    let mut eq = ParametricEq::new(rate)?;
+    eq.set_gain(0, 3.0)?;
+    chain.add(Effect::eq(eq))?;
+    chain.add(Effect::limiter(Limiter::new(rate)?))?;
+    Ok(InsertedInstrument::new(rate, instrument, chain)?)
 }
 
 /// One 4/4 bar of an arpeggio with a bass note.

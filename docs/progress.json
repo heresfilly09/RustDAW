@@ -148,7 +148,8 @@
         },
         {
           "name": "Insert effect slots",
-          "status": "not_started"
+          "status": "done",
+          "progress": "8/8"
         },
         {
           "name": "Send/return routing",

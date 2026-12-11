@@ -4,3 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rustdaw-engine = { path = "../rustdaw-engine" }
+rustdaw-effects = { path = "../rustdaw-effects" }
+
+[dev-dependencies]
+rustdaw-instruments = { path = "../rustdaw-instruments" }
+rustdaw-sequencer = { path = "../rustdaw-sequencer" }

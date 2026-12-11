@@ -390,7 +390,28 @@ strings:   python tools/effects_scan.py reference/reference-engine.dll "reverb|d
 rtti:      python tools/rtti_map.py reference/reference-engine.dll --class TPeakLookahead
 ```
 
-## 13. Open questions
+## 13. Mixer insert wiring
+
+`rustdaw-mixer::inserts` puts the eight effects in per-channel insert slots.
+
+- `InsertEffect` wraps one effect; the eight components map to the enum with
+  `chorus`, `flanger` and `phaser` as separate slot variants.
+- `InsertSlot` holds one effect and its bypass state. A bypassed slot adds no
+  latency and passes the block through.
+- `InsertChain` is the ordered rack. It implements `Processor` with one input
+  and one output, so it runs in a lane or a graph. It copies the input once
+  and reuses two fixed blocks; the render path does not allocate. The chain is
+  limited to `MAX_INSERTS` (8) slots, and `latency()` sums the enabled slots.
+- `InsertedInstrument` wraps a channel instrument. The engine sends notes to
+  the inner instrument, then the chain processes its block before the audio
+  is added to the output. This is the clip playback path: scheduler, engine
+  note queue, instrument, inserts, output.
+
+`Engine` latches the lane PDC at construction, so a chain must have its final
+bypass state before the engine starts. Insert latency on an instrument is not
+compensated by the lane PDC; it delays the whole output by the chain latency.
+
+## 14. Open questions
 
 1. The Fruity effect plugin DLLs are not in the reference tree, so their
    exact DSP bodies cannot be read from `reference-engine.dll`.
