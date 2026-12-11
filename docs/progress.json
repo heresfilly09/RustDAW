@@ -64,7 +64,8 @@
         },
         {
           "name": "Decompiler",
-          "status": "in_progress"
+          "status": "done",
+          "progress": "Borer + pseudo fallback"
         }
       ]
     },

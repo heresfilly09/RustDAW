@@ -1,0 +1,116 @@
+; function 0x928810
+; owner TMixVoiceHybrid slot 0 [Mixer.Voices]
+; size 501 bytes
+func_928810:
+L_928810:
+  push r13
+  push rdi
+  push rsi
+  push rbx
+  sub rsp, 0x28
+  mov rbx, rcx
+  mov rsi, r8
+  mov rcx, rbx
+  mov r8, rsi
+  call sub_17933f7 -> 0x9285e0 (.text)
+  mov rcx, rbx
+  call sub_17933fe -> 0x927100 (.text)
+  test al, al
+  if je goto L_9289fb
+  lea rax, [rip + 0x988857]
+  mov rcx, qword ptr [rbx + 0x260]
+  movzx rcx, byte ptr [rcx + 0x2d7]
+  mov rax, qword ptr [rax + rcx*8]
+  mov qword ptr [rbx + 0x2a8], rax
+  mov rcx, rax
+  lea rdx, [rbx + 0x2b0]
+  xor r8, r8
+  call sub_1793405 -> 0x5774f0 (.text)
+  mov dword ptr [rbx + 0x2e0], 0
+  mov dword ptr [rbx + 0x2e4], 0
+  mov rax, qword ptr [rbx + 0x260]
+  cmp byte ptr [rax + 0x2d7], 2
+  if jb goto L_9288aa
+  mov rax, qword ptr [rbx + 0x2e8]
+  mov rcx, qword ptr [rbx + 0x2a8]
+  mov ecx, dword ptr [rcx + 0x38]
+  mov dword ptr [rax + 0x100], ecx
+  goto L_9288bb
+L_9288aa:
+  mov rax, qword ptr [rbx + 0x2e8]
+  mov dword ptr [rax + 0x100], 0
+L_9288bb:
+  mov rax, qword ptr [rbx + 0x2e8]
+  mov rcx, rax
+  mov rax, qword ptr [rip + 0x8b116c]
+  mov rdx, qword ptr [rip + 0x8b25f5]
+  movzx rdx, byte ptr [rdx]
+  mov edx, dword ptr [rax + rdx*4 - 4]
+  call sub_179340c -> 0x27d360 (.text)
+  mov rax, qword ptr [rbx + 0x260]
+  mov eax, dword ptr [rax + 0x2f0]
+  test eax, eax
+  if jl goto L_928901
+  mov rax, qword ptr [rbx + 0x2e8]
+  mov dword ptr [rax + 0x38], 0
+  goto L_92890d
+L_928901:
+  mov rcx, qword ptr [rbx + 0x2e8]
+  neg eax
+  mov dword ptr [rcx + 0x38], eax
+L_92890d:
+  mov dword ptr [rbx + 0x228], 1
+  mov dword ptr [rbx + 0x28], 0
+  mov dword ptr [rbx + 0x2c], 0
+  mov rax, qword ptr [rbx + 0xc]
+  lea r13, [rax + 0x170]
+  xor edi, edi
+L_928932:
+  movsxd rax, edi
+  mov rcx, rax
+  lea rcx, [rcx + rcx*8]
+  lea rcx, [rbx + rcx*4 + 0xa8]
+  shl rax, 2
+  lea rax, [rax + rax*4]
+  lea rdx, [r13 + rax*8]
+  call sub_1793413 -> 0x5ce230 (.text)
+  add edi, 1
+  cmp edi, 5
+  if jne goto L_928932
+  nop
+  cmp dword ptr [rbx + 0x228], 0
+  if jne goto L_928985
+  cmp dword ptr [r13 + 0xa4], 0
+  if jne goto L_928985
+  cmp dword ptr [rbx + 0x1cc], 0
+  if jne goto L_928985
+  mov dword ptr [rbx + 0x274], 0x7ffffffe
+L_928985:
+  cmp dword ptr [rbx + 0xd8], 1
+  setg al
+  movzx rax, al
+  add eax, 1
+  mov dword ptr [rbx + 0x230], eax
+  lea rax, [rip + 0x7e4cf1]
+  mov rcx, qword ptr [rbx + 0x260]
+  movsxd rcx, dword ptr [rcx + 0x180]
+  movsx rax, byte ptr [rax + rcx*2]
+  mov dword ptr [rbx + 0x15c], eax
+  lea rax, [rip + 0x7e4cd2]
+  mov rcx, qword ptr [rbx + 0x260]
+  movsxd rcx, dword ptr [rcx + 0x180]
+  movzx rax, byte ptr [rax + rcx*2]
+  mov byte ptr [rbx + 0x235], al
+  lea rcx, [rbx + 0x15c]
+  call sub_179341a -> 0x2a0250 (.text)
+  cmp dword ptr [rbx + 0x15c], 0
+  setg al
+  mov byte ptr [rbx + 0x234], al
+  mov byte ptr [rsi], 1
+L_9289fb:
+  add rsp, 0x28
+  pop rbx
+  pop rsi
+  pop rdi
+  pop r13
+

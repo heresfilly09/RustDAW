@@ -252,8 +252,10 @@ several notes mark behaviour that the module does not expose as unread.
 | `objdump` (GNU binutils) | ready |
 | Rust toolchain 1.100.1 | ready |
 | `tools/attribute.py` | ready; 9,981 targets, 100% exact function starts |
-| Borer 0.2.12 | ready; CLI at `%LOCALAPPDATA%\Programs\borer\borer.exe`; workspace MCP alias `borer-workspace` |
-| radare2 / Ghidra / IDA / REA | **not present** — no decompiler, only disassembly |
+| Borer 0.2.12 | ready; CLI at `%LOCALAPPDATA%\Programs\borer\borer.exe`; workspace MCP alias `borer-workspace`; misses `0x928810` |
+| `tools/pseudo.py` | ready; exact bounds from the function table, blocks and resolved calls |
+| `tools/pseudo.py` | control-flow sketch with exact exception-table bounds; fallback where Borer misses a function |
+| radare2 / Ghidra / IDA / REA | **not present** — Borer is the only interactive decompiler |
 | Runtime probing | used for the host lifetime trace (Frida, one run); cdb cannot trace reference-host because it exits under cdb |
 
 Consequence: no pseudocode. Every finding has to come from disassembly, strings, and

@@ -45,7 +45,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Host shell (`reference-host.exe`) | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `03-host-shell.md`: startup, Media Foundation gate, 0x38-byte descriptor, `ShowEngineChoice`, signature verification, exact `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)` call, `instance->vtable[0]()` and the three host thunks decoded |
 | Engine instance interface | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `04-engine-instance.md`: `TFruityInstanceA`/`W`, 32 bytes, 20 slots; A forwards slots 1-15 and 18-19 to W; slot 0 is teardown via finalizer 0xDC2790; all 20 W entries mapped to inputs and behaviour; five API names stay unprovable; host lifetime verified by Frida |
 | Data structures (Phase 1) | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `data-structures.md`: byte-level catalog of the ABI, 0x38 host descriptor, VMT header, `TTypeInfo`, 20-slot engine instance, voice/channel/pool classes and the `Buffer` prefix; 13 structures in `00-triage.md` §10 |
-| Decompiler | ![In Progress](https://img.shields.io/badge/-In%20Progress-yellow) | | Borer 0.2.12 is the local decompiler and the workspace MCP alias `borer-workspace` (`.agents/mcp.json`, local-only). It misses `0x928810` as a function start; disassembly remains the primary source. No Ghidra or IDA. |
+| Decompiler | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Borer 0.2.12 plus `tools/pseudo.py`, a bounded control-flow sketch that uses the exception table when Borer misses a start (`0x928810`, 501 bytes). Labels blocks, resolves gates and calls; no Ghidra or IDA |
 
 ### Core Engine
 
