@@ -165,6 +165,17 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | MP3 export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Pure-Rust shine encoder, selectable bitrate, mono or stereo; a Symphonia decode test proves the file |
 | MIDI import / export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Standard MIDI File format 0/1 at 96 PPQ: note, control, tempo and time-signature events, running status, project import/export with note and controller round-trip tests; program changes parse but are not mapped to instruments |
 
+### End-to-End Audio
+
+| Component | Status | Progress | Notes |
+|-----------|--------|----------|-------|
+| Real CPAL output | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `sine_device` example opens the default F32 output and renders a real sine note through `Engine::open_device` |
+| Real VST3 module | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| MIDI device input | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Take WAV writer | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Project bincode save/load | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Full pipeline integration | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+
 ### UI
 
 | Component | Status | Progress | Notes |
