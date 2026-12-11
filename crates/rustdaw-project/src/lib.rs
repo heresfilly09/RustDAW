@@ -17,10 +17,12 @@
 
 pub mod loop_points;
 pub mod metronome;
+pub mod project;
 pub mod transport;
 
 pub use loop_points::LoopPoints;
 pub use metronome::{Click, ClickVoice, Metronome};
+pub use project::{Project, ProjectDocument, ProjectTrack};
 pub use rustdaw_sequencer::{Tick, PPQ};
 pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};
 

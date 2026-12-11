@@ -160,7 +160,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Tempo / time signature | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TTempoMap` 96 PPQ path; tempo and time-signature changes, bar/beat lookup, tick/ms/sample conversion in both directions |
 | Metronome | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Beat grid follows tempo and time signatures, bar accent, count-in bars, fixed-storage click voice with separate normal/accent levels |
 | Loop points | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Start-inclusive/end-exclusive song loop, sample-offset wrap report, overshoot preserved across the loop |
-| Project save / load | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Custom binary + JSON |
+| Project save / load | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Versioned `rustdaw-project` JSON: tempo map, time signatures, loop, metronome, tracks, patterns, clips, markers and regions with load validation; FLP byte compatibility is not claimed |
 | Audio export (WAV/FLAC) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Offline render |
 | MP3 export | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | Via LAME |
 | MIDI import / export | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |

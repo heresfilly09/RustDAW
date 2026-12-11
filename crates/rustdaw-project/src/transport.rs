@@ -21,6 +21,7 @@ use rustdaw_sequencer::tempo::TempoMap;
 use rustdaw_sequencer::{Tick, PPQ};
 
 use crate::loop_points::LoopPoints;
+use crate::metronome::Metronome;
 use crate::ProjectError;
 
 /// Lowest accepted sample rate.
@@ -77,6 +78,7 @@ pub struct Transport {
     tempo: TempoMap,
     time_sig: TimeSigMap,
     loop_points: LoopPoints,
+    metronome: Metronome,
 }
 
 impl Transport {
@@ -85,8 +87,8 @@ impl Transport {
         if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
             return Err(ProjectError::InvalidSampleRate(sample_rate));
         }
-        let tempo = TempoMap::new(bpm)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let tempo =
+            TempoMap::new(bpm).map_err(|error| ProjectError::Transport(error.to_string()))?;
         Ok(Self {
             sample_rate,
             state: TransportState::Stopped,
@@ -95,6 +97,7 @@ impl Transport {
             tempo,
             time_sig: TimeSigMap::default(),
             loop_points: LoopPoints::default(),
+            metronome: Metronome::new(),
         })
     }
 
@@ -209,8 +212,7 @@ impl Transport {
         let mut next = self.position + frames as f64 * ticks_per_frame;
         let mut loop_wrap = None;
         if self.loop_points.is_enabled() && next >= self.loop_points.end() as f64 {
-            let frames_to_end = ((self.loop_points.end() as f64 - self.position)
-                / ticks_per_frame)
+            let frames_to_end = ((self.loop_points.end() as f64 - self.position) / ticks_per_frame)
                 .floor()
                 .max(0.0);
             let frame_offset = frames_to_end as u64;
@@ -285,6 +287,21 @@ impl Transport {
         self.tempo
             .add(tick, bpm)
             .map_err(|error| ProjectError::Transport(error.to_string()))
+    }
+
+    /// The metronome settings.
+    pub const fn metronome(&self) -> &Metronome {
+        &self.metronome
+    }
+
+    /// The metronome settings, for editing.
+    pub fn metronome_mut(&mut self) -> &mut Metronome {
+        &mut self.metronome
+    }
+
+    /// Replace the metronome settings.
+    pub fn set_metronome(&mut self, metronome: Metronome) {
+        self.metronome = metronome;
     }
 
     /// The loop range.
@@ -488,11 +505,23 @@ mod tests {
         assert_eq!(transport.position_tick(), 48);
 
         let second = transport.advance(24_000);
-        assert_eq!(second.loop_wrap, Some(LoopWrap { frame_offset: 24_000, tick: 48 }));
+        assert_eq!(
+            second.loop_wrap,
+            Some(LoopWrap {
+                frame_offset: 24_000,
+                tick: 48
+            })
+        );
         assert_eq!(transport.position_tick(), 48);
 
         let third = transport.advance(36_000);
-        assert_eq!(third.loop_wrap, Some(LoopWrap { frame_offset: 24_000, tick: 48 }));
+        assert_eq!(
+            third.loop_wrap,
+            Some(LoopWrap {
+                frame_offset: 24_000,
+                tick: 48
+            })
+        );
         assert_eq!(transport.position_tick(), 96);
     }
 
@@ -503,7 +532,13 @@ mod tests {
         transport.set_position(200).unwrap();
         transport.play();
         let block = transport.advance(4_800);
-        assert_eq!(block.loop_wrap, Some(LoopWrap { frame_offset: 0, tick: 48 }));
+        assert_eq!(
+            block.loop_wrap,
+            Some(LoopWrap {
+                frame_offset: 0,
+                tick: 48
+            })
+        );
         assert_eq!(transport.position_tick(), 67);
     }
 

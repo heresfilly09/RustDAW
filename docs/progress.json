@@ -415,7 +415,8 @@
         },
         {
           "name": "Project save/load",
-          "status": "not_started"
+          "status": "done",
+          "progress": "JSON v1"
         },
         {
           "name": "Audio export",
