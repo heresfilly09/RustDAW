@@ -106,6 +106,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | MIDI recording | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TMidiRecorder` 176 B, `TMidiLoopRecorder` 120 B; note pairing, takes, loop wrap, quantize on stop, blend/replace commit |
 | Playback scheduler | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `PlaybackScheduler` maps ticks through `TempoMap` to samples; `schedule_into` feeds `Engine::schedule_note`; engine sink test renders one clip in 47 blocks |
 | Sine instrument | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `SineInstrument` starts a sine voice on note-on and gates it on note-off; fixed voice storage, clipped output; one-note and overlapping-note clip samples match the expected sines |
+| Instrument channel routing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 4 instruments | `Engine::set_channel_instrument` gives one instrument per channel, keyed by `NoteEvent.track`, with the default instrument as fallback; one pattern clip renders through the synth, sampler, drum machine and FM synth; `cargo run -p rustdaw-app -- --instrument drums` plays the demo |
 
 ### Playlist / Arrangement
 

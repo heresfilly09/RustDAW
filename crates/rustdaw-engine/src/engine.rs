@@ -1,10 +1,15 @@
 //! One block engine that joins the six layers.
 //!
 //! `Engine` owns the lane set, the sample clock, the control and note queues,
-//! the note sink, the block pool and the PDC. It dispatches scheduled notes at
-//! their block offset, applies scheduled lane gains at the block start, renders
-//! the lanes, aligns the lanes and returns one block. `open_device` connects
-//! the same path to the CPAL callback.
+//! the note sink, the block pool, the PDC and the channel instruments. It
+//! dispatches scheduled notes at their block offset, applies scheduled lane
+//! gains at the block start, renders the lanes, aligns the lanes, renders the
+//! instruments and returns one block. `open_device` connects the same path to
+//! the CPAL callback.
+//!
+//! A note goes to the instrument on its `track` channel. A channel without an
+//! instrument uses the default instrument, so an unassigned note still
+//! sounds.
 
 use crate::buffer::{AudioBlock, BufferPool};
 use crate::device::{CpalDevice, DeviceConfig, StreamHandle};
@@ -27,6 +32,9 @@ pub enum EngineEvent {
     },
 }
 
+/// Instrument channel slots in one engine.
+pub const MAX_INSTRUMENT_CHANNELS: usize = 64;
+
 /// The block engine.
 pub struct Engine {
     config: DeviceConfig,
@@ -34,6 +42,7 @@ pub struct Engine {
     schedule: EventQueue<EngineEvent>,
     notes: EventQueue<NoteEvent>,
     note_sink: Box<dyn NoteSink>,
+    channel_instruments: [Option<Box<dyn Instrument>>; MAX_INSTRUMENT_CHANNELS],
     instrument: Option<Box<dyn Instrument>>,
     clock: SampleClock,
     workers: usize,
@@ -65,6 +74,7 @@ impl Engine {
             schedule: EventQueue::new(),
             notes: EventQueue::new(),
             note_sink: Box::new(NullNoteSink),
+            channel_instruments: [const { None }; MAX_INSTRUMENT_CHANNELS],
             instrument: None,
             clock: SampleClock::new(config.sample_rate),
             workers,
@@ -112,10 +122,46 @@ impl Engine {
         self.note_sink = Box::new(sink);
     }
 
-    /// Set the instrument that renders scheduled notes into the block. The
-    /// instrument must use the engine sample rate.
+    /// Set the default instrument. It renders the notes of every channel
+    /// that has no instrument of its own. The instrument must use the engine
+    /// sample rate.
     pub fn set_instrument(&mut self, instrument: impl Instrument + 'static) {
         self.instrument = Some(Box::new(instrument));
+    }
+
+    /// Set the instrument for one channel. A note whose `track` equals the
+    /// channel index goes to this instrument. Up to `MAX_INSTRUMENT_CHANNELS`
+    /// channels hold one instrument each.
+    pub fn set_channel_instrument(
+        &mut self,
+        channel: usize,
+        instrument: impl Instrument + 'static,
+    ) -> Result<(), EngineError> {
+        let slot = self
+            .channel_instruments
+            .get_mut(channel)
+            .ok_or(EngineError::InvalidInstrumentChannel(channel))?;
+        *slot = Some(Box::new(instrument));
+        Ok(())
+    }
+
+    /// Remove the instrument of one channel. Its notes fall back to the
+    /// default instrument.
+    pub fn clear_channel_instrument(&mut self, channel: usize) -> Result<(), EngineError> {
+        match self.channel_instruments.get_mut(channel) {
+            Some(slot) => {
+                *slot = None;
+                Ok(())
+            }
+            None => Err(EngineError::InvalidInstrumentChannel(channel)),
+        }
+    }
+
+    /// True when the channel holds an instrument.
+    pub fn has_channel_instrument(&self, channel: usize) -> bool {
+        self.channel_instruments
+            .get(channel)
+            .is_some_and(Option::is_some)
     }
 
     /// Install the built-in sine instrument at the engine sample rate.
@@ -125,7 +171,8 @@ impl Engine {
         self.instrument = Some(Box::new(instrument));
     }
 
-    /// Remove the instrument. Notes still reach the note sink.
+    /// Remove the default instrument. Notes still reach the note sink and the
+    /// channel instruments.
     pub fn clear_instrument(&mut self) {
         self.instrument = None;
     }
@@ -149,6 +196,7 @@ impl Engine {
             schedule,
             notes,
             note_sink,
+            channel_instruments,
             instrument,
             workers,
             ..
@@ -157,8 +205,13 @@ impl Engine {
         for event in note_events {
             if let Some(offset) = event.offset_in(context.start_sample, context.frames) {
                 note_sink.handle(&event.data, offset);
-                if let Some(instrument) = instrument.as_mut() {
-                    instrument.note(&event.data, offset);
+                let channel = event.data.track as usize;
+                let target = channel_instruments
+                    .get_mut(channel)
+                    .and_then(Option::as_mut)
+                    .or(instrument.as_mut());
+                if let Some(target) = target {
+                    target.note(&event.data, offset);
                 }
             }
         }
@@ -169,6 +222,9 @@ impl Engine {
             }
         }
         lanes.render(context, output, *workers)?;
+        for instrument in channel_instruments.iter_mut().flatten() {
+            instrument.render(output)?;
+        }
         if let Some(instrument) = instrument.as_mut() {
             instrument.render(output)?;
         }
@@ -211,6 +267,7 @@ mod tests {
     use crate::graph::{Constant, Inputs, Processor};
     use crate::notes::NoteEventKind;
     use crate::render::Lane;
+    use std::sync::{Arc, Mutex};
 
     struct Delayed;
 
@@ -339,6 +396,75 @@ mod tests {
             .render_block(&BlockContext::new(48_000, 4, 4))
             .unwrap();
         assert_eq!(second.channel(0), &[3.0; 4]);
+    }
+
+    struct Spy(Arc<Mutex<Vec<u8>>>);
+
+    impl Instrument for Spy {
+        fn note(&mut self, event: &NoteEvent, _offset: usize) {
+            self.0.lock().unwrap().push(event.key);
+        }
+
+        fn render(&mut self, _output: &mut AudioBlock) -> Result<(), EngineError> {
+            Ok(())
+        }
+    }
+
+    fn track_note(key: u8, track: u32) -> NoteEvent {
+        NoteEvent {
+            kind: NoteEventKind::On,
+            tick: 0,
+            track,
+            pattern: 1,
+            key,
+            velocity: 100,
+            pan: 0,
+            pitch: 0.0,
+            slide: false,
+            porta: false,
+            note_id: u64::from(key),
+        }
+    }
+
+    #[test]
+    fn channel_instrument_takes_only_its_track() {
+        let mut engine = engine(0.0, 1);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        engine
+            .set_channel_instrument(1, Spy(Arc::clone(&seen)))
+            .unwrap();
+        engine.set_sine_instrument(0.5);
+        engine.schedule_note(0, track_note(60, 0)).unwrap();
+        engine.schedule_note(0, track_note(64, 1)).unwrap();
+        engine.schedule_note(0, track_note(67, 2)).unwrap();
+
+        let mut block = AudioBlock::new(1, 4).unwrap();
+        engine.render_next(&mut block).unwrap();
+        assert_eq!(*seen.lock().unwrap(), [64]);
+        assert!(block.channel(0).iter().any(|sample| *sample != 0.0));
+    }
+
+    #[test]
+    fn channel_instrument_index_is_checked() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = engine(0.0, 1);
+        assert_eq!(
+            engine.set_channel_instrument(MAX_INSTRUMENT_CHANNELS, Spy(Arc::clone(&seen))),
+            Err(EngineError::InvalidInstrumentChannel(
+                MAX_INSTRUMENT_CHANNELS
+            ))
+        );
+        assert_eq!(
+            engine.clear_channel_instrument(MAX_INSTRUMENT_CHANNELS),
+            Err(EngineError::InvalidInstrumentChannel(
+                MAX_INSTRUMENT_CHANNELS
+            ))
+        );
+        assert!(!engine.has_channel_instrument(0));
+        engine.set_channel_instrument(0, Spy(seen)).unwrap();
+        assert!(engine.has_channel_instrument(0));
+        engine.clear_channel_instrument(0).unwrap();
+        assert!(!engine.has_channel_instrument(0));
     }
 
     #[test]

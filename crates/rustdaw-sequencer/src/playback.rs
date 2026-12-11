@@ -14,6 +14,11 @@
 //! Note-on and note-off have the same `note_id`, so a sink can pair them. The
 //! queue keeps the engine ordering rule: sample first, then insertion.
 //!
+//! The note keeps its clip track, and the engine sends a note to the
+//! instrument on that channel. `Engine::set_channel_instrument` therefore
+//! selects the sound of a pattern clip. A channel without an instrument uses
+//! the engine default instrument.
+//!
 //! The sample position is `round(ms * rate / 1000)`. The reference tempo map
 //! stores milliseconds per tick; its rounding at the device boundary is not
 //! recovered, so the rounding mode is candidate.
@@ -169,6 +174,9 @@ mod tests {
     use rustdaw_engine::graph::Constant;
     use rustdaw_engine::{
         AudioBlock, DeviceConfig, Lane, LaneSet, NoteEventKind as EngineNoteKind, NoteSink,
+    };
+    use rustdaw_instruments::{
+        DrumMachine, DrumPad, FmSynth, Sample, Sampler, SamplerLayer, SubSynth, SynthParams,
     };
     use std::sync::{Arc, Mutex};
 
@@ -439,6 +447,109 @@ mod tests {
             );
         }
         assert!(samples[24_000..].iter().all(|&sample| sample == 0.0));
+    }
+
+    fn silent_engine(frames: usize) -> Engine {
+        let mut lanes = LaneSet::new(1, frames).unwrap();
+        let mut lane = Lane::new("silent", 1, frames).unwrap();
+        lane.add(Constant::new(0.0)).unwrap();
+        lanes.add(lane).unwrap();
+        let config = DeviceConfig::new(48_000, 1, frames).unwrap();
+        Engine::new(config, lanes, 1).unwrap()
+    }
+
+    fn render_all(engine: &mut Engine, frames: usize, blocks: usize) -> Vec<f32> {
+        let mut block = AudioBlock::new(1, frames).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..blocks {
+            block.clear();
+            engine.render_next(&mut block).unwrap();
+            samples.extend_from_slice(block.channel(0));
+        }
+        samples
+    }
+
+    fn drum_machine() -> DrumMachine {
+        let mut machine = DrumMachine::new(48_000).unwrap();
+        let sample = machine
+            .add_sample(Sample::new(vec![1.0, 0.5, 0.25, 0.0], 48_000, 60).unwrap())
+            .unwrap();
+        for (pad_index, note) in [(0usize, 60u8), (1, 64), (2, 67)] {
+            let mut pad = DrumPad::new(note);
+            pad.sample = Some(sample);
+            machine.set_pad(pad_index, pad).unwrap();
+        }
+        machine
+    }
+
+    #[test]
+    fn one_pattern_clip_renders_through_the_chosen_channel_instrument() {
+        let (bank, arrangement) = clip_fixture();
+        let scheduler = PlaybackScheduler::new(48_000, TempoMap::new(120.0).unwrap()).unwrap();
+        let mut engine = silent_engine(512);
+        engine.set_channel_instrument(0, drum_machine()).unwrap();
+        assert_eq!(
+            scheduler
+                .schedule_into(&mut engine, &bank, &arrangement, BAR_TICKS)
+                .unwrap(),
+            3
+        );
+
+        let samples = render_all(&mut engine, 512, 47);
+        let level = 100.0 / 127.0;
+        assert!((samples[0] - level).abs() < 1e-6);
+        assert!((samples[1] - 0.5 * level).abs() < 1e-6);
+        assert!((samples[2] - 0.25 * level).abs() < 1e-6);
+        assert_eq!(samples[3], 0.0);
+        assert!(samples[4..6_000].iter().all(|sample| *sample == 0.0));
+        assert!((samples[6_000] - level).abs() < 1e-6);
+        assert!((samples[12_000] - level).abs() < 1e-6);
+        assert!(samples[24_000..].iter().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
+    fn every_built_in_instrument_renders_the_clip() {
+        for name in ["synth", "sampler", "drums", "fm"] {
+            let (bank, arrangement) = clip_fixture();
+            let scheduler = PlaybackScheduler::new(48_000, TempoMap::new(120.0).unwrap()).unwrap();
+            let mut engine = silent_engine(512);
+            match name {
+                "synth" => engine
+                    .set_channel_instrument(
+                        0,
+                        SubSynth::new(48_000, SynthParams::default()).unwrap(),
+                    )
+                    .unwrap(),
+                "sampler" => {
+                    let mut sampler = Sampler::new(48_000).unwrap();
+                    let data: Vec<f32> = (0..4_800)
+                        .map(|index| (index as f32 / 48.0).sin() * 0.5)
+                        .collect();
+                    let sample = sampler
+                        .add_sample(Sample::new(data, 48_000, 60).unwrap())
+                        .unwrap();
+                    sampler.add_layer(SamplerLayer::new(sample)).unwrap();
+                    engine.set_channel_instrument(0, sampler).unwrap();
+                }
+                "drums" => engine.set_channel_instrument(0, drum_machine()).unwrap(),
+                "fm" => engine
+                    .set_channel_instrument(0, FmSynth::new(48_000).unwrap())
+                    .unwrap(),
+                other => panic!("unexpected instrument {other}"),
+            }
+            assert_eq!(
+                scheduler
+                    .schedule_into(&mut engine, &bank, &arrangement, BAR_TICKS)
+                    .unwrap(),
+                3
+            );
+            let samples = render_all(&mut engine, 512, 47);
+            assert!(
+                samples[..24_000].iter().any(|sample| sample.abs() > 1e-4),
+                "{name} rendered silence for a pattern clip"
+            );
+            assert!(samples.iter().all(|sample| sample.is_finite()));
+        }
     }
 
     struct CollectNotes {

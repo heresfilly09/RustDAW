@@ -20,7 +20,7 @@ pub mod schedule;
 
 pub use buffer::{AudioBlock, BufferPool, RingBuffer};
 pub use device::{CpalDevice, DeviceConfig, StreamHandle};
-pub use engine::{Engine, EngineEvent};
+pub use engine::{Engine, EngineEvent, MAX_INSTRUMENT_CHANNELS};
 pub use graph::{AudioGraph, GraphBuilder, Inputs, Processor};
 pub use instrument::{Instrument, SineInstrument};
 pub use latency::{plan_latency, DelayLine, LatencyCompensator, LatencyPlan};
@@ -35,6 +35,8 @@ use core::fmt;
 pub enum EngineError {
     /// A block or pool has no channels.
     InvalidChannels(usize),
+    /// An instrument channel is outside `0..MAX_INSTRUMENT_CHANNELS`.
+    InvalidInstrumentChannel(usize),
     /// A block or pool has no frames.
     InvalidFrames(usize),
     /// Two blocks must have the same shape.
@@ -113,6 +115,9 @@ impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidChannels(value) => write!(f, "invalid channel count: {value}"),
+            Self::InvalidInstrumentChannel(channel) => {
+                write!(f, "invalid instrument channel {channel}")
+            }
             Self::InvalidFrames(value) => write!(f, "invalid frame count: {value}"),
             Self::ShapeMismatch {
                 expected_channels,

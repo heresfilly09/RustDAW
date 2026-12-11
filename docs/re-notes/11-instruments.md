@@ -498,6 +498,31 @@ The exact six-operator matrix and the saturation path are **open**. The
 | `TStepSeqForm` / `TSSGrid` / `TDrumStretcher` | `DrumMachine`, `DrumPad` |
 | `OP 1..6` / `MOD MATRIX` / carrier strings | `FmSynth`, `FmOperator`, `FmAlgorithm` |
 
+### Playback wiring
+
+`Engine::set_channel_instrument` is the Rust copy of the channel host. It
+holds one instrument per channel, up to 64 channels. A scheduled note goes to
+the instrument on its `track` channel. A channel with no instrument uses the
+default instrument (`set_sine_instrument` or `set_instrument`), so an
+unassigned note still sounds. The engine renders the channel instruments in
+channel order after the lanes, then the default instrument. The render path
+adds no allocation.
+
+The routing detail is **candidate**: `TChanPlugin` and `TChannel` confirm that
+a generator is a channel plugin, but the reference mapping from a playlist
+track to a channel index is not read. The Rust model uses the track index as
+the channel index.
+
+`crates/rustdaw-sequencer/src/playback.rs` renders one pattern clip through
+this path. `one_pattern_clip_renders_through_the_chosen_channel_instrument`
+checks the drum samples frame by frame, and
+`every_built_in_instrument_renders_the_clip` checks that the synth, sampler,
+drum machine and FM synth each produce audio for the same clip.
+`cargo run -p rustdaw-app -- --instrument drums` plays a four-bar demo clip
+through a chosen instrument on the default device; `--list` names the
+choices, and `--seconds` sets the play time. A bad `--seconds` value exits
+with an error.
+
 ## 7. Open questions
 
 1. The `TTS404` field offsets and the 256-byte record map.
@@ -527,5 +552,7 @@ forms:     TMEnvEditor fields at 0x500..0x760
 strings:   control blocks 0xB55E00..0xB56800, 0x84D800..0x84F400,
            0x86CC00..0x86D400, 0x106EF00..0x1078000
 tests:     cargo test -p rustdaw-instruments
+routing:   cargo test -p rustdaw-engine -p rustdaw-sequencer
+demo:      cargo run -p rustdaw-app -- --instrument drums
 lint:      cargo clippy -p rustdaw-instruments --all-targets -- -D warnings
 ```

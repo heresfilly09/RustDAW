@@ -1,1 +1,311 @@
-fn main() { println!("RustDAW v0.1.0"); }
+//! RustDAW demo runner.
+//!
+//! Plays one four-bar pattern clip on the default output device. The chosen
+//! instrument is installed on channel 0, and the clip sits on track 0, so its
+//! notes reach that instrument through the sequencer and engine playback path.
+//! `--instrument` picks the sound, `--seconds` sets the play time, and
+//! `--list` names the choices.
+
+use core::f32::consts::TAU;
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use rustdaw_engine::graph::Constant;
+use rustdaw_engine::{CpalDevice, Engine, Lane, LaneSet, SineInstrument};
+use rustdaw_instruments::{
+    Adsr, DrumMachine, DrumPad, FmSynth, Sample, Sampler, SamplerLayer, SubSynth, SynthParams,
+    Waveform,
+};
+use rustdaw_sequencer::note::Note;
+use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
+use rustdaw_sequencer::playback::PlaybackScheduler;
+use rustdaw_sequencer::tempo::TempoMap;
+use rustdaw_sequencer::BAR_TICKS;
+
+/// Instruments that the demo can install on channel 0.
+const INSTRUMENTS: [&str; 5] = ["sine", "synth", "sampler", "drums", "fm"];
+
+/// Play time when `--seconds` is absent.
+const DEFAULT_SECONDS: f32 = 8.0;
+
+/// Longest play time that `--seconds` accepts.
+const MAX_SECONDS: f32 = 3_600.0;
+
+const USAGE: &str = "use --instrument <name>, --seconds <number> or --list";
+
+/// What the demo does for this run.
+#[derive(Debug)]
+enum Command {
+    /// Print the instrument names.
+    List,
+    /// Play the demo clip.
+    Play(Options),
+}
+
+/// Playback choices from the command line.
+#[derive(Debug)]
+struct Options {
+    instrument: String,
+    seconds: f32,
+}
+
+fn main() -> Result<()> {
+    match parse_args(std::env::args().skip(1))? {
+        Command::List => {
+            println!("instruments: {}", INSTRUMENTS.join(", "));
+            Ok(())
+        }
+        Command::Play(options) => play(options),
+    }
+}
+
+/// Read the arguments. A bad value is an error, never a panic.
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
+    let mut instrument = String::from("synth");
+    let mut seconds = DEFAULT_SECONDS;
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--instrument" => {
+                instrument = args.next().context("--instrument needs a name")?;
+                if !INSTRUMENTS.contains(&instrument.as_str()) {
+                    bail!(
+                        "unknown instrument {instrument}; choose one of {}",
+                        INSTRUMENTS.join(", ")
+                    );
+                }
+            }
+            "--seconds" => {
+                let value = args.next().context("--seconds needs a number")?;
+                let parsed: f32 = value
+                    .parse()
+                    .with_context(|| format!("--seconds needs a number, got {value}"))?;
+                if !(0.0..=MAX_SECONDS).contains(&parsed) {
+                    bail!("--seconds must be between 0 and {MAX_SECONDS}, got {value}");
+                }
+                seconds = parsed;
+            }
+            "--list" => return Ok(Command::List),
+            other => bail!("unknown argument {other}; {USAGE}"),
+        }
+    }
+    Ok(Command::Play(Options {
+        instrument,
+        seconds,
+    }))
+}
+
+fn play(options: Options) -> Result<()> {
+    let name = options.instrument;
+    let config = CpalDevice::default_config()?;
+    let mut lanes = LaneSet::new(config.channels, config.block_frames)?;
+    let mut lane = Lane::new("silent", config.channels, config.block_frames)?;
+    lane.add(Constant::new(0.0))?;
+    lanes.add(lane)?;
+    let mut engine = Engine::new(config, lanes, 1)?;
+
+    install(&mut engine, &name, config.sample_rate)?;
+    let (bank, arrangement) = song()?;
+    let scheduler = PlaybackScheduler::new(config.sample_rate, TempoMap::new(120.0)?)?;
+    let notes = scheduler.schedule_into(&mut engine, &bank, &arrangement, 4 * BAR_TICKS)?;
+
+    println!("playing {notes} notes on channel 0 through the {name} instrument");
+    let stream = engine.open_device()?;
+    std::thread::sleep(Duration::from_secs_f32(options.seconds));
+    drop(stream);
+    Ok(())
+}
+
+fn install(engine: &mut Engine, name: &str, rate: u32) -> Result<()> {
+    match name {
+        "sine" => {
+            let mut instrument = SineInstrument::new(rate)?;
+            instrument.set_gain(0.25);
+            engine.set_channel_instrument(0, instrument)?;
+        }
+        "synth" => engine.set_channel_instrument(0, synth(rate)?)?,
+        "sampler" => engine.set_channel_instrument(0, sampler(rate)?)?,
+        "drums" => engine.set_channel_instrument(0, drums(rate)?)?,
+        "fm" => engine.set_channel_instrument(0, fm(rate)?)?,
+        other => bail!("unknown instrument {other}"),
+    }
+    Ok(())
+}
+
+/// One 4/4 bar of an arpeggio with a bass note.
+fn song() -> Result<(PatternBank, Arrangement)> {
+    let mut bank = PatternBank::new();
+    let id = bank.create("demo", 1)?;
+    let pattern: &mut Pattern = bank.get_mut(id).context("pattern was just created")?;
+    for (key, tick) in [
+        (60u8, 0i64),
+        (64, 12),
+        (67, 24),
+        (72, 36),
+        (67, 48),
+        (64, 60),
+        (55, 72),
+        (48, 84),
+    ] {
+        pattern.notes.add(Note::new(key, tick, 12)?)?;
+    }
+    let mut arrangement = Arrangement::new(1)?;
+    for bar in 0..4 {
+        arrangement.add_clip(Clip::new(id, 0, bar * BAR_TICKS, BAR_TICKS, 0)?)?;
+    }
+    Ok((bank, arrangement))
+}
+
+fn synth(rate: u32) -> Result<SubSynth> {
+    let params = SynthParams {
+        osc1_wave: Waveform::Saw,
+        osc2_wave: Waveform::Square,
+        osc_mix: 0.35,
+        cutoff_hz: 1_600.0,
+        resonance: 0.35,
+        filter_env: 0.6,
+        amp: Adsr {
+            attack: 0.01,
+            decay: 0.15,
+            sustain: 0.6,
+            release: 0.2,
+        },
+        gain: 0.3,
+        ..Default::default()
+    };
+    params.validate()?;
+    Ok(SubSynth::new(rate, params)?)
+}
+
+fn sampler(rate: u32) -> Result<Sampler> {
+    let frames = rate as usize / 2;
+    let data = (0..frames)
+        .map(|index| {
+            let time = index as f32 / rate as f32;
+            (TAU * 220.0 * time).sin() * (-6.0 * time).exp() * 0.8
+        })
+        .collect();
+    let mut sampler = Sampler::new(rate)?;
+    let sample = sampler.add_sample(Sample::new(data, rate, 60)?)?;
+    sampler.add_layer(SamplerLayer::new(sample))?;
+    sampler.set_gain(0.8)?;
+    Ok(sampler)
+}
+
+fn drums(rate: u32) -> Result<DrumMachine> {
+    let mut machine = DrumMachine::new(rate)?;
+    let kick = machine.add_sample(Sample::new(kick_sample(rate), rate, 60)?)?;
+    let snare = machine.add_sample(Sample::new(snare_sample(rate), rate, 60)?)?;
+    let hat = machine.add_sample(Sample::new(hat_sample(rate), rate, 60)?)?;
+    for (pad_index, (note, sample)) in [(60u8, kick), (64, snare), (67, hat), (72, kick)]
+        .iter()
+        .enumerate()
+    {
+        let mut pad = DrumPad::new(*note);
+        pad.sample = Some(*sample);
+        machine.set_pad(pad_index, pad)?;
+    }
+    machine.set_gain(0.8)?;
+    Ok(machine)
+}
+
+fn fm(rate: u32) -> Result<FmSynth> {
+    Ok(FmSynth::new(rate)?)
+}
+
+/// A pitch-swept sine kick.
+fn kick_sample(rate: u32) -> Vec<f32> {
+    let frames = rate as usize / 4;
+    (0..frames)
+        .map(|index| {
+            let time = index as f32 / rate as f32;
+            let frequency = 120.0 * (-30.0 * time).exp() + 45.0;
+            (TAU * frequency * time).sin() * (-18.0 * time).exp()
+        })
+        .collect()
+}
+
+/// Noise plus a short low tone.
+fn snare_sample(rate: u32) -> Vec<f32> {
+    let frames = rate as usize / 4;
+    let mut state = 0x1234_5678_u32;
+    (0..frames)
+        .map(|index| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (state >> 8) as f32 / 16_777_216.0 - 1.0;
+            let time = index as f32 / rate as f32;
+            (noise * 0.6 + (TAU * 180.0 * time).sin() * 0.4) * (-14.0 * time).exp()
+        })
+        .collect()
+}
+
+/// Bright short noise.
+fn hat_sample(rate: u32) -> Vec<f32> {
+    let frames = rate as usize / 8;
+    let mut state = 0x9E37_79B9_u32;
+    (0..frames)
+        .map(|index| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (state >> 8) as f32 / 16_777_216.0 - 1.0;
+            let time = index as f32 / rate as f32;
+            noise * (-60.0 * time).exp() * 0.5
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Command> {
+        parse_args(args.iter().map(|arg| (*arg).to_string()))
+    }
+
+    fn options(args: &[&str]) -> Options {
+        match parse(args).unwrap() {
+            Command::Play(options) => options,
+            Command::List => panic!("expected a play command"),
+        }
+    }
+
+    #[test]
+    fn the_defaults_play_the_synth_for_eight_seconds() {
+        let options = options(&[]);
+        assert_eq!(options.instrument, "synth");
+        assert_eq!(options.seconds, DEFAULT_SECONDS);
+    }
+
+    #[test]
+    fn a_finite_seconds_value_is_accepted() {
+        assert_eq!(options(&["--seconds", "2.5"]).seconds, 2.5);
+        assert_eq!(options(&["--seconds", "0"]).seconds, 0.0);
+    }
+
+    #[test]
+    fn a_bad_seconds_value_is_an_error() {
+        for value in ["-1", "nan", "inf", "-inf", "4000", "fast", "", "1e10"] {
+            let error = match parse(&["--seconds", value]) {
+                Ok(command) => panic!("--seconds {value} was accepted: {command:?}"),
+                Err(error) => error,
+            };
+            assert!(
+                error.to_string().contains("--seconds"),
+                "--seconds {value} gave: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_seconds_value_is_an_error() {
+        let error = parse(&["--seconds"]).unwrap_err();
+        assert!(error.to_string().contains("--seconds"));
+    }
+
+    #[test]
+    fn list_names_the_instruments_and_bad_names_are_errors() {
+        assert!(matches!(parse(&["--list"]), Ok(Command::List)));
+        assert!(parse(&["--instrument", "bogus"]).is_err());
+        assert!(parse(&["--wat"]).is_err());
+        assert_eq!(options(&["--instrument", "drums"]).instrument, "drums");
+    }
+}

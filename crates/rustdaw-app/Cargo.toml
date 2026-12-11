@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 rustdaw-engine = { path = "../rustdaw-engine" }
+rustdaw-instruments = { path = "../rustdaw-instruments" }
 rustdaw-mixer = { path = "../rustdaw-mixer" }
 rustdaw-sequencer = { path = "../rustdaw-sequencer" }
 rustdaw-plugins = { path = "../rustdaw-plugins" }

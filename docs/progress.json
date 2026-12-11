@@ -249,6 +249,11 @@
         {
           "name": "Sine instrument",
           "status": "done"
+        },
+        {
+          "name": "Instrument channel routing",
+          "status": "done",
+          "progress": "4 instruments"
         }
       ]
     },
