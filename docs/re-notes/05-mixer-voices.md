@@ -1,6 +1,6 @@
 # Mixer voices — class inventory, slots and field map
 
-Scope: `Mixer.Voices`. This note covers the five classes, all 17 slot
+Scope: `Mixer.Voices`. This note covers the six classes, all 17 slot
 addresses, the base slot bodies 4-16, the Hybrid/GenPlug constructors, the
 fields those bodies touch, the slot 15 writer and `TResampler` class of
 `+0x2E8`, the first proven
@@ -14,8 +14,8 @@ review map is in `code-review-graph.md`.
 
 ## 1. Classes
 
-All five classes are in unit `Mixer.Voices`. They share a 17-slot virtual
-table; four derive from `TMixVoice`.
+All six classes are in unit `Mixer.Voices`. They share a 17-slot virtual
+table; five derive from `TMixVoice`.
 
 | Class | Class ref | Size | Parent | Slots |
 |-------|-----------|------|--------|-------|
@@ -24,6 +24,7 @@ table; four derive from `TMixVoice`.
 | `TMixVoiceGenPlug` | 0x921140 | 688 | `TMixVoice` | 17 |
 | `TMixVoiceAudioClip` | 0x921498 | 960 | `TMixVoice` | 17 |
 | `TMixVoiceAutomationClip` | 0x920F88 | 920 | `TMixVoice` | 17 |
+| `TMixVoice404` | 0x9212F0 | 688 | `TMixVoice` | 17 |
 
 The class map gives 0 published properties for each class, so the field names
 are not available from RTTI. The sizes are the Delphi instance sizes.
@@ -50,8 +51,12 @@ are not available from RTTI. The sizes are the Delphi instance sizes.
 | 15 | 0x9245E0 | 0x928700 | 0x9245E0 | 0x928C00 | 0x9245E0 |
 | 16 | 0x92BD40 | 0x92BD40 | 0x92BD40 | 0x92BD60 | 0x92BD40 |
 
+`TMixVoice404` uses base slots 1-16 and overrides slot 0 at `0x9286C0`; its full
+row is in `dumps/rtti-classes.txt`. The Rust `VoiceKind` still models the five
+original classes, so the 404 record is RE evidence, not a Rust variant.
+
 Shared entries are real evidence of the inheritance, but no slot is shared by
-all five classes. Slot 2 is shared by four; AutomationClip overrides it at
+all six classes. Slot 2 is shared by four; AutomationClip overrides it at
 0x9250D0. Slot 16 is shared by four; AudioClip overrides it at 0x92BD60. Slots
 0, 1, 3-16 have at least one override. The base class does
 not define a pure-virtual table; most base slots are defaults.
@@ -1337,7 +1342,7 @@ sample dispatch, vtable `+0x18` after 0x27EB90 returns.
 
 Proven:
 
-- The five classes, their units, sizes, parent links and class refs.
+- The six classes, their units, sizes, parent links and class refs.
 - The 17-slot table and every slot address in the matrix.
 - Base slots 4-16: six empty, two 0.0 returns, two 0 returns, one 13-field
   clear, one mode return, one setup/cleanup path.

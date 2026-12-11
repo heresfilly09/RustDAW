@@ -64,7 +64,7 @@ The host calls `CreateEngineInstance(0xC0, 0xEDE95A, host, &instance)` and then
 | `dumps/w-slots-full.disasm.txt` | recursive bodies for W slots 1, 2, 5, 15, 18 |
 | `dumps/w-slots-unresolved.disasm.txt` | recursive bodies for W slots 4, 6, 7, 8, 14, 16, 17 |
 | `dumps/lifetime-trace-frida.jsonl` | runtime trace: create, A slot 0, process exit |
-| `dumps/mixvoice-classes.txt` | five `Mixer.Voices` class records and slot lists |
+| `dumps/mixvoice-classes.txt` | the original five `Mixer.Voices` class records and slot lists; `dumps/rtti-classes.txt` adds `TMixVoice404` |
 | `dumps/mixvoice-bodies.disasm.txt` | base slots 0-3 and two subclass slot-0 bodies |
 | `dumps/mixvoice-base-and-init.disasm.txt` | base slots 4-16, Hybrid/GenPlug slot 0 and helpers |
 | `dumps/mixvoice-2e8-writer.disasm.txt` | slot 15 `+0x2E8` writers, 0x10320/0xF960/0xFB40 allocator, 0x27D070 initializer, wrappers; class identity in `mixvoice-resampler-class.txt` |

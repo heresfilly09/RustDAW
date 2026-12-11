@@ -217,7 +217,7 @@ flowchart LR
 | Create returns after the window closes | confirmed, one run | `dumps/lifetime-trace-frida.jsonl` |
 | A/W 20-slot split; slot 0 teardown | confirmed | `04-engine-instance.md` |
 | W slots 1-19 API names | open | five slots 6, 7, 14, 16, 17 are unprovable |
-| Five voice classes and 17-slot tables | confirmed | `05-mixer-voices.md`, `dumps/mixvoice-classes.txt` |
+| Six voice classes and 17-slot tables | confirmed | `05-mixer-voices.md`, `dumps/rtti-classes.txt` |
 | Base slots 4-16 | confirmed | `dumps/mixvoice-base-and-init.disasm.txt` |
 | Hybrid/GenPlug constructor order | confirmed | same dump |
 | `0x927100` bind/register | candidate | call order and `+0x14` success test |
@@ -252,19 +252,19 @@ flowchart LR
 | AudioClip source identity | confirmed (runtime) | 0x92908C reads `[self+0x0C]`; trace: it equals the 0x290030 sample object and the 0x27DDA0 source argument, with +0x4C/+0x4D set by 0x2903C0. 0x87CAA0 had no hits on this path |
 | Audio sample copy path | confirmed | Range clamp, out-of-range zero pad and two passes. Pass 2 is 0x27E10F/0x27E318/0x27E51D: source `edx+1..edx+mode` to `+0x110+1..+0x110+mode`. The `+0x70` catch-up is a loop wrap, not a step. A non-looping source stops at 0x27F4B6 or cuts at 0x27F4C7 and clamps at 0x27F743. The 2-channel format-1 render ran 0x27E3F0 (4.8.2). `05-mixer-voices.md` 4.9, `dumps/mixvoice-render-samples.disasm.txt`, `dumps/mixvoice-copy-window.disasm.txt` |
 | Borer workspace MCP | server verified; client reload pending | `.agents/mcp.json` alias `borer-workspace`; direct initialize/load_binary/binary_info |
-| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record, the `TChanWAVSample` send-envelope decode, the typed voice state and the buffer geometry | `crates/rustdaw-mixer`: 114 tests |
+| Rust mixer model | layout, records, copy selection, the format-1 copy trace, callback selection, the bucket-3 table contract, the two-pass staging fill, the loop wrap, the cached range, the tail branch, the `TResampler` class record, the `TChanWAVSample` send-envelope decode, the typed voice state and the buffer geometry | `crates/rustdaw-mixer`: 116 tests |
 | Rust channel strip | inserts, balance pan, fader, mute/solo gating, checked ranges | `channel.rs`; tests include a lane render |
 | Rust sends and returns | five slots, pre/post fader, aux gain and mute | `sends.rs`; tests include the five-send limit |
 | Rust routing matrix | explicit input-to-output connections, signed gain, sum at output | `matrix.rs`; tests cover split, sum and disconnect |
 | Rust master and meters | sum, output gain, limiter; peak, RMS, peak hold, K-weighted LUFS | `master.rs`, `meter.rs`; limiter latency 96 samples |
 | Code attribution | 51,931 slot pointers -> 9,981 targets, all exact function starts; 2,757 shared | `tools/attribute.py`, `dumps/code-attribution.txt`, `code-attribution.md` |
 | Subsystem notes | 20/20 covered | `00-triage.md` section 6.1 |
-| Rust crates | 10 crates with code; `rustdaw-ui` is the only empty crate | `crates/*/src/lib.rs` |
+| Rust crates | 10 crates with code; `rustdaw-dsp` and `rustdaw-ui` are empty scaffolds | `crates/*/src/lib.rs` |
 
 ## 5. Next review queue
 
 1. Name the target bus or parameter of each of the five `TChanWAVSample` send-level envelopes. The record shape and record 1 state are resolved; the `+0x490` tail is an alignment-padding candidate. No target names were found in the image.
-2. Read `TMixVoice404` (class ref `0x9212F0`, 688 bytes, 17 slots). It is a sixth `Mixer.Voices` class, outside the five-class slot map.
+2. Read the role of `TMixVoice404` (class ref `0x9212F0`, 688 bytes, 17 slots). Its class record and slot map are known; no caller names it yet.
 3. Decode the PDC delay storage and the latency-compensation chain walk. The string evidence is complete; no delay field is read.
 4. Leave W slots 6, 7, 14, 16 and 17 alone unless a subsystem needs them.
 5. The UI remains out of scope. The scope/editor DSP and the form layout are not read.

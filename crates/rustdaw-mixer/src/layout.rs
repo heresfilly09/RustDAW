@@ -4,8 +4,10 @@
 //! `reference-engine.dll` RTTI and VMT dumps. The RVAs below are image-relative,
 //! like the reference dumps. They are identifiers, not callable addresses.
 //!
-//! The five classes share a 17-entry virtual table. A class value is only a
-//! selector for the reference layout; it is not a Rust trait object.
+//! The five Rust variants share a 17-entry virtual table. A sixth RTTI class,
+//! `TMixVoice404`, is documented in `05-mixer-voices.md` but is not modelled
+//! because no voice role is read. A class value is only a selector for the
+//! reference layout; it is not a Rust trait object.
 
 use core::fmt;
 

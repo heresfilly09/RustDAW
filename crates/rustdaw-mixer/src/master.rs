@@ -10,7 +10,7 @@
 //! then runs the limiter when it is enabled. The master owns one fixed block
 //! and one limiter delay line set, so the render path does not allocate.
 
-use rustdaw_effects::Limiter;
+use rustdaw_effects::{Limiter, MAX_CHANNELS};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, EngineError};
 
@@ -32,6 +32,8 @@ pub enum MasterError {
         /// Actual frames.
         actual_frames: usize,
     },
+    /// The master has more channels than the limiter processes.
+    TooManyChannels(usize),
     /// The limiter could not be built for this sample rate.
     Limiter(String),
     /// A block operation failed.
@@ -52,6 +54,9 @@ impl core::fmt::Display for MasterError {
                 f,
                 "master shape {actual_channels}x{actual_frames} does not match {expected_channels}x{expected_frames}"
             ),
+            Self::TooManyChannels(channels) => {
+                write!(f, "master has {channels} channels; the limiter handles {MAX_CHANNELS}")
+            }
             Self::Limiter(error) => write!(f, "master limiter error: {error}"),
             Self::Block(error) => write!(f, "master block error: {error}"),
         }
@@ -79,6 +84,9 @@ pub struct MasterBus {
 impl MasterBus {
     /// Build a master bus with unity output gain and the limiter enabled.
     pub fn new(sample_rate: u32, channels: usize, frames: usize) -> Result<Self, MasterError> {
+        if channels == 0 || channels > MAX_CHANNELS {
+            return Err(MasterError::TooManyChannels(channels));
+        }
         let limiter =
             Limiter::new(sample_rate).map_err(|error| MasterError::Limiter(error.to_string()))?;
         Ok(Self {
@@ -335,5 +343,10 @@ mod tests {
         assert_eq!(output.channel(0)[0], 7.0);
         assert!(master.set_gain(-1.0).is_err());
         assert!(master.set_gain(f32::NAN).is_err());
+        assert_eq!(
+            MasterBus::new(RATE, MAX_CHANNELS + 1, FRAMES).err(),
+            Some(MasterError::TooManyChannels(MAX_CHANNELS + 1))
+        );
+        assert!(MasterBus::new(RATE, 0, FRAMES).is_err());
     }
 }

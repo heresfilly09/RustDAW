@@ -191,10 +191,11 @@ impl SendBank {
             });
         }
         for send in self.iter() {
-            let bus = buses
-                .get_mut(send.bus)
-                .ok_or(SendError::MissingBus(send.bus))?;
+            let bus = buses.get(send.bus).ok_or(SendError::MissingBus(send.bus))?;
             bus.check_shape(channels, frames)?;
+        }
+        for send in self.iter() {
+            let bus = &mut buses[send.bus];
             let source = if send.pre_fader {
                 pre_fader
             } else {
@@ -393,5 +394,24 @@ mod tests {
             bank.route(&wrong, &wrong, &mut buses),
             Err(SendError::Shape { .. })
         ));
+    }
+
+    #[test]
+    fn a_late_bad_target_leaves_earlier_buses_untouched() {
+        let pre = block(1.0);
+        let mut bank = SendBank::new();
+        bank.add(Send::new(0, 0.5, true).unwrap()).unwrap();
+        bank.add(Send::new(2, 0.5, true).unwrap()).unwrap();
+        let mut buses = [
+            AuxBus::new("first", 2, FRAMES).unwrap(),
+            AuxBus::new("second", 2, FRAMES).unwrap(),
+        ];
+        assert_eq!(
+            bank.route(&pre, &pre, &mut buses),
+            Err(SendError::MissingBus(2))
+        );
+        let mut out = AudioBlock::new(2, FRAMES).unwrap();
+        buses[0].render(&mut out).unwrap();
+        assert_eq!(out, AudioBlock::new(2, FRAMES).unwrap());
     }
 }

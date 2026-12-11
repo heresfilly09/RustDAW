@@ -48,10 +48,9 @@ second measurement mode. The meter update path and the gating window are not
 read.
 
 `TMixVoice404` (class ref `0x9212F0`, 688 bytes, 17 slots, parent `TMixVoice`)
-also appears in `Mixer.Voices`; it is a sixth voice class. Its class record and
-slot array are read, but its role is not. The five-class inventory in `05`
-predates this record and should be read as five documented voices plus this
-extra class.
+is the sixth `Mixer.Voices` class. Its class record and slot array are read,
+but its role is not. `05` now lists it; the Rust `VoiceKind` still models the
+five original variants, so this is RE evidence, not a Rust variant.
 
 ## 3. Limits
 

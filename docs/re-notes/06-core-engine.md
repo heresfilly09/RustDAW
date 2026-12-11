@@ -61,7 +61,7 @@ and thread entry points are confirmed.
 ## 2. Real-time audio graph
 
 The reference graph is the mixer voice table, not a separate graph class. The
-five voice classes and the 17-slot table are in `05-mixer-voices.md`. The
+six voice classes and the 17-slot tables are in `05-mixer-voices.md`. The
 Hybrid slot 0 copies five send-envelope records, sets the selected entry and
 configures the resampler. The AudioClip slot 13 passes the `+0x2E8` buffer to
 0x27EB90, which dispatches to the sample-copy body.

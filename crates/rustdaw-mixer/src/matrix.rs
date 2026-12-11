@@ -196,6 +196,9 @@ impl RoutingMatrix {
     }
 
     /// Remove one connection.
+    ///
+    /// Indices are positional: every later connection moves down one slot.
+    /// Re-read [`Self::connections`] before using an index stored earlier.
     pub fn disconnect(&mut self, index: usize) -> Option<Connection> {
         if index < self.connections.len() {
             Some(self.connections.remove(index))
