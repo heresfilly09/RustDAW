@@ -313,7 +313,7 @@ mod tests {
         let mut meter = Meter::new(RATE, 1).unwrap();
         let reading = meter.measure(&tone(1.0, 1)).unwrap();
         assert!((reading.peak[0] - 1.0).abs() < 1e-4);
-        assert!((reading.rms[0] - 0.7071).abs() < 1e-3);
+        assert!((reading.rms[0] - core::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3);
         assert_eq!(reading.peak[1], 0.0);
     }
 
