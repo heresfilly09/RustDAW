@@ -173,7 +173,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Real VST3 module | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Minimal real VST3 `.dll` exports `GetPluginFactory`; `real_vst3` loads it with `libloading`, processes planar stereo, and `plugin_output` plays it through CPAL |
 | MIDI device input | ![In Progress](https://img.shields.io/badge/-In%20Progress-yellow) | | `midir` port list and callback feed parsed notes into `PlaybackSession`; app `--midi` opens a port. No Windows MIDI port on this machine, so hardware verification is [#4](https://github.com/heresfilly09/RustDAW/issues/4) |
 | Take WAV writer | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `Take::write_wav` writes 16/24/32-bit and float files through `hound`; a recorded 440 Hz sine is written and decoded back in the test |
-| Project bincode save/load | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Project bincode save/load | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `Project::to_binary`/`from_binary` round-trip the document plus mixer strips, master/limiter settings and plugin references with state; a file save/load test checks the full document |
 | Full pipeline integration | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 
 ### UI

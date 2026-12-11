@@ -293,6 +293,91 @@ impl From<&Metronome> for MetronomeData {
     }
 }
 
+/// Mixer settings for one track.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MixerChannelData {
+    /// Track id this strip feeds.
+    pub track: u32,
+    /// Fader gain in dB, -96..=12.
+    pub gain_db: f32,
+    /// Pan, -64..=64.
+    pub pan: i8,
+    /// Mute flag.
+    pub mute: bool,
+    /// Solo flag.
+    pub solo: bool,
+    /// Five send levels, 0.0..=1.0.
+    pub sends: [f32; 5],
+}
+
+impl Default for MixerChannelData {
+    fn default() -> Self {
+        Self {
+            track: 1,
+            gain_db: 0.0,
+            pan: 0,
+            mute: false,
+            solo: false,
+            sends: [0.0; 5],
+        }
+    }
+}
+
+/// Master-bus settings.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MasterData {
+    /// Output gain in dB, -96..=12.
+    pub gain_db: f32,
+    /// True when the limiter is in the path.
+    pub limiter_enabled: bool,
+    /// Limiter ceiling in dB, -30..=0.
+    pub limiter_ceiling_db: f32,
+}
+
+impl Default for MasterData {
+    fn default() -> Self {
+        Self {
+            gain_db: 0.0,
+            limiter_enabled: true,
+            limiter_ceiling_db: -0.2,
+        }
+    }
+}
+
+/// The mixer part of a project file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MixerData {
+    /// One strip per saved track.
+    pub channels: Vec<MixerChannelData>,
+    /// Master bus settings.
+    pub master: MasterData,
+}
+
+/// One hosted plugin reference in the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginReferenceData {
+    /// Stable instance id, at least 1.
+    pub id: u64,
+    /// Display name.
+    pub name: String,
+    /// Module format: `vst3`, `vst2`, `clap` or `generic`.
+    pub kind: String,
+    /// Module or bundle path.
+    pub path: String,
+    /// Track that owns the insert, when it is inserted.
+    #[serde(default)]
+    pub track: Option<u32>,
+    /// Insert slot 0..=7, when it is inserted.
+    #[serde(default)]
+    pub insert: Option<u8>,
+    /// Saved plugin chunk.
+    #[serde(default)]
+    pub state: Vec<u8>,
+}
+
 /// One complete project file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectDocument {
@@ -329,6 +414,12 @@ pub struct ProjectDocument {
     /// Time regions.
     #[serde(default)]
     pub regions: Vec<RegionData>,
+    /// Mixer strips and master settings.
+    #[serde(default)]
+    pub mixer: MixerData,
+    /// Hosted plugin references and their saved state.
+    #[serde(default)]
+    pub plugins: Vec<PluginReferenceData>,
 }
 
 /// A live project: the musical model plus its save format.
@@ -346,6 +437,8 @@ pub struct Project {
     arrangement: Arrangement,
     markers: Vec<Marker>,
     regions: Vec<Region>,
+    mixer: MixerData,
+    plugins: Vec<PluginReferenceData>,
 }
 
 impl Project {
@@ -359,6 +452,10 @@ impl Project {
             .map_err(|error| invalid(error.to_string()))?;
         let tracks = vec![ProjectTrack::new(1, "Track 1")];
         let arrangement = Arrangement::new(1).map_err(|error| invalid(error.to_string()))?;
+        let mixer = MixerData {
+            channels: vec![MixerChannelData::default()],
+            master: MasterData::default(),
+        };
         Ok(Self {
             name,
             sample_rate: 48_000,
@@ -372,6 +469,8 @@ impl Project {
             arrangement,
             markers: Vec::new(),
             regions: Vec::new(),
+            mixer,
+            plugins: Vec::new(),
         })
     }
 
@@ -534,6 +633,66 @@ impl Project {
         self.regions.push(region);
     }
 
+    /// Mixer strips and master settings.
+    pub const fn mixer(&self) -> &MixerData {
+        &self.mixer
+    }
+
+    /// Mixer strips and master settings, for editing.
+    pub fn mixer_mut(&mut self) -> &mut MixerData {
+        &mut self.mixer
+    }
+
+    /// Plugin references.
+    pub fn plugins(&self) -> &[PluginReferenceData] {
+        &self.plugins
+    }
+
+    /// Add one plugin reference. The whole project state is checked first, so
+    /// an invalid reference is not left behind.
+    pub fn add_plugin(&mut self, plugin: PluginReferenceData) -> Result<(), ProjectError> {
+        self.plugins.push(plugin);
+        if let Err(error) = self.validate() {
+            self.plugins.pop();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Serialize the full project document to bincode.
+    pub fn to_binary(&self) -> Result<Vec<u8>, ProjectError> {
+        let document = self.document()?;
+        bincode::serde::encode_to_vec(&document, bincode::config::standard())
+            .map_err(|error| ProjectError::InvalidProject(format!("bincode encode: {error}")))
+    }
+
+    /// Load the full project document from bincode.
+    pub fn from_binary(bytes: &[u8]) -> Result<Self, ProjectError> {
+        let (document, read): (ProjectDocument, usize) =
+            bincode::serde::decode_from_slice(bytes, bincode::config::standard()).map_err(
+                |error| ProjectError::InvalidProject(format!("bincode decode: {error}")),
+            )?;
+        if read != bytes.len() {
+            return Err(invalid(format!(
+                "bincode left {} trailing byte(s)",
+                bytes.len() - read
+            )));
+        }
+        Self::from_document(document)
+    }
+
+    /// Save the full project as bincode.
+    pub fn save_binary(&self, path: impl AsRef<std::path::Path>) -> Result<(), ProjectError> {
+        let bytes = self.to_binary()?;
+        std::fs::write(path, bytes).map_err(|error| ProjectError::Io(error.to_string()))
+    }
+
+    /// Load a full project from a bincode file.
+    pub fn load_binary(path: impl AsRef<std::path::Path>) -> Result<Self, ProjectError> {
+        let bytes = std::fs::read(path).map_err(|error| ProjectError::Io(error.to_string()))?;
+        Self::from_binary(&bytes)
+    }
+
     /// Build a transport that carries this project's tempo, signatures, loop,
     /// metronome and playhead.
     pub fn transport(&self) -> Result<Transport, ProjectError> {
@@ -665,6 +824,8 @@ impl Project {
                     color: region.color,
                 })
                 .collect(),
+            mixer: self.mixer.clone(),
+            plugins: self.plugins.clone(),
         })
     }
 
@@ -813,6 +974,8 @@ impl Project {
         if document.position_tick < 0 {
             return Err(invalid("position is negative"));
         }
+        validate_mixer(&document.mixer, &document.tracks)?;
+        validate_plugins(&document.plugins, &document.tracks)?;
         Ok(Self {
             name: document.name,
             sample_rate: document.sample_rate,
@@ -826,6 +989,8 @@ impl Project {
             arrangement,
             markers,
             regions,
+            mixer: document.mixer,
+            plugins: document.plugins,
         })
     }
 
@@ -885,8 +1050,109 @@ impl Project {
         if self.position_tick < 0 {
             return Err(invalid("position is negative"));
         }
+        validate_mixer(&self.mixer, &self.tracks)?;
+        validate_plugins(&self.plugins, &self.tracks)?;
         Ok(())
     }
+}
+
+fn validate_mixer(mixer: &MixerData, tracks: &[ProjectTrack]) -> Result<(), ProjectError> {
+    let track_ids: std::collections::BTreeSet<u32> = tracks.iter().map(|track| track.id).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for channel in &mixer.channels {
+        if !track_ids.contains(&channel.track) {
+            return Err(invalid(format!(
+                "mixer strip uses unknown track {}",
+                channel.track
+            )));
+        }
+        if !seen.insert(channel.track) {
+            return Err(invalid(format!(
+                "duplicate mixer strip for track {}",
+                channel.track
+            )));
+        }
+        if !channel.gain_db.is_finite() || !(-96.0..=12.0).contains(&channel.gain_db) {
+            return Err(invalid(format!(
+                "mixer strip {} gain is invalid",
+                channel.track
+            )));
+        }
+        if !(-64..=64).contains(&channel.pan) {
+            return Err(invalid(format!(
+                "mixer strip {} pan is invalid",
+                channel.track
+            )));
+        }
+        if channel
+            .sends
+            .iter()
+            .any(|send| !send.is_finite() || !(0.0..=1.0).contains(send))
+        {
+            return Err(invalid(format!(
+                "mixer strip {} has an invalid send",
+                channel.track
+            )));
+        }
+    }
+    if !mixer.master.gain_db.is_finite() || !(-96.0..=12.0).contains(&mixer.master.gain_db) {
+        return Err(invalid("master gain is invalid"));
+    }
+    if !mixer.master.limiter_ceiling_db.is_finite()
+        || !(-30.0..=0.0).contains(&mixer.master.limiter_ceiling_db)
+    {
+        return Err(invalid("limiter ceiling is invalid"));
+    }
+    Ok(())
+}
+
+fn validate_plugins(
+    plugins: &[PluginReferenceData],
+    tracks: &[ProjectTrack],
+) -> Result<(), ProjectError> {
+    const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
+    let track_ids: std::collections::BTreeSet<u32> = tracks.iter().map(|track| track.id).collect();
+    let mut ids = std::collections::BTreeSet::new();
+    for plugin in plugins {
+        if plugin.id == 0 || !ids.insert(plugin.id) {
+            return Err(invalid(format!("plugin id {} is invalid", plugin.id)));
+        }
+        if plugin.name.trim().is_empty() || plugin.path.trim().is_empty() {
+            return Err(invalid(format!(
+                "plugin {} has an empty name or path",
+                plugin.id
+            )));
+        }
+        if !matches!(plugin.kind.as_str(), "vst3" | "vst2" | "clap" | "generic") {
+            return Err(invalid(format!(
+                "plugin {} has unknown kind {:?}",
+                plugin.id, plugin.kind
+            )));
+        }
+        if let Some(track) = plugin.track {
+            if !track_ids.contains(&track) {
+                return Err(invalid(format!(
+                    "plugin {} uses unknown track {track}",
+                    plugin.id
+                )));
+            }
+        }
+        if let Some(insert) = plugin.insert {
+            if insert > 7 {
+                return Err(invalid(format!(
+                    "plugin {} insert slot {insert} is outside 0..=7",
+                    plugin.id
+                )));
+            }
+        }
+        if plugin.state.len() > MAX_STATE_BYTES {
+            return Err(invalid(format!(
+                "plugin {} state is larger than {MAX_STATE_BYTES} bytes",
+                plugin.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn invalid(message: impl Into<String>) -> ProjectError {
@@ -955,6 +1221,79 @@ mod tests {
         assert!(loaded.metronome().is_enabled());
         assert_eq!(loaded.metronome().count_in_bars(), 1);
         assert_eq!(loaded.tempo().points(), project.tempo().points());
+    }
+
+    #[test]
+    fn a_project_round_trips_through_bincode_with_mixer_and_plugins() {
+        let mut project = project();
+        project.mixer_mut().channels[0].gain_db = -6.0;
+        project.mixer_mut().channels[0].pan = -12;
+        project.mixer_mut().channels.push(MixerChannelData {
+            track: 2,
+            gain_db: -3.0,
+            pan: 20,
+            mute: false,
+            solo: true,
+            sends: [0.1, 0.2, 0.0, 0.0, 0.0],
+        });
+        project.mixer_mut().master.gain_db = -2.0;
+        project.mixer_mut().master.limiter_ceiling_db = -0.2;
+        project
+            .add_plugin(PluginReferenceData {
+                id: 7,
+                name: "Test Gain".to_string(),
+                kind: "vst3".to_string(),
+                path: "C:/plugins/Test Gain.vst3".to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: vec![1, 2, 3, 4],
+            })
+            .unwrap();
+
+        let bytes = project.to_binary().unwrap();
+        assert!(!bytes.is_empty());
+        let loaded = Project::from_binary(&bytes).unwrap();
+        assert_eq!(loaded.document().unwrap(), project.document().unwrap());
+        assert_eq!(loaded.mixer(), project.mixer());
+        assert_eq!(loaded.plugins(), project.plugins());
+
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-project-{}-{}.bin",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        project.save_binary(&path).unwrap();
+        let from_file = Project::load_binary(&path).unwrap();
+        assert_eq!(from_file.document().unwrap(), project.document().unwrap());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn invalid_mixer_and_plugin_state_is_refused() {
+        let mut project = project();
+        project.mixer_mut().channels[0].gain_db = 40.0;
+        assert!(project.validate().is_err());
+        project.mixer_mut().channels[0].gain_db = 0.0;
+
+        let before = project.plugins().len();
+        assert!(project
+            .add_plugin(PluginReferenceData {
+                id: 1,
+                name: "Bad".to_string(),
+                kind: "au".to_string(),
+                path: "x".to_string(),
+                track: None,
+                insert: None,
+                state: Vec::new(),
+            })
+            .is_err());
+        assert_eq!(project.plugins().len(), before);
+
+        project.mixer_mut().channels[0].track = 99;
+        assert!(project.validate().is_err());
     }
 
     #[test]

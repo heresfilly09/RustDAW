@@ -28,7 +28,7 @@ crossbeam = "0.8"
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-bincode = "2"
+bincode = { version = "2", features = ["serde"] }
 hound = "3.5"
 fundsp = "0.18"
 symphonia = { version = "0.5", features = ["all"] }

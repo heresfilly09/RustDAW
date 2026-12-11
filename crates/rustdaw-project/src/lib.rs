@@ -34,7 +34,10 @@ pub use midi::{
     MidiImport, MidiTrack,
 };
 pub use midi_input::{parse_midi, LiveMidiEvent, LiveMidiKind, MidiInputDevice, MidiPortInfo};
-pub use project::{Project, ProjectDocument, ProjectTrack};
+pub use project::{
+    MasterData, MixerChannelData, MixerData, PluginReferenceData, Project, ProjectDocument,
+    ProjectTrack,
+};
 pub use rustdaw_sequencer::{Tick, PPQ};
 pub use session::{PlaybackSession, SessionHandle};
 pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};

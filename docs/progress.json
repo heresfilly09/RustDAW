@@ -474,7 +474,8 @@
         },
         {
           "name": "Project bincode save/load",
-          "status": "not_started"
+          "status": "done",
+          "progress": "full mixer + plugin state round trip"
         },
         {
           "name": "Full pipeline integration",
