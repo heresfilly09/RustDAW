@@ -412,6 +412,48 @@ impl PlaybackSession {
         &self.audio_clips
     }
 
+    /// Replace the pattern bank and arrangement before playback. Clip edits
+    /// made after a session starts use this method to rebuild the note
+    /// schedule and the song end.
+    pub fn reload_timeline(
+        &mut self,
+        bank: &PatternBank,
+        arrangement: &Arrangement,
+    ) -> Result<(), ProjectError> {
+        if self.running {
+            return Err(ProjectError::Transport(
+                "stop before reloading the arrangement".to_string(),
+            ));
+        }
+        let end_tick = arrangement
+            .clips()
+            .iter()
+            .map(|clip| clip.end())
+            .max()
+            .unwrap_or(4 * BAR_TICKS)
+            .max(1);
+        self.notes = arrangement
+            .events(bank, 0, end_tick)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?
+            .into_iter()
+            .map(|event| SessionNote {
+                tick: event.tick,
+                length: event.length,
+                track: event.track,
+                pattern: event.pattern,
+                key: event.key,
+                velocity: event.velocity,
+                pan: event.pan,
+                pitch: event.pitch,
+                slide: event.slide,
+                porta: event.porta,
+            })
+            .collect();
+        self.end_tick = end_tick;
+        self.reset_engine();
+        Ok(())
+    }
+
     /// Install the project markers and regions for transport navigation.
     pub fn set_navigation(&mut self, mut markers: Vec<Marker>, regions: Vec<Region>) {
         markers.sort_by_key(|marker| marker.tick);
@@ -1381,6 +1423,49 @@ mod tests {
         project.apply_to_session(&mut session).unwrap();
         assert_eq!(session.transport().bar_ticks_at(0), 336);
         assert_eq!(session.transport().bar_ticks_at(384), 288);
+    }
+
+    #[test]
+    fn a_clip_edit_reloads_the_live_schedule() {
+        let mut project = Project::new("edit", 120.0).unwrap();
+        let id = project.bank_mut().create("clip", 1).unwrap();
+        project
+            .bank_mut()
+            .get_mut(id)
+            .unwrap()
+            .notes
+            .add(Note::new(60, 0, 24).unwrap())
+            .unwrap();
+        project
+            .arrangement_mut()
+            .add_clip(Clip::new(id, 0, 0, 96, 0).unwrap())
+            .unwrap();
+        project.move_clip(0, 0, 48).unwrap();
+
+        let mut session = make_session(false);
+        project.apply_to_session(&mut session).unwrap();
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        let mut first_audible = None;
+        for index in 0..80 {
+            session.render(&mut block).unwrap();
+            if peak(&block) > 0.01 && first_audible.is_none() {
+                first_audible = Some(index);
+            }
+        }
+        let first_audible = first_audible.expect("the moved clip never sounded");
+        assert!(
+            first_audible >= 20,
+            "the clip started too early: {first_audible}"
+        );
+
+        session.handle().stop();
+        session.render(&mut block).unwrap();
+        project.split_clip(0, 72).unwrap();
+        project.duplicate_clip(1, 0, 144).unwrap();
+        project.merge_clips(1, 2).unwrap();
+        project.apply_to_session(&mut session).unwrap();
     }
 
     #[test]

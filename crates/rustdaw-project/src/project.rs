@@ -709,6 +709,39 @@ impl Project {
         Ok(self.tracks.len() - 1)
     }
 
+    /// Move one pattern clip by arrangement index.
+    pub fn move_clip(&mut self, index: usize, track: u32, start: Tick) -> Result<(), ProjectError> {
+        self.arrangement
+            .move_clip(index, track, start)
+            .map_err(|error| invalid(error.to_string()))
+    }
+
+    /// Split one pattern clip at an internal tick. Returns the right index.
+    pub fn split_clip(&mut self, index: usize, at: Tick) -> Result<usize, ProjectError> {
+        self.arrangement
+            .split_clip(index, at)
+            .map_err(|error| invalid(error.to_string()))
+    }
+
+    /// Duplicate one pattern clip. Returns the new index.
+    pub fn duplicate_clip(
+        &mut self,
+        index: usize,
+        track: u32,
+        start: Tick,
+    ) -> Result<usize, ProjectError> {
+        self.arrangement
+            .duplicate_clip(index, track, start)
+            .map_err(|error| invalid(error.to_string()))
+    }
+
+    /// Merge two adjacent pattern clips.
+    pub fn merge_clips(&mut self, left: usize, right: usize) -> Result<(), ProjectError> {
+        self.arrangement
+            .merge_clips(left, right)
+            .map_err(|error| invalid(error.to_string()))
+    }
+
     /// Patterns.
     pub const fn bank(&self) -> &PatternBank {
         &self.bank
@@ -932,6 +965,7 @@ impl Project {
             session.set_loop_enabled(false)?;
         }
         *session.metronome_mut() = self.metronome;
+        session.reload_timeline(&self.bank, &self.arrangement)?;
         session.set_navigation(self.markers.clone(), self.regions.clone());
         for (index, track) in self.tracks.iter().enumerate() {
             session.set_track_strip(

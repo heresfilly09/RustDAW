@@ -301,6 +301,91 @@ impl Arrangement {
         Some(self.clips.remove(index))
     }
 
+    /// Move a clip to a track and start tick.
+    pub fn move_clip(
+        &mut self,
+        index: usize,
+        track: u32,
+        start: Tick,
+    ) -> Result<(), SequencerError> {
+        if index >= self.clips.len() {
+            return Err(SequencerError::InvalidTick(index as Tick));
+        }
+        if track >= self.track_count {
+            return Err(SequencerError::InvalidTrack(track));
+        }
+        if start < 0 || start.checked_add(self.clips[index].length).is_none() {
+            return Err(SequencerError::InvalidTick(start));
+        }
+        let end = start.saturating_add(self.clips[index].length);
+        let overlaps = self.clips.iter().enumerate().any(|(other, clip)| {
+            other != index && clip.track == track && clip.start < end && start < clip.end()
+        });
+        if overlaps {
+            return Err(SequencerError::Overlap { track, tick: start });
+        }
+        self.clips[index].track = track;
+        self.clips[index].start = start;
+        Ok(())
+    }
+
+    /// Split a clip at a tick inside it. The right half is inserted after the
+    /// left half and keeps the source offset that matches the split.
+    pub fn split_clip(&mut self, index: usize, at: Tick) -> Result<usize, SequencerError> {
+        let clip = self
+            .clips
+            .get(index)
+            .ok_or(SequencerError::InvalidTick(index as Tick))?;
+        if at <= clip.start || at >= clip.end() {
+            return Err(SequencerError::InvalidTick(at));
+        }
+        let mut right = *clip;
+        let left_length = at - clip.start;
+        let right_length = clip.end() - at;
+        let offset = clip.offset.saturating_add(left_length);
+        self.clips[index].length = left_length;
+        right.start = at;
+        right.length = right_length;
+        right.offset = offset;
+        self.clips.insert(index + 1, right);
+        Ok(index + 1)
+    }
+
+    /// Copy a clip to a track and start tick.
+    pub fn duplicate_clip(
+        &mut self,
+        index: usize,
+        track: u32,
+        start: Tick,
+    ) -> Result<usize, SequencerError> {
+        let mut copy = *self
+            .clips
+            .get(index)
+            .ok_or(SequencerError::InvalidTick(index as Tick))?;
+        copy.track = track;
+        copy.start = start;
+        self.add_clip(copy)
+    }
+
+    /// Merge two adjacent clips that use the same pattern.
+    pub fn merge_clips(&mut self, left: usize, right: usize) -> Result<(), SequencerError> {
+        if left == right || left >= self.clips.len() || right >= self.clips.len() {
+            return Err(SequencerError::InvalidTick(right as Tick));
+        }
+        let left_clip = &self.clips[left];
+        let right_clip = &self.clips[right];
+        if left_clip.track != right_clip.track
+            || left_clip.pattern != right_clip.pattern
+            || left_clip.end() != right_clip.start
+        {
+            return Err(SequencerError::InvalidTick(right_clip.start));
+        }
+        let length = left_clip.length.saturating_add(right_clip.length);
+        self.clips[left].length = length;
+        self.clips.remove(right);
+        Ok(())
+    }
+
     /// Resolve every note that starts in `from..to`. A clip trims the pattern
     /// content at its own end, the pattern length trims it too, and the
     /// content is not looped.

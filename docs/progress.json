@@ -310,7 +310,7 @@
         },
         {
           "name": "Clip operations",
-          "status": "in_progress",
+          "status": "done",
           "progress": "edit model only; not wired to session"
         },
         {
