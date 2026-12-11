@@ -281,8 +281,13 @@ impl StateContainer {
         out
     }
 
-    /// Decode a container. Every length, version and checksum is checked.
+    /// Decode a container with the default limit.
     pub fn decode(bytes: &[u8]) -> Result<Self, PluginError> {
+        Self::decode_with_limit(bytes, Self::DEFAULT_LIMIT)
+    }
+
+    /// Decode a container with a size limit for each chunk.
+    pub fn decode_with_limit(bytes: &[u8], limit: usize) -> Result<Self, PluginError> {
         let mut cursor = Cursor::new(bytes);
         if cursor.take(4) != Some(Self::MAGIC.as_slice()) {
             return Err(PluginError::BadState("bad magic".into()));
@@ -295,7 +300,7 @@ impl StateContainer {
         if count > 1024 {
             return Err(PluginError::BadState("entry count is too large".into()));
         }
-        let mut container = Self::new();
+        let mut container = Self::with_limit(limit);
         for _ in 0..count {
             let name_length = cursor.u16().ok_or_else(short)? as usize;
             let name = cursor.take(name_length).ok_or_else(short)?;
@@ -470,6 +475,19 @@ mod tests {
             Err(PluginError::StateTooLarge { bytes: 3, limit: 2 })
         );
         assert!(container.add(entry("", &[1])).is_err());
+    }
+
+    #[test]
+    fn container_round_trips_with_a_custom_limit() {
+        let mut container = StateContainer::with_limit(4_096);
+        container.add(entry("a", &[7; 3_000])).unwrap();
+        let decoded = StateContainer::decode_with_limit(&container.encode(), 4_096).unwrap();
+        assert_eq!(decoded, container);
+        assert_eq!(decoded.limit(), 4_096);
+        assert!(matches!(
+            StateContainer::decode_with_limit(&container.encode(), 1_024),
+            Err(PluginError::StateTooLarge { .. })
+        ));
     }
 
     #[test]

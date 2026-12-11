@@ -70,6 +70,20 @@ pub trait PluginProcessor {
 
     /// Drop held samples, for example on a transport jump.
     fn reset(&mut self) {}
+
+    /// Save the plugin state. The default plugin has no state.
+    fn save_state(&mut self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// Load the plugin state. The default accepts only an empty chunk.
+    fn load_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
+        if bytes.is_empty() {
+            Ok(())
+        } else {
+            Err(PluginError::BadState("plugin has no state".into()))
+        }
+    }
 }
 
 /// A serial chain of plugins with one scratch block per stage.

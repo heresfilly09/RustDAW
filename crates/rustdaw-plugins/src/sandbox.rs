@@ -269,9 +269,10 @@ impl Sandbox {
         self.policy.uses_bridge()
     }
 
-    /// Start the wrapper. Only a stopped or timed-out sandbox can start.
+    /// Start the wrapper. Only a stopped sandbox can start; a timed-out one
+    /// must go through `restart`, so a restart is always counted.
     pub fn start(&mut self, now_ms: u64) -> Result<(), PluginError> {
-        if !matches!(self.state, SandboxState::Stopped | SandboxState::TimedOut) {
+        if self.state != SandboxState::Stopped {
             return Err(PluginError::Sandbox(format!(
                 "cannot start from {:?}",
                 self.state
@@ -293,6 +294,12 @@ impl Sandbox {
         self.state = SandboxState::Running;
         self.last_heartbeat_ms = now_ms;
         Ok(())
+    }
+
+    /// True when the next heartbeat is due.
+    pub fn heartbeat_due(&self, now_ms: u64) -> bool {
+        self.state == SandboxState::Running
+            && now_ms.saturating_sub(self.last_heartbeat_ms) >= u64::from(self.policy.heartbeat_ms)
     }
 
     /// Record one heartbeat. It is only valid while running.
@@ -363,7 +370,10 @@ mod tests {
         sandbox.start(0).unwrap();
         assert_eq!(sandbox.state(), SandboxState::Starting);
         sandbox.running(0).unwrap();
+        assert!(!sandbox.heartbeat_due(50));
+        assert!(sandbox.heartbeat_due(100));
         sandbox.heartbeat(100).unwrap();
+        assert!(!sandbox.heartbeat_due(150));
         assert_eq!(sandbox.check(450), Ok(()));
         sandbox.stop();
         assert_eq!(sandbox.state(), SandboxState::Stopped);
@@ -377,7 +387,10 @@ mod tests {
         assert!(matches!(sandbox.check(400), Err(PluginError::Sandbox(_))));
         assert_eq!(sandbox.state(), SandboxState::TimedOut);
         assert!(sandbox.heartbeat(401).is_err());
+        assert!(sandbox.start(401).is_err());
         assert!(sandbox.check(500).is_ok());
+        sandbox.restart(500).unwrap();
+        assert_eq!(sandbox.restarts(), 1);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 
 pub mod clap;
 pub mod gui;
+pub mod host;
 pub mod param;
 pub mod process;
 pub mod sandbox;
@@ -18,6 +19,7 @@ pub mod state;
 
 pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
 pub use gui::{EditorHost, EditorSize, EditorState, PluginEditor};
+pub use host::HostedPlugin;
 pub use param::{AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet};
 pub use process::{Chain, PluginProcessor, ProcessContext};
 pub use sandbox::{
@@ -56,6 +58,8 @@ pub enum PluginError {
         /// Repeated id.
         id: u32,
     },
+    /// A value is NaN or infinite.
+    InvalidValue,
     /// An automation offset is outside the block.
     InvalidOffset {
         /// Requested offset.
@@ -111,6 +115,7 @@ impl fmt::Display for PluginError {
             Self::InvalidParam { id } => write!(f, "parameter {id} is not in the set"),
             Self::InvalidStage(index) => write!(f, "chain stage {index} is not in the chain"),
             Self::DuplicateParam { id } => write!(f, "parameter {id} is already in the set"),
+            Self::InvalidValue => f.write_str("value is not finite"),
             Self::InvalidOffset { offset, frames } => {
                 write!(f, "offset {offset} is outside {frames} frames")
             }

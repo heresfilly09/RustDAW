@@ -73,13 +73,21 @@ impl ParamInfo {
         value.clamp(self.min, self.max)
     }
 
-    /// Map a plain value to the normalized 0..1 range.
+    /// Map a plain value to the normalized 0..1 range. A non-finite value
+    /// maps to the lower bound.
     pub fn normalize(&self, value: f32) -> f32 {
+        if !value.is_finite() {
+            return 0.0;
+        }
         ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
     }
 
-    /// Map a normalized 0..1 value to plain units.
+    /// Map a normalized 0..1 value to plain units. A non-finite value maps to
+    /// the lower bound.
     pub fn denormalize(&self, normalized: f32) -> f32 {
+        if !normalized.is_finite() {
+            return self.min;
+        }
         self.min + normalized.clamp(0.0, 1.0) * (self.max - self.min)
     }
 }
@@ -186,6 +194,9 @@ impl ParamQueue {
                 frames: self.frames,
             });
         }
+        if !value.is_finite() {
+            return Err(PluginError::InvalidValue);
+        }
         let point = ParamChange {
             offset,
             id,
@@ -250,14 +261,18 @@ impl AutomationLane {
 
     /// Add a point at an absolute sample. It is clamped to 0..1. A second point
     /// at the same sample replaces the first.
-    pub fn add(&mut self, sample: u64, value: f32) {
+    pub fn add(&mut self, sample: u64, value: f32) -> Result<(), PluginError> {
+        if !value.is_finite() {
+            return Err(PluginError::InvalidValue);
+        }
         let value = value.clamp(0.0, 1.0);
         if let Some(index) = self.points.iter().position(|(at, _)| *at == sample) {
             self.points[index] = (sample, value);
-            return;
+            return Ok(());
         }
         let index = self.points.partition_point(|(at, _)| *at <= sample);
         self.points.insert(index, (sample, value));
+        Ok(())
     }
 
     /// Value at a sample. It holds the end values and ramps in between.
@@ -359,8 +374,16 @@ mod tests {
                 frames: 8
             })
         );
-        queue.add(7, 2, 2.0).unwrap();
+        assert_eq!(queue.add(7, 2, 2.0).unwrap(), 0);
         assert_eq!(queue.points()[0].value, 1.0);
+        assert_eq!(queue.add(1, 2, f32::NAN), Err(PluginError::InvalidValue));
+    }
+
+    #[test]
+    fn non_finite_values_map_to_the_lower_bound() {
+        let param = volume();
+        assert_eq!(param.normalize(f32::NAN), 0.0);
+        assert_eq!(param.denormalize(f32::INFINITY), param.min);
     }
 
     #[test]
@@ -368,23 +391,24 @@ mod tests {
         let mut lane = AutomationLane::new(3);
         assert_eq!(lane.target(), 3);
         assert_eq!(lane.value_at(0), None);
-        lane.add(10, 1.0);
-        lane.add(0, 0.0);
+        lane.add(10, 1.0).unwrap();
+        lane.add(0, 0.0).unwrap();
         assert_eq!(lane.len(), 2);
         assert_eq!(lane.value_at(0), Some(0.0));
         assert_eq!(lane.value_at(5), Some(0.5));
         assert_eq!(lane.value_at(10), Some(1.0));
         assert_eq!(lane.value_at(99), Some(1.0));
-        lane.add(5, 0.25);
+        assert_eq!(lane.add(5, 0.25), Ok(()));
         assert_eq!(lane.len(), 3);
         assert_eq!(lane.value_at(5), Some(0.25));
+        assert_eq!(lane.add(6, f32::NAN), Err(PluginError::InvalidValue));
     }
 
     #[test]
     fn automation_clamps_and_clears() {
         let mut lane = AutomationLane::new(1);
-        lane.add(0, -2.0);
-        lane.add(8, 3.0);
+        lane.add(0, -2.0).unwrap();
+        lane.add(8, 3.0).unwrap();
         assert_eq!(lane.value_at(4), Some(0.5));
         lane.clear();
         assert!(lane.is_empty());
