@@ -209,6 +209,35 @@ but the behaviour is unread. Unknown means nothing yet.
 | 19 | Export / render | `RenderWAV`, `TParseWAV`, FLAC/MP3/Ogg format strings, dither controls | Partial |
 | 20 | MIDI I/O | winmm imports (20 MIDI, 4 timer), `TMIDIForm`, `sysexData`, MIDI import form | Confirmed |
 
+### 6.1 Note coverage — 20/20
+
+| # | Subsystem | Note |
+|---|-----------|------|
+| 1 | Audio device I/O | `12-audio-device.md` |
+| 2 | Audio graph / routing | `13-graph-routing.md` |
+| 3 | Buffer management | `14-buffer-pool.md` |
+| 4 | Transport clock | `15-transport-clock.md` |
+| 5 | Pattern / sequencer data | `16-pattern-sequencer-data.md` |
+| 6 | Note model | `16-pattern-sequencer-data.md`, `08-sequencer.md` |
+| 7 | Swing / groove | `16-pattern-sequencer-data.md` |
+| 8 | Mixer topology | `05-mixer-voices.md`, `17-gain-pdc-metering.md` |
+| 9 | Gain staging | `17-gain-pdc-metering.md` |
+| 10 | PDC | `17-gain-pdc-metering.md` |
+| 11 | Metering | `17-gain-pdc-metering.md` |
+| 12 | Plugin host bridge | `07-plugin-host.md` |
+| 13 | Built-in instruments | `11-instruments.md` |
+| 14 | Built-in effects | `09-built-in-effects.md` |
+| 15 | Audio editor / tools | `19-editor-ui-shortcuts.md` |
+| 16 | UI framework | `19-editor-ui-shortcuts.md` |
+| 17 | Keyboard shortcuts | `19-editor-ui-shortcuts.md` |
+| 18 | Project file format | `18-project-render.md` |
+| 19 | Export / render | `18-project-render.md` |
+| 20 | MIDI I/O | `20-midi-io.md` |
+
+Every subsystem now has a note with the class record, string evidence and a
+stated limit. A note is complete when the evidence boundary is written down;
+several notes mark behaviour that the module does not expose as unread.
+
 ## 7. Tooling state
 
 | Tool | State |

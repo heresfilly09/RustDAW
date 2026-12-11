@@ -39,8 +39,8 @@
         },
         {
           "name": "Per-subsystem RE notes",
-          "status": "in_progress",
-          "progress": "11/20"
+          "status": "done",
+          "progress": "20/20"
         },
         {
           "name": "Code review graph",
