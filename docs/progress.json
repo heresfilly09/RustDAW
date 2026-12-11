@@ -469,7 +469,8 @@
         },
         {
           "name": "Take WAV writer",
-          "status": "not_started"
+          "status": "done",
+          "progress": "hound 16/24/32/float + sine test"
         },
         {
           "name": "Project bincode save/load",

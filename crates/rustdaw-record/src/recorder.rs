@@ -180,6 +180,63 @@ impl Take {
         self.peak < SILENCE_PEAK
     }
 
+    /// Write the take to a WAV file with its recorded depth.
+    ///
+    /// Samples are interleaved in the file. Integer depths clamp to full
+    /// scale and round; float keeps the recorded values unchanged.
+    pub fn write_wav(&self, path: impl AsRef<std::path::Path>) -> Result<(), RecordError> {
+        let spec = match self.format.bit_depth {
+            BitDepth::I16 => hound::WavSpec {
+                channels: self.format.channels as u16,
+                sample_rate: self.format.sample_rate,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+            BitDepth::I24 => hound::WavSpec {
+                channels: self.format.channels as u16,
+                sample_rate: self.format.sample_rate,
+                bits_per_sample: 24,
+                sample_format: hound::SampleFormat::Int,
+            },
+            BitDepth::I32 => hound::WavSpec {
+                channels: self.format.channels as u16,
+                sample_rate: self.format.sample_rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Int,
+            },
+            BitDepth::F32 => hound::WavSpec {
+                channels: self.format.channels as u16,
+                sample_rate: self.format.sample_rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        };
+        let mut writer = hound::WavWriter::create(path, spec)
+            .map_err(|error| RecordError::Wav(error.to_string()))?;
+        for frame in 0..self.frames() {
+            for channel in 0..self.format.channels {
+                let sample = self.planes[channel].get(frame).copied().unwrap_or(0.0);
+                match self.format.bit_depth {
+                    BitDepth::I16 => writer
+                        .write_sample(to_i16(sample))
+                        .map_err(|error| RecordError::Wav(error.to_string()))?,
+                    BitDepth::I24 => writer
+                        .write_sample(to_i24(sample))
+                        .map_err(|error| RecordError::Wav(error.to_string()))?,
+                    BitDepth::I32 => writer
+                        .write_sample(to_i32(sample))
+                        .map_err(|error| RecordError::Wav(error.to_string()))?,
+                    BitDepth::F32 => writer
+                        .write_sample(sample)
+                        .map_err(|error| RecordError::Wav(error.to_string()))?,
+                }
+            }
+        }
+        writer
+            .finalize()
+            .map_err(|error| RecordError::Wav(error.to_string()))
+    }
+
     fn new(
         id: u64,
         track: u32,
@@ -239,6 +296,18 @@ impl Take {
     fn finish(&mut self, end_sample: i64) {
         self.end_sample = Some(end_sample);
     }
+}
+
+fn to_i16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
+}
+
+fn to_i24(sample: f32) -> i32 {
+    (sample.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32
+}
+
+fn to_i32(sample: f32) -> i32 {
+    (sample.clamp(-1.0, 1.0) * 2_147_483_520.0).round() as i32
 }
 
 /// One armed track.
@@ -559,6 +628,17 @@ impl Recorder {
         self.takes.iter().find(|take| take.id() == id)
     }
 
+    /// Write one closed take to a WAV file.
+    pub fn write_take_wav(
+        &self,
+        id: u64,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), RecordError> {
+        self.take(id)
+            .ok_or(RecordError::UnknownTake(id))?
+            .write_wav(path)
+    }
+
     /// Recording start sample.
     pub const fn start_sample(&self) -> i64 {
         self.start_sample
@@ -571,6 +651,53 @@ mod tests {
 
     fn mono_block(value: f32, frames: usize) -> AudioBlock {
         AudioBlock::filled(1, frames, value).unwrap()
+    }
+
+    #[test]
+    fn a_recorded_sine_writes_a_valid_wav() {
+        const RATE: u32 = 48_000;
+        const FRAMES: usize = 4_800;
+        let format = RecordFormat::new(1, RATE, BitDepth::F32).unwrap();
+        let options = RecordOptions {
+            bit_depth: BitDepth::F32,
+            ..RecordOptions::default()
+        };
+        let mut recorder = Recorder::new(format, options);
+        recorder.arm(0, "Sine").unwrap();
+        recorder.start(0).unwrap();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        for (index, sample) in block.channel_mut(0).iter_mut().enumerate() {
+            let time = index as f32 / RATE as f32;
+            *sample = (core::f32::consts::TAU * 440.0 * time).sin() * 0.5;
+        }
+        recorder.process(&[(0, &block)]).unwrap();
+        let ids = recorder.stop(FRAMES as i64).unwrap();
+        let take = recorder.take(ids[0]).unwrap();
+        assert!((take.peak() - 0.5).abs() < 0.01);
+
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-take-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        recorder.write_take_wav(ids[0], &path).unwrap();
+
+        let mut reader = hound::WavReader::open(&path).unwrap();
+        let spec = reader.spec();
+        assert_eq!(spec.channels, 1);
+        assert_eq!(spec.sample_rate, RATE);
+        assert_eq!(spec.bits_per_sample, 32);
+        assert_eq!(spec.sample_format, hound::SampleFormat::Float);
+        let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
+        assert_eq!(samples.len(), FRAMES);
+        let peak = samples
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak > 0.49, "decoded peak was {peak}");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

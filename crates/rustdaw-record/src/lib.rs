@@ -141,6 +141,8 @@ pub enum RecordError {
         /// Requested track.
         track: u32,
     },
+    /// A WAV file could not be written or encoded.
+    Wav(String),
 }
 
 impl fmt::Display for RecordError {
@@ -189,6 +191,7 @@ impl fmt::Display for RecordError {
             Self::TakeTrackMismatch { take_id, track } => {
                 write!(f, "take {take_id} is not on track {track}")
             }
+            Self::Wav(message) => write!(f, "WAV error: {message}"),
         }
     }
 }
