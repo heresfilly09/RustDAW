@@ -9,8 +9,13 @@
 //!
 //! A VST3 bundle is a directory that ends in `.vst3`; its inner module file
 //! also ends in `.vst3`. The scan records the bundle once and does not walk
-//! into it. See `07-plugin-host.md` section 1.
+//! into it. After a file is found, the scan opens it as a native module and
+//! records the entry points it exports: `GetPluginFactory` for VST3,
+//! `VSTPluginMain` for VST2 and `clap_entry` for CLAP. A file that does not
+//! load stays in the list with no entry point, so one bad file does not stop
+//! the scan. See `07-plugin-host.md` section 1.
 
+use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -59,6 +64,43 @@ impl PluginKind {
     }
 }
 
+/// The entry point a module exports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryPoint {
+    /// `GetPluginFactory`, for VST3.
+    Vst3Factory,
+    /// `VSTPluginMain`, for VST2.
+    Vst2Main,
+    /// `clap_entry`, for CLAP.
+    ClapEntry,
+}
+
+/// Entry point symbols found in one native module.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModuleExports {
+    /// The module exports `GetPluginFactory`.
+    pub vst3_factory: bool,
+    /// The module exports `VSTPluginMain`.
+    pub vst2_main: bool,
+    /// The module exports `clap_entry`.
+    pub clap_entry: bool,
+}
+
+impl ModuleExports {
+    /// The best entry point, with VST3 first and CLAP last.
+    pub const fn entry(self) -> Option<EntryPoint> {
+        if self.vst3_factory {
+            Some(EntryPoint::Vst3Factory)
+        } else if self.vst2_main {
+            Some(EntryPoint::Vst2Main)
+        } else if self.clap_entry {
+            Some(EntryPoint::ClapEntry)
+        } else {
+            None
+        }
+    }
+}
+
 /// One module found by a scan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginInfo {
@@ -68,10 +110,12 @@ pub struct PluginInfo {
     pub kind: PluginKind,
     /// Display name. It is the file or bundle stem.
     pub name: String,
+    /// Entry point the module exports, when the probe succeeded.
+    pub entry: Option<EntryPoint>,
 }
 
 impl PluginInfo {
-    /// Build an entry from a path.
+    /// Build an entry from a path. This does not open the module.
     pub fn from_path(path: impl Into<PathBuf>, kind: PluginKind) -> Result<Self, PluginError> {
         let path = path.into();
         let name = path
@@ -80,8 +124,105 @@ impl PluginInfo {
             .filter(|stem| !stem.is_empty())
             .ok_or_else(|| PluginError::InvalidKind(path.display().to_string()))?
             .to_string();
-        Ok(Self { path, kind, name })
+        Ok(Self {
+            path,
+            kind,
+            name,
+            entry: None,
+        })
     }
+}
+
+/// The native module inside a plugin path.
+///
+/// A plain module file is its own module. A VST3 bundle holds one module in
+/// `Contents/<arch>/`. The host looks in the platform folder first, then in
+/// `Contents` and one level below it.
+pub fn inner_module(path: &Path) -> Result<PathBuf, PluginError> {
+    if path.is_file() {
+        return Ok(path.to_path_buf());
+    }
+    if !path.is_dir() {
+        return Err(PluginError::NotFound(path.display().to_string()));
+    }
+    let contents = path.join("Contents");
+    if !contents.is_dir() {
+        return Err(PluginError::Module(format!(
+            "{} is not a module file or bundle",
+            path.display()
+        )));
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("vst3");
+    let arch = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "x86_64-win",
+        ("windows", "aarch64") => "arm64-win",
+        ("windows", _) => "x86-win",
+        ("macos", _) => "MacOS",
+        (_, "aarch64") => "aarch64-linux",
+        _ => "x86_64-linux",
+    };
+    for folder in [contents.join(arch), contents.clone()] {
+        if let Some(found) = first_module(&folder, extension) {
+            return Ok(found);
+        }
+    }
+    for entry in fs::read_dir(&contents)
+        .map_err(|error| PluginError::Io(error.to_string()))?
+        .flatten()
+    {
+        if entry.path().is_dir() {
+            if let Some(found) = first_module(&entry.path(), extension) {
+                return Ok(found);
+            }
+        }
+    }
+    Err(PluginError::Module(format!(
+        "no .{extension} module inside {}",
+        path.display()
+    )))
+}
+
+fn first_module(folder: &Path, extension: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(folder).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let matches = path
+            .extension()
+            .and_then(|candidate| candidate.to_str())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(extension));
+        if path.is_file() && matches {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Load one module and report the entry points it exports.
+///
+/// The module is unloaded when the function returns. A module that does not
+/// load, or that exports no entry point, is not a plugin for this host.
+pub fn probe_module(path: &Path) -> Result<ModuleExports, PluginError> {
+    let module = inner_module(path)?;
+    // SAFETY: the loader maps the file and runs its initializers. This is the
+    // documented risk of native plugin loading; callers pass trusted paths.
+    let library = unsafe { libloading::Library::new(&module) }
+        .map_err(|error| PluginError::Module(format!("{}: {error}", module.display())))?;
+    let mut exports = ModuleExports::default();
+    // SAFETY: every name is NUL-terminated. `get` only reads the export
+    // table; the functions are not called here.
+    unsafe {
+        exports.vst3_factory = library
+            .get::<unsafe extern "system" fn() -> *mut c_void>(b"GetPluginFactory\0")
+            .is_ok();
+        exports.vst2_main = library
+            .get::<unsafe extern "system" fn(*mut c_void) -> *mut c_void>(b"VSTPluginMain\0")
+            .is_ok();
+        exports.clap_entry = library.get::<*const u8>(b"clap_entry\0").is_ok();
+    }
+    Ok(exports)
 }
 
 /// Limits for one scan.
@@ -176,7 +317,9 @@ fn walk(
         }
         // A VST3 bundle is one entry. Its inner module file is not a second
         // plugin, so the walk does not descend into the bundle.
-        found.push(PluginInfo::from_path(path, kind)?);
+        let mut info = PluginInfo::from_path(path, kind)?;
+        info.entry = probe_module(&info.path).ok().and_then(ModuleExports::entry);
+        found.push(info);
     }
     Ok(())
 }

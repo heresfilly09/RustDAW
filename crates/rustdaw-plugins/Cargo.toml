@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 rustdaw-engine = { path = "../rustdaw-engine" }
+libloading = { workspace = true }

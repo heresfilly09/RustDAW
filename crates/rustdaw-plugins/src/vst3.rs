@@ -1,0 +1,838 @@
+//! Minimal VST3 module boundary.
+//!
+//! The reference loads a VST3 module with `LoadLibraryW` and `GetProcAddress`,
+//! then calls the factory, `IComponent` and `IAudioProcessor` through their
+//! vtables (`07-plugin-host.md` sections 1 and 2). This module does the same
+//! with `libloading`.
+//!
+//! The layouts and interface ids come from the public VST3 SDK:
+//!
+//! - `IPluginFactory`: 7 slots.
+//! - `IComponent`: 14 slots in total (3 `FUnknown`, 2 `IPluginBase`, 9
+//!   `IComponent`).
+//! - `IAudioProcessor`: 11 slots.
+//!
+//! Every vtable call in the crate lives in this module. A wrapper owns one
+//! reference and releases it on drop. `Vst3Instance` keeps the library field
+//! last so the module unloads after the objects are released.
+//!
+//! Limits: the host needs one audio bus in and one out. It passes a minimal
+//! `IHostApplication` and no process context. It does not create the edit
+//! controller, send parameter changes or save plugin state. Those layers come
+//! later; see section 11.
+
+use std::ffi::c_void;
+use std::path::Path;
+use std::ptr::NonNull;
+use std::sync::OnceLock;
+
+use libloading::Library;
+
+use crate::process::ProcessContext;
+use crate::scan::inner_module;
+use crate::PluginError;
+
+/// A VST3 result code. Zero is success and also means true.
+pub type TResult = i32;
+
+const K_RESULT_OK: TResult = 0;
+const K_RESULT_FALSE: TResult = 1;
+const K_INVALID_ARGUMENT: TResult = 2;
+
+/// Deepest class table the host walks.
+const MAX_CLASSES: i32 = 4_096;
+
+/// Widest speaker arrangement the host accepts.
+const MAX_CHANNELS: usize = 64;
+
+// Interface ids, in the big-endian byte order of the TUID. The values are the
+// public ids of `Vst::IComponent`, `Vst::IAudioProcessor` and
+// `Vst::IHostApplication`.
+const IID_COMPONENT: [u8; 16] = [
+    0xE8, 0x31, 0xFF, 0x31, 0xF2, 0xD5, 0x43, 0x01, 0x92, 0x8E, 0xBB, 0xEE, 0x25, 0x69, 0x78, 0x02,
+];
+const IID_AUDIO_PROCESSOR: [u8; 16] = [
+    0x42, 0x04, 0x3F, 0x99, 0xB7, 0xDA, 0x45, 0x3C, 0xA5, 0x69, 0xE7, 0x9D, 0x9A, 0xAE, 0xC3, 0x3D,
+];
+const IID_HOST_APPLICATION: [u8; 16] = [
+    0x58, 0xE5, 0x95, 0xCC, 0xDB, 0x2D, 0x49, 0x69, 0x8B, 0x6A, 0xAF, 0x8C, 0x36, 0xA6, 0x64, 0xE5,
+];
+const IID_FUNKNOWN: [u8; 16] = [
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+];
+
+/// One class of a module factory.
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct PClassInfo {
+    cid: [u8; 16],
+    cardinality: i32,
+    category: [u8; 32],
+    name: [u8; 64],
+}
+
+impl PClassInfo {
+    const EMPTY: Self = Self {
+        cid: [0; 16],
+        cardinality: 0,
+        category: [0; 32],
+        name: [0; 64],
+    };
+}
+
+/// Sample rate and block size for `setupProcessing`.
+#[repr(C)]
+struct ProcessSetup {
+    process_mode: i32,
+    symbolic_sample_size: i32,
+    max_samples_per_block: i32,
+    sample_rate: f64,
+}
+
+/// One audio bus and its planar channel pointers.
+#[repr(C)]
+struct AudioBusBuffers {
+    num_channels: i32,
+    silence_flags: u64,
+    channel_buffers32: *mut *mut f32,
+}
+
+/// The block description that `process` reads. The field order is the SDK
+/// order, not the order of the C++ constructor call list.
+#[repr(C)]
+struct ProcessData {
+    process_mode: i32,
+    symbolic_sample_size: i32,
+    num_samples: i32,
+    num_inputs: i32,
+    num_outputs: i32,
+    inputs: *mut AudioBusBuffers,
+    outputs: *mut AudioBusBuffers,
+    input_parameter_changes: *mut c_void,
+    output_parameter_changes: *mut c_void,
+    input_events: *mut c_void,
+    output_events: *mut c_void,
+    process_context: *mut c_void,
+}
+
+impl ProcessData {
+    fn new(inputs: *mut AudioBusBuffers, outputs: *mut AudioBusBuffers, frames: usize) -> Self {
+        Self {
+            process_mode: 0,
+            symbolic_sample_size: 0,
+            num_samples: frames as i32,
+            num_inputs: 1,
+            num_outputs: 1,
+            inputs,
+            outputs,
+            input_parameter_changes: std::ptr::null_mut(),
+            output_parameter_changes: std::ptr::null_mut(),
+            input_events: std::ptr::null_mut(),
+            output_events: std::ptr::null_mut(),
+            process_context: std::ptr::null_mut(),
+        }
+    }
+}
+
+type QueryInterface =
+    unsafe extern "system" fn(*mut c_void, *const u8, *mut *mut c_void) -> TResult;
+type AddRef = unsafe extern "system" fn(*mut c_void) -> u32;
+type Release = unsafe extern "system" fn(*mut c_void) -> u32;
+
+#[repr(C)]
+#[allow(dead_code)]
+struct UnknownVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct FactoryVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    get_factory_info: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    count_classes: unsafe extern "system" fn(*mut c_void) -> i32,
+    get_class_info: unsafe extern "system" fn(*mut c_void, i32, *mut PClassInfo) -> TResult,
+    create_instance:
+        unsafe extern "system" fn(*mut c_void, *const u8, *const u8, *mut *mut c_void) -> TResult,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct ComponentVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    initialize: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    terminate: unsafe extern "system" fn(*mut c_void) -> TResult,
+    get_controller_class_id: unsafe extern "system" fn(*mut c_void, *mut PClassInfo) -> TResult,
+    set_io_mode: unsafe extern "system" fn(*mut c_void, i32) -> TResult,
+    get_bus_count: unsafe extern "system" fn(*mut c_void, i32, i32) -> i32,
+    get_bus_info: unsafe extern "system" fn(*mut c_void, i32, i32, i32, *mut c_void) -> TResult,
+    get_routing_info: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> TResult,
+    activate_bus: unsafe extern "system" fn(*mut c_void, i32, i32, i32, u8) -> TResult,
+    set_active: unsafe extern "system" fn(*mut c_void, u8) -> TResult,
+    set_state: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    get_state: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct ProcessorVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    set_bus_arrangements:
+        unsafe extern "system" fn(*mut c_void, *const u64, i32, *const u64, i32) -> TResult,
+    get_bus_arrangement: unsafe extern "system" fn(*mut c_void, i32, i32, *mut u64) -> TResult,
+    can_process_sample_size: unsafe extern "system" fn(*mut c_void, i32) -> TResult,
+    get_latency_samples: unsafe extern "system" fn(*mut c_void) -> u32,
+    setup_processing: unsafe extern "system" fn(*mut c_void, *const ProcessSetup) -> TResult,
+    set_processing: unsafe extern "system" fn(*mut c_void, u8) -> TResult,
+    process: unsafe extern "system" fn(*mut c_void, *mut ProcessData) -> TResult,
+    get_tail_samples: unsafe extern "system" fn(*mut c_void) -> u32,
+}
+
+/// The module entry point. `GetPluginFactory` takes no arguments.
+type Vst3FactoryFn = unsafe extern "system" fn() -> *mut c_void;
+
+/// Read the vtable pointer at the front of one COM object.
+///
+/// # Safety
+///
+/// `object` must point to a live object whose first field is a vtable pointer.
+unsafe fn vtbl<T>(object: *mut c_void) -> *const T {
+    let table = unsafe { object.cast::<*const T>().read() };
+    debug_assert!(!table.is_null(), "an interface object has no vtable");
+    table
+}
+
+/// Release one interface reference.
+///
+/// # Safety
+///
+/// `object` must be a live interface object with a full `FUnknown` prefix.
+unsafe fn release(object: *mut c_void) {
+    let table = unsafe { vtbl::<UnknownVtbl>(object) };
+    // SAFETY: the first three vtable slots of every VST3 interface are
+    // `FUnknown::release`, and `object` is one of them.
+    unsafe { ((*table).release)(object) };
+}
+
+struct Factory {
+    raw: NonNull<c_void>,
+}
+
+impl Factory {
+    /// # Safety
+    ///
+    /// `raw` must be a live `IPluginFactory` returned by the module.
+    unsafe fn from_raw(raw: *mut c_void) -> Result<Self, PluginError> {
+        NonNull::new(raw)
+            .map(|raw| Self { raw })
+            .ok_or_else(|| PluginError::Ffi("GetPluginFactory returned null".into()))
+    }
+
+    fn count_classes(&self) -> i32 {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<FactoryVtbl>(object) };
+        // SAFETY: `object` is a live factory.
+        unsafe { ((*table).count_classes)(object) }
+    }
+
+    fn class_info(&self, index: i32) -> Result<PClassInfo, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<FactoryVtbl>(object) };
+        let mut info = PClassInfo::EMPTY;
+        // SAFETY: `object` is a live factory and `info` is a writable struct.
+        let result = unsafe { ((*table).get_class_info)(object, index, &mut info) };
+        if result == K_RESULT_OK {
+            Ok(info)
+        } else {
+            Err(PluginError::Ffi(format!(
+                "getClassInfo({index}) returned {result}"
+            )))
+        }
+    }
+
+    fn create(&self, cid: &[u8; 16]) -> Result<*mut c_void, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<FactoryVtbl>(object) };
+        let mut instance = std::ptr::null_mut();
+        // SAFETY: `object` is a live factory and `instance` is writable.
+        let result = unsafe {
+            ((*table).create_instance)(object, cid.as_ptr(), IID_COMPONENT.as_ptr(), &mut instance)
+        };
+        if result == K_RESULT_OK && !instance.is_null() {
+            Ok(instance)
+        } else {
+            Err(PluginError::Ffi(format!(
+                "createInstance returned {result}"
+            )))
+        }
+    }
+}
+
+/// A class entry that holds an audio processor.
+struct ClassInfo {
+    cid: [u8; 16],
+    name: String,
+}
+
+impl Drop for Factory {
+    fn drop(&mut self) {
+        // SAFETY: the factory holds one reference from the module.
+        unsafe { release(self.raw.as_ptr()) };
+    }
+}
+
+struct Component {
+    raw: NonNull<c_void>,
+}
+
+impl Component {
+    /// # Safety
+    ///
+    /// `raw` must be a live `IComponent`.
+    unsafe fn from_raw(raw: *mut c_void) -> Result<Self, PluginError> {
+        NonNull::new(raw)
+            .map(|raw| Self { raw })
+            .ok_or_else(|| PluginError::Ffi("component is null".into()))
+    }
+
+    fn initialize(&self, host: *mut c_void) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        // SAFETY: `object` is a live component and `host` is a live host
+        // application object.
+        let result = unsafe { ((*table).initialize)(object, host) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!("initialize returned {result}")))
+        }
+    }
+
+    fn terminate(&self) {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        // SAFETY: `object` is a live, initialized component.
+        unsafe { ((*table).terminate)(object) };
+    }
+
+    fn bus_count(&self, media: i32, direction: i32) -> i32 {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        // SAFETY: `object` is a live component.
+        unsafe { ((*table).get_bus_count)(object, media, direction) }
+    }
+
+    fn query_interface(&self, iid: &[u8; 16]) -> Result<*mut c_void, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        let mut interface = std::ptr::null_mut();
+        // SAFETY: `object` is a live component and `interface` is writable.
+        let result = unsafe { ((*table).query_interface)(object, iid.as_ptr(), &mut interface) };
+        if result == K_RESULT_OK && !interface.is_null() {
+            Ok(interface)
+        } else {
+            Err(PluginError::Ffi(format!(
+                "queryInterface(IAudioProcessor) returned {result}"
+            )))
+        }
+    }
+
+    fn set_active(&self, active: bool) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ComponentVtbl>(object) };
+        // SAFETY: `object` is a live component.
+        let result = unsafe { ((*table).set_active)(object, u8::from(active)) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!("setActive returned {result}")))
+        }
+    }
+}
+
+impl Drop for Component {
+    fn drop(&mut self) {
+        // SAFETY: the component holds one reference.
+        unsafe { release(self.raw.as_ptr()) };
+    }
+}
+
+struct Processor {
+    raw: NonNull<c_void>,
+}
+
+impl Processor {
+    /// # Safety
+    ///
+    /// `raw` must be a live `IAudioProcessor`.
+    unsafe fn from_raw(raw: *mut c_void) -> Result<Self, PluginError> {
+        NonNull::new(raw)
+            .map(|raw| Self { raw })
+            .ok_or_else(|| PluginError::Ffi("audio processor is null".into()))
+    }
+
+    fn set_bus_arrangements(&self, arrangement: u64) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        // SAFETY: `object` is a live processor and the two arrays hold one
+        // element each.
+        let result =
+            unsafe { ((*table).set_bus_arrangements)(object, &arrangement, 1, &arrangement, 1) };
+        if result == K_RESULT_OK || result == K_RESULT_FALSE {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "setBusArrangements returned {result}"
+            )))
+        }
+    }
+
+    fn bus_arrangement(&self, direction: i32) -> Result<u64, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        let mut arrangement = 0u64;
+        // SAFETY: `object` is a live processor and `arrangement` is writable.
+        let result =
+            unsafe { ((*table).get_bus_arrangement)(object, direction, 0, &mut arrangement) };
+        if result == K_RESULT_OK && arrangement != 0 {
+            Ok(arrangement)
+        } else {
+            Err(PluginError::Ffi(format!(
+                "getBusArrangement returned {result} and {arrangement:#x}"
+            )))
+        }
+    }
+
+    fn supports_f32(&self) -> bool {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        // SAFETY: `object` is a live processor. Zero asks for 32-bit samples.
+        unsafe { ((*table).can_process_sample_size)(object, 0) == K_RESULT_OK }
+    }
+
+    fn latency(&self) -> u32 {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        // SAFETY: `object` is a live processor.
+        unsafe { ((*table).get_latency_samples)(object) }
+    }
+
+    fn tail(&self) -> u32 {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        // SAFETY: `object` is a live processor.
+        unsafe { ((*table).get_tail_samples)(object) }
+    }
+
+    fn setup(&self, sample_rate: f64, max_frames: usize) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        let setup = ProcessSetup {
+            process_mode: 0,
+            symbolic_sample_size: 0,
+            max_samples_per_block: max_frames as i32,
+            sample_rate,
+        };
+        // SAFETY: `object` is a live, inactive processor and `setup` is a
+        // valid struct for the call.
+        let result = unsafe { ((*table).setup_processing)(object, &setup) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!(
+                "setupProcessing returned {result}"
+            )))
+        }
+    }
+
+    fn set_processing(&self, on: bool) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        // SAFETY: `object` is a live processor.
+        let result = unsafe { ((*table).set_processing)(object, u8::from(on)) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!("setProcessing returned {result}")))
+        }
+    }
+
+    fn process(&self, data: &mut ProcessData) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ProcessorVtbl>(object) };
+        // SAFETY: `object` is a live processor in the processing state, and
+        // `data` points at valid planar buffers for this call.
+        let result = unsafe { ((*table).process)(object, data) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Ffi(format!("process returned {result}")))
+        }
+    }
+}
+
+impl Drop for Processor {
+    fn drop(&mut self) {
+        // SAFETY: the processor holds one reference.
+        unsafe { release(self.raw.as_ptr()) };
+    }
+}
+
+#[allow(dead_code)]
+struct HostVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    get_name: unsafe extern "system" fn(*mut c_void, *mut u16) -> TResult,
+    create_instance:
+        unsafe extern "system" fn(*mut c_void, *const u8, *const u8, *mut *mut c_void) -> TResult,
+}
+
+#[repr(C)]
+#[allow(dead_code)]
+struct HostApplication {
+    vtbl: *const HostVtbl,
+}
+
+static HOST_VTBL: HostVtbl = HostVtbl {
+    query_interface: host_query_interface,
+    add_ref: host_add_ref,
+    release: host_release,
+    get_name: host_get_name,
+    create_instance: host_create_instance,
+};
+
+static HOST: OnceLock<usize> = OnceLock::new();
+
+unsafe extern "system" fn host_query_interface(
+    object: *mut c_void,
+    iid: *const u8,
+    out: *mut *mut c_void,
+) -> TResult {
+    if iid.is_null() || out.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    // SAFETY: VST3 interface ids are 16 bytes.
+    let iid = unsafe { std::slice::from_raw_parts(iid, 16) };
+    if iid == IID_HOST_APPLICATION || iid == IID_FUNKNOWN {
+        // SAFETY: `out` was checked above.
+        unsafe { *out = object };
+        K_RESULT_OK
+    } else {
+        // SAFETY: `out` was checked above.
+        unsafe { *out = std::ptr::null_mut() };
+        K_RESULT_FALSE
+    }
+}
+
+unsafe extern "system" fn host_add_ref(_object: *mut c_void) -> u32 {
+    2
+}
+
+unsafe extern "system" fn host_release(_object: *mut c_void) -> u32 {
+    1
+}
+
+unsafe extern "system" fn host_get_name(_object: *mut c_void, name: *mut u16) -> TResult {
+    if name.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let units: Vec<u16> = "RustDAW".encode_utf16().chain(std::iter::once(0)).collect();
+    if units.len() > 128 {
+        return K_INVALID_ARGUMENT;
+    }
+    // SAFETY: `name` points at a String128 buffer from the plugin.
+    unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), name, units.len()) };
+    K_RESULT_OK
+}
+
+unsafe extern "system" fn host_create_instance(
+    _object: *mut c_void,
+    _cid: *const u8,
+    _iid: *const u8,
+    out: *mut *mut c_void,
+) -> TResult {
+    if !out.is_null() {
+        // SAFETY: `out` is writable when it is not null.
+        unsafe { *out = std::ptr::null_mut() };
+    }
+    K_RESULT_FALSE
+}
+
+/// One loaded VST3 module with one initialized audio processor.
+///
+/// The field order is the drop order: the processor, the component, the
+/// factory and then the library. The module must stay mapped until every
+/// object is released.
+pub struct Vst3Instance {
+    processor: Processor,
+    component: Component,
+    // Ownership only: these two keep the module and factory alive, and the
+    // field order drops them after the objects they own.
+    _factory: Factory,
+    _library: Library,
+    channels: usize,
+    max_frames: usize,
+    sample_rate: f64,
+    latency: u32,
+    tail: u32,
+    active: bool,
+}
+
+impl Vst3Instance {
+    /// Load a module and prepare it for 48 kHz and 1024-frame blocks.
+    pub fn load(path: &Path) -> Result<Self, PluginError> {
+        Self::load_with(path, 48_000.0, 1_024)
+    }
+
+    /// Load a module and prepare it for one sample rate and block size.
+    pub fn load_with(
+        path: &Path,
+        sample_rate: f64,
+        max_frames: usize,
+    ) -> Result<Self, PluginError> {
+        if !sample_rate.is_finite() || sample_rate <= 0.0 || max_frames == 0 {
+            return Err(PluginError::InvalidValue);
+        }
+        if max_frames > i32::MAX as usize {
+            return Err(PluginError::InvalidValue);
+        }
+        let module = inner_module(path)?;
+
+        // SAFETY: the loader maps the file and runs the module's initializers.
+        // Loading a native module is the risk this layer exists to contain;
+        // only trusted files should reach it.
+        let library = unsafe { Library::new(&module) }
+            .map_err(|error| PluginError::Module(format!("{}: {error}", module.display())))?;
+
+        // SAFETY: the symbol name is NUL-terminated. If it is absent, `get`
+        // returns an error and the closure below is not called.
+        let entry = unsafe { library.get::<Vst3FactoryFn>(b"GetPluginFactory\0") }
+            .map_err(|error| PluginError::Module(format!("GetPluginFactory: {error}")))?;
+        // SAFETY: the module exports a VST3 factory entry point.
+        let factory = unsafe { Factory::from_raw(entry()) }?;
+
+        let class = audio_class(&factory)?;
+        let component = unsafe { Component::from_raw(factory.create(&class.cid)?) }?;
+        component.initialize(host_application())?;
+        let processor =
+            unsafe { Processor::from_raw(component.query_interface(&IID_AUDIO_PROCESSOR)?) }?;
+
+        if component.bus_count(0, 0) != 1 || component.bus_count(0, 1) != 1 {
+            return Err(PluginError::Ffi(format!(
+                "`{}` needs one audio bus in and one out",
+                class.name
+            )));
+        }
+        if !processor.supports_f32() {
+            return Err(PluginError::Ffi(format!(
+                "`{}` does not process 32-bit samples",
+                class.name
+            )));
+        }
+        let arrangement = processor.bus_arrangement(0)?;
+        let channels = arrangement.count_ones() as usize;
+        if channels == 0 || channels > MAX_CHANNELS {
+            return Err(PluginError::Ffi(format!(
+                "`{}` has {channels} input channels",
+                class.name
+            )));
+        }
+        processor.set_bus_arrangements(arrangement)?;
+        processor.setup(sample_rate, max_frames)?;
+        component.set_active(true)?;
+        processor.set_processing(true)?;
+
+        let latency = processor.latency();
+        let tail = processor.tail();
+        Ok(Self {
+            processor,
+            component,
+            _factory: factory,
+            _library: library,
+            channels,
+            max_frames,
+            sample_rate,
+            latency,
+            tail,
+            active: true,
+        })
+    }
+
+    /// Channel count of the main input and output bus.
+    pub const fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// Sample rate the processor was set up for.
+    pub const fn sample_rate(&self) -> f64 {
+        self.sample_rate
+    }
+
+    /// Largest block `process_block` accepts.
+    pub const fn max_frames(&self) -> usize {
+        self.max_frames
+    }
+
+    /// Processing delay in samples.
+    pub const fn latency_samples(&self) -> u32 {
+        self.latency
+    }
+
+    /// Samples that can follow the last input.
+    pub const fn tail_samples(&self) -> u32 {
+        self.tail
+    }
+
+    /// True when the component is active and processing.
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Stop, change the sample rate or block size, start again.
+    pub fn prepare(&mut self, sample_rate: f64, max_frames: usize) -> Result<(), PluginError> {
+        if !sample_rate.is_finite() || sample_rate <= 0.0 || max_frames == 0 {
+            return Err(PluginError::InvalidValue);
+        }
+        if max_frames > i32::MAX as usize {
+            return Err(PluginError::InvalidValue);
+        }
+        if self.active {
+            self.processor.set_processing(false)?;
+            self.component.set_active(false)?;
+            self.active = false;
+        }
+        self.processor.setup(sample_rate, max_frames)?;
+        self.component.set_active(true)?;
+        self.processor.set_processing(true)?;
+        self.active = true;
+        self.sample_rate = sample_rate;
+        self.max_frames = max_frames;
+        self.latency = self.processor.latency();
+        Ok(())
+    }
+
+    /// Run one planar f32 block through the plugin.
+    ///
+    /// The input and output blocks must have the plugin channel count and the
+    /// same frame count. The plugin may read the input pointers only during
+    /// the call, as the VST3 ABI requires.
+    pub fn process_block(
+        &mut self,
+        context: &ProcessContext,
+        input: &rustdaw_engine::AudioBlock,
+        output: &mut rustdaw_engine::AudioBlock,
+    ) -> Result<(), PluginError> {
+        if !self.active {
+            return Err(PluginError::NotActive);
+        }
+        if input.channels() != self.channels || output.channels() != self.channels {
+            return Err(PluginError::ShapeMismatch {
+                expected_channels: self.channels,
+                expected_frames: input.frames(),
+                actual_channels: input.channels(),
+                actual_frames: input.frames(),
+            });
+        }
+        if input.frames() != output.frames() {
+            return Err(PluginError::ShapeMismatch {
+                expected_channels: self.channels,
+                expected_frames: input.frames(),
+                actual_channels: output.channels(),
+                actual_frames: output.frames(),
+            });
+        }
+        let frames = input.frames();
+        if frames > self.max_frames {
+            return Err(PluginError::Ffi(format!(
+                "block of {frames} frames is larger than {}",
+                self.max_frames
+            )));
+        }
+        if f64::from(context.sample_rate) != self.sample_rate {
+            return Err(PluginError::Ffi(format!(
+                "plugin is set up for {} Hz, not {} Hz",
+                self.sample_rate, context.sample_rate
+            )));
+        }
+
+        let mut input_ptrs: Vec<*mut f32> = (0..self.channels)
+            .map(|channel| input.channel(channel).as_ptr().cast_mut())
+            .collect();
+        let mut output_ptrs: Vec<*mut f32> = (0..self.channels)
+            .map(|channel| output.channel_mut(channel).as_mut_ptr())
+            .collect();
+        let mut input_bus = AudioBusBuffers {
+            num_channels: self.channels as i32,
+            silence_flags: 0,
+            channel_buffers32: input_ptrs.as_mut_ptr(),
+        };
+        let mut output_bus = AudioBusBuffers {
+            num_channels: self.channels as i32,
+            silence_flags: 0,
+            channel_buffers32: output_ptrs.as_mut_ptr(),
+        };
+        let mut data = ProcessData::new(&mut input_bus, &mut output_bus, frames);
+        self.processor.process(&mut data)
+    }
+}
+
+impl Drop for Vst3Instance {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.processor.set_processing(false);
+            let _ = self.component.set_active(false);
+        }
+        self.component.terminate();
+        // Fields drop next: processor, component, factory, library.
+    }
+}
+
+fn audio_class(factory: &Factory) -> Result<ClassInfo, PluginError> {
+    let count = factory.count_classes();
+    if !(0..=MAX_CLASSES).contains(&count) {
+        return Err(PluginError::Ffi(format!("factory reports {count} classes")));
+    }
+    for index in 0..count {
+        let info = factory.class_info(index)?;
+        if is_audio_class(&info.category) {
+            return Ok(ClassInfo {
+                cid: info.cid,
+                name: fixed_str(&info.name),
+            });
+        }
+    }
+    Err(PluginError::Ffi("module has no Audio Module Class".into()))
+}
+
+fn is_audio_class(category: &[u8; 32]) -> bool {
+    fixed_str(category).split('|').next().map(str::trim) == Some("Audio Module Class")
+}
+
+fn fixed_str(bytes: &[u8]) -> String {
+    let end = bytes
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+/// The one host application object shared by every instance. A plugin may
+/// keep the pointer after `initialize`, so the object is leaked for the
+/// process lifetime.
+fn host_application() -> *mut c_void {
+    let address = *HOST.get_or_init(|| {
+        let host = HostApplication { vtbl: &HOST_VTBL };
+        Box::into_raw(Box::new(host)) as usize
+    });
+    address as *mut c_void
+}

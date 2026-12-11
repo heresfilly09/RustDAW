@@ -10,9 +10,14 @@
 //! VST3 audio crosses the boundary as `IComponent` (14 slots) plus
 //! `IAudioPluginStream` (5 slots, unit `AudioPlugIntf`); the generic stream is
 //! `TGenericPluginStream` (24 B, 5 slots). See `07-plugin-host.md` section 2.
+//!
+//! `Vst3Instance` in `vst3.rs` is the real path: it loads a module and drives
+//! `IComponent` and `IAudioProcessor`. The trait impl below joins it to the
+//! chain, so a loaded module and a safe test stage look the same to the host.
 
 use rustdaw_engine::AudioBlock;
 
+use crate::vst3::Vst3Instance;
 use crate::PluginError;
 
 /// Timing and transport for one block.
@@ -83,6 +88,25 @@ pub trait PluginProcessor {
         } else {
             Err(PluginError::BadState("plugin has no state".into()))
         }
+    }
+}
+
+impl PluginProcessor for Vst3Instance {
+    fn process(
+        &mut self,
+        context: &ProcessContext,
+        input: &AudioBlock,
+        output: &mut AudioBlock,
+    ) -> Result<(), PluginError> {
+        self.process_block(context, input, output)
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency_samples()
+    }
+
+    fn tail(&self) -> u32 {
+        self.tail_samples()
     }
 }
 

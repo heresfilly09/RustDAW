@@ -1,10 +1,14 @@
-#![forbid(unsafe_code)]
-//! Safe model of the Plugin Host layers in `reference-engine.dll`.
+#![deny(unsafe_op_in_unsafe_fn)]
+//! Plugin Host layers from `reference-engine.dll`.
 //!
-//! The crate keeps the reference boundaries: a format scanner, a block
-//! processor chain, a CLAP factory, a parameter queue, a state container, a
-//! bridge sandbox and an editor host. It does not load native modules; the
-//! RVAs in the notes are evidence labels only.
+//! The crate keeps the reference boundaries: a format scanner that probes
+//! native modules, a block processor chain, a real VST3 loader, a CLAP
+//! factory, a parameter queue, a state container, a bridge sandbox and an
+//! editor host.
+//!
+//! The scanner and the VST3 loader open native modules, so unsafe code stays
+//! at the boundary: `vst3.rs` holds every raw pointer and vtable call, and
+//! `scan::probe_module` reads the export table. The rest of the crate is safe.
 //!
 //! See `docs/re-notes/07-plugin-host.md`.
 
@@ -16,6 +20,7 @@ pub mod process;
 pub mod sandbox;
 pub mod scan;
 pub mod state;
+pub mod vst3;
 
 pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
 pub use gui::{EditorHost, EditorSize, EditorState, PluginEditor};
@@ -25,8 +30,12 @@ pub use process::{Chain, PluginProcessor, ProcessContext};
 pub use sandbox::{
     BridgeChannel, BridgeKind, BridgeMessage, Sandbox, SandboxMode, SandboxPolicy, SandboxState,
 };
-pub use scan::{identify, scan_dir, scan_dirs, PluginInfo, PluginKind, ScanOptions};
+pub use scan::{
+    identify, inner_module, probe_module, scan_dir, scan_dirs, EntryPoint, ModuleExports,
+    PluginInfo, PluginKind, ScanOptions,
+};
 pub use state::{ByteStream, PluginState, SeekMode, StateContainer, StateEntry};
+pub use vst3::Vst3Instance;
 
 use core::fmt;
 
@@ -93,6 +102,10 @@ pub enum PluginError {
     },
     /// The sandbox bridge refused a message or stopped.
     Sandbox(String),
+    /// A native module did not load or does not export an entry point.
+    Module(String),
+    /// A VST3 object returned an error, or the ABI contract broke.
+    Ffi(String),
     /// The editor host refused a change.
     Editor(String),
     /// A file operation failed.
@@ -129,6 +142,8 @@ impl fmt::Display for PluginError {
                 write!(f, "state of {bytes} bytes is larger than {limit}")
             }
             Self::Sandbox(message) => write!(f, "sandbox error: {message}"),
+            Self::Module(message) => write!(f, "module error: {message}"),
+            Self::Ffi(message) => write!(f, "VST3 error: {message}"),
             Self::Editor(message) => write!(f, "editor error: {message}"),
             Self::Io(message) => write!(f, "file error: {message}"),
         }

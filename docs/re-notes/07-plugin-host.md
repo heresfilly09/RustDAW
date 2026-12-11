@@ -7,8 +7,8 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 
 | Layer | Reference evidence | Rust module | Confidence |
 |-------|--------------------|-------------|------------|
-| VST3 scanning | `TPluginFormat` 40 B / 15 slots, `TPluginFormatVST3` 48 B, `TPluginFormatList` 96 B, `TPluginFileInfo` 120 B, `TPluginLocator` 56 B, `TPluginSearchPathList` 40 B; `LoadLibraryW` / `GetProcAddress` imports | `scan.rs` | format classes and loader imports confirmed; walk order candidate |
-| VST3 processing | `TBaseAudioPlugin` 1960 B / 119 slots, `TVST3Plugin` 2432 B / 119 slots / 47 overrides, `TVSTPlugin` 2528 B / 121 slots / 42, `TCLAPPlugin` 2504 B / 119 slots / 22; `IComponent` 14 slots, `IAudioPluginStream` 5 slots | `process.rs` | shared base and ABI slot counts confirmed; slot roles candidate |
+| VST3 scanning | `TPluginFormat` 40 B / 15 slots, `TPluginFormatVST3` 48 B, `TPluginFormatList` 96 B, `TPluginFileInfo` 120 B, `TPluginLocator` 56 B, `TPluginSearchPathList` 40 B; `LoadLibraryW` / `GetProcAddress` imports | `scan.rs` | format classes and loader imports confirmed; export probe implemented; walk order candidate |
+| VST3 processing | `TBaseAudioPlugin` 1960 B / 119 slots, `TVST3Plugin` 2432 B / 119 slots / 47 overrides, `TVSTPlugin` 2528 B / 121 slots / 42, `TCLAPPlugin` 2504 B / 119 slots / 22; `IComponent` 14 slots, `IAudioPluginStream` 5 slots | `process.rs`, `vst3.rs` | shared base and ABI slot counts confirmed; real `IPluginFactory` / `IComponent` / `IAudioProcessor` calls implemented; slot roles candidate |
 | CLAP support | `TCLAPPlugin` 2504 B / 119 slots / 22 overrides, `TCLAPPluginEditor` 128 B, `TCLAPPanel` 1432 B, `TCLAPPlugin.TEventList` 40 B, `TPluginFormatCLAP` 48 B; `clap_entry`; CLAP failure strings | `clap.rs` | classes and strings confirmed; id rules candidate |
 | Parameter automation | `TVST3ParameterChanges` 32 B / 6 slots, `TVST3ParamValueQueue` 40 B / 7 slots, `TVST3ParamValue` record, `IComponentHandler` 7 slots, `IAudioPluginHost` 28 slots, `TVST3ParamMenuInfo` 312 B | `param.rs` | interface slots confirmed; ramp shape candidate |
 | State save/restore | `TVST3BStream` 32 B / 7 slots (`IBStream`), read body 0x761CE0, `TExtractedPluginState` 64 B, `TVSTPresetFile` 2616 B, `TBStream` 56 B / 7 slots | `state.rs` | stream forwarding and interface confirmed; container layout is Rust's |
@@ -21,6 +21,10 @@ The module imports `LoadLibraryA`, `LoadLibraryW`, `LoadLibraryExW`,
 modules by path at run time. It also imports `CreateProcessW`,
 `CreateFileMappingW`, `OpenFileMappingW` and `CreateEventW`; those belong to the
 out-of-process bridge in section 6.
+
+The Rust crate crosses the same boundary. `scan::probe_module` loads a module
+and resolves its entry points; `Vst3Instance` in `vst3.rs` keeps the module
+loaded and drives the VST3 objects. Section 9 lists the ABI subset.
 
 ## 1. VST3 scanning
 
@@ -68,9 +72,19 @@ The scan order inside one directory follows the file system, then the whole
 list is sorted, so the result is stable. The reference order is not observed;
 that is candidate.
 
-The scan uses the file name only. It does not probe `VSTPluginMain`,
-`GetPluginFactory` or `clap_entry`; that probe belongs to the loader layer and
-needs an FFI boundary, which the crate does not cross.
+The scan now opens each found file and probes its exports with `libloading`:
+`GetPluginFactory` for VST3, `VSTPluginMain` for VST2 and the `clap_entry`
+data symbol for CLAP. The result is an `Option<EntryPoint>` on `PluginInfo`.
+A file that does not load, or that exports none of the three names, stays in
+the list with `entry: None`, so one broken file does not stop a scan.
+
+A VST3 bundle is resolved to its inner module before the load: the host looks
+in `Contents/<arch>/` first, then in `Contents` and one level below it. The
+bundle path stays the identity of the plugin; the inner file is only the
+module.
+
+The probe only reads the export table. It does not call the entry point; the
+loader does that in section 9.
 
 ## 2. VST3 audio processing
 
@@ -120,6 +134,10 @@ The Rust model keeps the call shape, not the 119 Delphi slots:
 Which base slot runs `process` is not named in the image, so the mapping is
 candidate. The 47 VST3 overrides and the 42 VST2 overrides are counted from
 their vtables, which is confirmed.
+
+The safe chain above and the real module share one trait. `Vst3Instance`
+implements `PluginProcessor`, so `Chain::add` accepts a loaded module. The
+vtable call path is in section 9.
 
 ## 3. CLAP support
 
@@ -352,11 +370,60 @@ stream are fields of the one plugin object, not of separate owners.
   attach; `close_editor` needs an open editor.
 
 The processor trait has default state methods. A plugin without state saves an
-empty chunk and accepts only an empty load. A real module replaces both. The
-loader still needs the FFI boundary, so a `HostedPlugin` here is built from a
-Rust processor, not from a native module.
+empty chunk and accepts only an empty load. A real module replaces both. A
+`HostedPlugin` can now hold a `Vst3Instance`, but the state methods are still
+the trait default: the component's `getState` and `setState` are not wired yet
+(section 11).
 
-## 9. Rust tests
+## 9. Real module loading
+
+`vst3.rs` is the only unsafe module. It loads a module with `libloading` (which
+calls `LoadLibraryW` and `GetProcAddress` on Windows) and drives the published
+VST3 ABI. The layouts and interface ids come from the VST3 SDK headers
+`ivstcomponent.h`, `ivstaudioprocessor.h`, `ivsthostapplication.h` and
+`ipluginbase.h`.
+
+The load order:
+
+1. `GetPluginFactory()` returns `IPluginFactory`.
+2. `countClasses` and `getClassInfo` walk the class table. The host keeps the
+   entry whose category starts with `Audio Module Class`.
+3. `createInstance(cid, IID_IComponent)` returns the component.
+4. `IComponent::initialize` receives a minimal `IHostApplication` named
+   `RustDAW`.
+5. `queryInterface(IID_IAudioProcessor)` returns the audio processor.
+6. The host needs one audio bus in and one out, checks
+   `canProcessSampleSize(kSample32)`, reads the input arrangement, then calls
+   `setBusArrangements`, `setupProcessing`, `setActive(true)` and
+   `setProcessing(true)`.
+
+`process_block` builds one `ProcessData` with one `AudioBusBuffers` for input
+and one for output, each holding one pointer per channel. The block is planar
+f32. The sample rate must match the prepared rate. `prepare` stops the
+component, changes the rate or block size and starts it again.
+
+The field order of `ProcessData` is the ABI, not the constructor call list:
+`processMode`, `symbolicSampleSize`, `numSamples`, `numInputs`, `numOutputs`,
+then `inputs`, `outputs`, the two parameter-change pointers, the two event
+pointers and `processContext`. The Rust struct matches that order.
+
+The wrappers in `vst3.rs` own one reference each and call `release` on drop.
+`Vst3Instance` declares the processor, component, factory and library in that
+order, so the module unloads last. Every pointer comes from one module call
+and is checked for null.
+
+Limits: no edit controller, no parameter changes, no process context, no
+`getState` or `setState`, and one bus pair only. A module that needs a
+controller before `setActive` can fail. The error is `PluginError::Ffi` or
+`PluginError::Module`, with the failing call and result code where the call
+returns one.
+
+Tests use a mock module built by `build.rs` from
+`tests/fixture/mock_plugin.rs`. It is a real DLL with a factory, a component
+and a stereo gain processor, so the tests exercise the ABI and not a Rust
+trait.
+
+## 10. Rust tests
 
 `cargo test -p rustdaw-plugins` covers:
 
@@ -380,12 +447,25 @@ Rust processor, not from a native module.
 - resize and focus guards, content scale changes and size limits;
 - hosted instance processing, save and load, a format mismatch, editor open
   and close;
-- non-finite parameter, queue and lane values.
+- non-finite parameter, queue and lane values;
+- probing a real module for all three entry points;
+- a scan that marks a real module as a VST3 plugin;
+- loading the mock module, two-channel gain flow, latency, shape refusal and
+  `prepare`;
+- a chain that runs a loaded module.
 
-## 10. Open questions
+## 11. Open questions
 
 1. The 15 `TPluginFormat` slot roles. Slot 0 of the base class is `ret`
    (0x5015B0), a no-op default, so the scan entry is another slot.
 2. The search-path order and whether the engine caches `TPluginFileInfo` by
    file hash or by index.
 3. The VST3 module-info probe order (`TVST3ModulePluginInfo`).
+4. The edit controller path: `getControllerClassId`, `IEditController` and
+   `IConnectionPoint`. The crate does not create a controller yet.
+5. Parameter automation over the ABI: `IParameterChanges`, `IParamValueQueue`
+   and `IComponentHandler`. The `param.rs` model is not wired to a module.
+6. The process context: tempo, transport state and sample position. The host
+   passes a null `processContext`.
+7. Multi-bus and side-chain arrangements. The host accepts one bus pair.
+8. Module state over `IBStream`. `getState` and `setState` are not called.

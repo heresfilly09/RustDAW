@@ -188,6 +188,7 @@ mod tests {
             path: "plugins/volume.vst3".into(),
             kind: PluginKind::Vst3,
             name: "Volume".into(),
+            entry: None,
         }
     }
 
