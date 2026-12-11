@@ -297,14 +297,20 @@ the transport runs, and the loop behavior are **open**. The UX rule is
 The Rust model has `PlayMode::{Pattern, Song}`. `Playlist::events` switches on
 the mode:
 
-- **Pattern mode** tiles the selected pattern from tick zero. A pattern that
-  starts at tick 0 plays again at each pattern-length boundary. Notes keep
-  their velocity, pan, pitch, slide and porta fields. The event track is zero
+- **Pattern mode** tiles the selected pattern from the start of the range. A
+  whole-bar pattern repeats on bar boundaries that follow the time-signature
+  map, so a 1-bar pattern repeats after 384 ticks in 4/4 and after 288 ticks
+  in 3/4. A partial pattern repeats on its own tick length. A note past the
+  loop length of its section is dropped or trimmed. Notes keep their
+  velocity, pan, pitch, slide and porta fields. The event track is zero
   because a pattern is not a playlist track.
 - **Song mode** reads pattern clips on audible tracks. Track mute and solo are
   applied. A clip's source offset shifts the pattern notes, and the clip end
-  trims note lengths. Audio and automation clips produce no note events in
-  this path.
+  trims note lengths. For a clip that starts on a bar line and is not
+  stretched, the pattern length is mapped from the clip start, so a clip that
+  crosses a change uses the shorter or longer bars of both sections and drops
+  notes past the mapped length. Other clips keep the pattern's own tick
+  length. Audio and automation clips produce no note events in this path.
 - **Clip properties in Song mode** are applied to each note event. The event
   gain is the clip gain times the fade gain at the note tick. The clip pan is
   added to the note pan and clamped to -64..=64. The clip pitch in cents is
@@ -313,9 +319,12 @@ the mode:
   The event keeps `reversed` and `stretch` so a renderer can reverse and
   resample audio in the same way. `gain` already includes the fade; do not
   multiply by `fade` again. Pattern mode uses unchanged values.
-- **Limits:** audio clips still produce no events, so the clip properties are
-  stored for audio but not rendered. The time-signature map is a queryable
-  model; event resolution and pattern length do not read it yet.
+- **Limits:** pattern notes keep their source ticks. The map changes the loop
+  and trim length, not the note positions inside a loop. Bar numbers follow an
+  off-bar change, but pattern content lines up with the bar grid only when the
+  change sits on a bar line. A stretched clip keeps the pattern's own tick
+  length. Audio clips still produce no events, so the clip properties are
+  stored for audio but not rendered.
 
 The pattern-mode tiling is a model. The reference tutorial says the same
 pattern can repeat, but the exact repeat ownership (clip length or pattern
@@ -371,9 +380,16 @@ still increments the bar number. The fields are private, so an invalid
 signature cannot be built and the bar math cannot divide by zero.
 
 `Playlist` wraps the map with `time_signatures`, `time_signature_at`,
-`set_time_signature`, `remove_time_signature`, `bar_beat` and `bar_tick`.
-The bar and beat functions walk each change segment, so a 4/4 section followed
-by a 3/4 section keeps correct bar numbering.
+`set_time_signature`, `remove_time_signature`, `bar_beat`, `bar_tick` and
+`pattern_length`. The bar and beat functions walk each change segment, so a
+4/4 section followed by a 3/4 section keeps correct bar numbering.
+`length_for_bars(start, bars)` returns the ticks from a start tick to the
+start of the bar `bars` bars later, using the same bar numbering as `bar_beat`
+and `bar_tick`. An off-bar change and a start inside a bar both stop at the
+right bar line. `pattern_length` uses it for a pattern whose length is a whole
+number of 4/4 bars; a partial pattern keeps its tick length. Pattern mode
+repeats on that mapped length, and Song mode uses the length at the clip start
+for its note trim when the clip starts on a bar line and is not stretched.
 
 ## 7. Rust mapping and tests
 
@@ -388,7 +404,7 @@ by a 3/4 section keeps correct bar numbering.
 | Playback mode toolbar | `PlayMode` |
 | Pattern and clip note resolution | `PlaylistEvent` |
 
-`cargo test -p rustdaw-playlist` covers 30 tests:
+`cargo test -p rustdaw-playlist` covers 36 tests:
 
 - track ids, remove, reorder, mute and solo;
 - clip defaults, property checks, overlap refusal and move;
@@ -404,6 +420,9 @@ by a 3/4 section keeps correct bar numbering.
 - reversed and stretched clip time mapping;
 - time-signature math, bar/beat conversion, change replacement and removal,
   off-bar changes and a later section's beat range;
+- per-section bar lengths at off-bar changes and mid-bar starts, pattern
+  length mapping, Pattern mode repeats on signature bar lines, a clip that
+  spans a signature change, and a mid-bar clip;
 - song end from clips.
 
 ## 8. Open questions

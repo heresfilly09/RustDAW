@@ -8,7 +8,7 @@
 //!
 //! See `09-playlist.md` for the evidence table.
 
-use rustdaw_sequencer::{PatternBank, Tick};
+use rustdaw_sequencer::{Note, Pattern, PatternBank, Tick, BAR_TICKS};
 
 use crate::{
     automation::AutomationClip,
@@ -531,6 +531,19 @@ impl Playlist {
         self.time_sigs.bar_tick(bar, beat)
     }
 
+    /// Tick length of a pattern that starts at `start`.
+    ///
+    /// A pattern whose length is a whole number of 4/4 bars follows the
+    /// signature sections from `start`; a partial pattern keeps its own tick
+    /// length.
+    pub fn pattern_length(&self, pattern: &Pattern, start: Tick) -> Tick {
+        if pattern.length >= BAR_TICKS && pattern.length % BAR_TICKS == 0 {
+            self.time_sigs.length_for_bars(start, pattern.bars())
+        } else {
+            pattern.length
+        }
+    }
+
     /// Playback mode.
     pub const fn mode(&self) -> PlayMode {
         self.mode
@@ -578,7 +591,11 @@ impl Playlist {
         }
     }
 
-    /// Resolve one pattern, tiled from tick zero to the end of the range.
+    /// Resolve one pattern, tiled from the start of the range to its end.
+    ///
+    /// A whole-bar pattern repeats at bar boundaries that follow the
+    /// time-signature map, so its loop length can change at each section. A
+    /// partial pattern repeats on its own tick length.
     pub fn pattern_events(
         &self,
         bank: &PatternBank,
@@ -598,14 +615,24 @@ impl Playlist {
         if pattern.length < 1 {
             return Ok(Vec::new());
         }
+        let whole_bars = pattern.length >= BAR_TICKS && pattern.length % BAR_TICKS == 0;
+        let bars = pattern.bars();
+        let mut repeat = if whole_bars {
+            let bar = (self.bar_beat(from)?.0 / u64::from(bars)) * u64::from(bars);
+            self.bar_tick(bar, 0)?
+        } else {
+            from.div_euclid(pattern.length)
+                .max(0)
+                .saturating_mul(pattern.length)
+        };
         let mut out = Vec::new();
-        let mut repeat = from
-            .div_euclid(pattern.length)
-            .max(0)
-            .saturating_mul(pattern.length);
         while repeat < to {
+            let loop_length = self.pattern_length(pattern, repeat);
+            if loop_length < 1 {
+                break;
+            }
             for note in pattern.notes.iter() {
-                if note.start >= pattern.length {
+                if note.start >= loop_length {
                     continue;
                 }
                 let tick = repeat.saturating_add(note.start);
@@ -615,27 +642,19 @@ impl Playlist {
                 if tick >= to {
                     break;
                 }
-                let note_end = note.end().min(pattern.length);
+                let note_end = note.end().min(loop_length);
                 let length = (note_end - note.start).max(1);
-                out.push(PlaylistEvent {
-                    tick,
-                    key: note.key,
-                    velocity: note.velocity,
-                    length,
-                    pan: note.pan,
-                    pitch: note.pitch,
-                    gain: 1.0,
-                    fade: 1.0,
-                    reversed: false,
-                    stretch: 1.0,
-                    slide: note.slide,
-                    porta: note.porta,
-                    track: 0,
-                    pattern: pattern_id,
-                    clip: 0,
-                });
+                out.push(pattern_event(note, tick, length, pattern_id));
             }
-            repeat = repeat.saturating_add(pattern.length);
+            repeat = if whole_bars {
+                let next = self.bar_tick(self.bar_beat(repeat)?.0 + u64::from(bars), 0)?;
+                if next <= repeat {
+                    break;
+                }
+                next
+            } else {
+                repeat.saturating_add(pattern.length)
+            };
         }
         out.sort_by_key(|event| (event.tick, event.key));
         Ok(out)
@@ -674,25 +693,38 @@ impl Playlist {
             let pattern = bank
                 .get(pattern_id)
                 .ok_or(PlaylistError::UnknownPattern(pattern_id))?;
-            if pattern.length < 1 {
-                continue;
-            }
             let clip_end = clip.end();
             let stretch = if clip.stretch.is_finite() && clip.stretch > 0.0 {
                 clip.stretch
             } else {
                 1.0
             };
+            // The mapped length is a timeline length and the pattern notes are
+            // in source ticks. They line up only when the clip starts on a bar
+            // line and is not stretched; other placements keep the pattern's
+            // own tick length.
+            let on_bar = self
+                .bar_beat(clip.start)
+                .and_then(|(bar, _)| self.bar_tick(bar, 0))
+                .is_ok_and(|tick| tick == clip.start);
+            let pattern_length = if on_bar && (stretch - 1.0).abs() < f32::EPSILON {
+                self.pattern_length(pattern, clip.start)
+            } else {
+                pattern.length
+            };
+            if pattern_length < 1 {
+                continue;
+            }
             let source_span = (clip.length as f32 * stretch).round() as Tick;
             for note in pattern.notes.iter() {
-                if note.start >= pattern.length {
+                if note.start >= pattern_length {
                     continue;
                 }
                 let rel = note.start - clip.offset;
                 if rel < 0 || rel >= source_span {
                     continue;
                 }
-                let note_length = (note.end().min(pattern.length) - note.start).max(1);
+                let note_length = (note.end().min(pattern_length) - note.start).max(1);
                 let (local, source_length) = if clip.reversed {
                     let mirrored = source_span - rel - note_length;
                     if mirrored < 0 {
@@ -764,6 +796,28 @@ impl Playlist {
             }
         }
         Ok(())
+    }
+}
+
+/// One Pattern mode note event. Pattern mode has no clip and keeps the note
+/// fields unchanged.
+fn pattern_event(note: &Note, tick: Tick, length: Tick, pattern_id: u32) -> PlaylistEvent {
+    PlaylistEvent {
+        tick,
+        key: note.key,
+        velocity: note.velocity,
+        length,
+        pan: note.pan,
+        pitch: note.pitch,
+        gain: 1.0,
+        fade: 1.0,
+        reversed: false,
+        stretch: 1.0,
+        slide: note.slide,
+        porta: note.porta,
+        track: 0,
+        pattern: pattern_id,
+        clip: 0,
     }
 }
 
@@ -985,6 +1039,81 @@ mod tests {
         assert!(playlist.remove_time_signature(0).is_err());
         playlist.remove_time_signature(768).unwrap();
         assert_eq!(playlist.bar_tick(1, 0).unwrap(), 384);
+    }
+
+    #[test]
+    fn pattern_length_follows_signature_sections() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 2).unwrap();
+        let mut playlist = playlist();
+        assert_eq!(playlist.pattern_length(bank.get(id).unwrap(), 0), 768);
+        playlist.set_time_signature(384, 3, 4).unwrap();
+        assert_eq!(playlist.pattern_length(bank.get(id).unwrap(), 0), 672);
+        assert_eq!(playlist.pattern_length(bank.get(id).unwrap(), 384), 576);
+        bank.get_mut(id).unwrap().length = 96;
+        assert_eq!(playlist.pattern_length(bank.get(id).unwrap(), 0), 96);
+    }
+
+    #[test]
+    fn pattern_mode_repeats_on_bar_lines_per_signature() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 1).unwrap();
+        bank.get_mut(id)
+            .unwrap()
+            .notes
+            .add(Note::new(60, 0, 24).unwrap())
+            .unwrap();
+        let mut playlist = playlist();
+        playlist.set_time_signature(384, 3, 4).unwrap();
+        let events = playlist.pattern_events(&bank, id, 0, 960).unwrap();
+        let ticks: Vec<Tick> = events.iter().map(|event| event.tick).collect();
+        assert_eq!(ticks, vec![0, 384, 672]);
+
+        let events = playlist.pattern_events(&bank, id, 200, 960).unwrap();
+        let ticks: Vec<Tick> = events.iter().map(|event| event.tick).collect();
+        assert_eq!(ticks, vec![384, 672]);
+    }
+
+    #[test]
+    fn a_clip_spanning_a_signature_change_follows_bars() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 2).unwrap();
+        let pattern = bank.get_mut(id).unwrap();
+        pattern.notes.add(Note::new(60, 0, 24).unwrap()).unwrap();
+        pattern.notes.add(Note::new(62, 384, 24).unwrap()).unwrap();
+        pattern.notes.add(Note::new(64, 700, 24).unwrap()).unwrap();
+
+        let mut playlist = playlist();
+        playlist.set_time_signature(384, 3, 4).unwrap();
+        let clip = PlaylistClip::new(ClipKind::Pattern { pattern: id }, 1, 0, 672, 0).unwrap();
+        playlist.add_clip(clip).unwrap();
+
+        assert_eq!(playlist.pattern_length(bank.get(id).unwrap(), 0), 672);
+        assert_eq!(playlist.bar_beat(384).unwrap(), (1, 0));
+        let events = playlist.song_events(&bank, 0, 1000).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].tick, 0);
+        assert_eq!(events[1].tick, 384);
+        assert_eq!(events[1].length, 24);
+    }
+
+    #[test]
+    fn a_mid_bar_clip_keeps_its_pattern_content() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 1).unwrap();
+        let pattern = bank.get_mut(id).unwrap();
+        pattern.notes.add(Note::new(60, 0, 24).unwrap()).unwrap();
+        pattern.notes.add(Note::new(64, 300, 24).unwrap()).unwrap();
+
+        let mut playlist = playlist();
+        playlist.set_time_signature(384, 3, 4).unwrap();
+        let clip = PlaylistClip::new(ClipKind::Pattern { pattern: id }, 1, 200, 384, 0).unwrap();
+        playlist.add_clip(clip).unwrap();
+
+        let events = playlist.song_events(&bank, 0, 1000).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].tick, 200);
+        assert_eq!(events[1].tick, 500);
     }
 
     #[test]

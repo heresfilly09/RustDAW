@@ -220,6 +220,20 @@ impl TimeSigMap {
         }
         Err(PlaylistError::InvalidBar { bar, beat })
     }
+
+    /// Length in ticks from `start` to the start of the bar `bars` bars later.
+    /// The bar numbering is the same as `bar_beat`, so an off-bar change and a
+    /// start inside a bar both stop at the right bar line.
+    pub fn length_for_bars(&self, start: Tick, bars: u32) -> Tick {
+        let start = start.max(0);
+        let Ok((bar, _)) = self.bar_beat(start) else {
+            return 0;
+        };
+        match self.bar_tick(bar.saturating_add(u64::from(bars)), 0) {
+            Ok(end) => (end - start).max(0),
+            Err(_) => 0,
+        }
+    }
 }
 
 /// Full or partial bars in a segment. A partial bar counts as one bar so that
@@ -308,5 +322,30 @@ mod tests {
         assert_eq!(map.bar_tick(2, 5).unwrap(), 768 + 5 * 48);
         assert_eq!(map.bar_beat(1008).unwrap(), (2, 5));
         assert!(map.bar_tick(2, 7).is_err());
+    }
+
+    #[test]
+    fn bar_lengths_follow_each_change() {
+        let mut map = TimeSigMap::default();
+        map.set(768, TimeSignature::new(3, 4).unwrap()).unwrap();
+        assert_eq!(map.length_for_bars(0, 1), 384);
+        assert_eq!(map.length_for_bars(0, 2), 768);
+        assert_eq!(map.length_for_bars(0, 3), 1056);
+        assert_eq!(map.length_for_bars(768, 2), 576);
+        assert_eq!(map.length_for_bars(0, 0), 0);
+    }
+
+    #[test]
+    fn bar_lengths_stop_at_off_bar_changes_and_mid_bar_starts() {
+        let mut map = TimeSigMap::default();
+        map.set(100, TimeSignature::new(3, 4).unwrap()).unwrap();
+        assert_eq!(map.length_for_bars(0, 1), 100);
+        assert_eq!(map.length_for_bars(0, 2), 388);
+        assert_eq!(map.length_for_bars(99, 1), 1);
+
+        let mut map = TimeSigMap::default();
+        map.set(384, TimeSignature::new(3, 4).unwrap()).unwrap();
+        assert_eq!(map.length_for_bars(200, 1), 184);
+        assert_eq!(map.length_for_bars(200, 2), 472);
     }
 }
