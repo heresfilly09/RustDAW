@@ -85,6 +85,28 @@ struct SessionNote {
     porta: bool,
 }
 
+/// One event in a captured live MIDI take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordedMidiEvent {
+    /// Pattern tick when the event reached the session.
+    pub tick: Tick,
+    /// MIDI channel, 0..=15.
+    pub channel: u8,
+    /// Message kind.
+    pub kind: LiveMidiKind,
+    /// First data byte.
+    pub data1: u8,
+    /// Second data byte.
+    pub data2: u8,
+}
+
+/// A MIDI take captured from the live input.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiveMidiTake {
+    /// Events in arrival order.
+    pub events: Vec<RecordedMidiEvent>,
+}
+
 /// One MIDI event waiting for its block.
 #[derive(Clone, Copy, Debug)]
 struct RecordEvent {
@@ -116,7 +138,10 @@ pub struct PlaybackSession {
     midi_events: Receiver<LiveMidiEvent>,
     midi_sender: Sender<LiveMidiEvent>,
     live_notes: [Option<u64>; 128],
+    live_note_channel: [u8; 128],
     live_track: u32,
+    live_events: Vec<RecordedMidiEvent>,
+    live_takes: Vec<LiveMidiTake>,
 }
 
 impl PlaybackSession {
@@ -197,7 +222,10 @@ impl PlaybackSession {
             midi_events,
             midi_sender,
             live_notes: [None; 128],
+            live_note_channel: [0; 128],
             live_track: 0,
+            live_events: Vec::new(),
+            live_takes: Vec::new(),
         })
     }
 
@@ -261,6 +289,11 @@ impl PlaybackSession {
         self.midi.takes()
     }
 
+    /// Takes captured from the live MIDI input, oldest first.
+    pub fn live_midi_takes(&self) -> &[LiveMidiTake] {
+        &self.live_takes
+    }
+
     /// True while the session holds an open take.
     pub const fn is_recording(&self) -> bool {
         self.recording
@@ -287,13 +320,13 @@ impl PlaybackSession {
         if !self.running {
             self.start()?;
         }
-        self.accept_live_midi()?;
         let want_record = state == STATE_RECORDING;
         if want_record && !self.recording {
             self.begin_recording(true)?;
         } else if !want_record && self.recording {
             self.stop_recording()?;
         }
+        self.accept_live_midi()?;
         let block_start = self.engine.clock().position();
         let block = self.transport.advance(output.frames());
         self.engine
@@ -321,9 +354,19 @@ impl PlaybackSession {
     /// yet.
     fn accept_live_midi(&mut self) -> Result<(), ProjectError> {
         let now = self.engine.clock().position();
+        let tick = self.transport.tick_at_sample_floor(now);
         let track = self.live_track;
         while let Ok(event) = self.midi_events.try_recv() {
             let key = usize::from(event.key());
+            if self.recording {
+                self.live_events.push(RecordedMidiEvent {
+                    tick,
+                    channel: event.channel,
+                    kind: event.kind,
+                    data1: event.data1,
+                    data2: event.data2,
+                });
+            }
             match event.kind {
                 LiveMidiKind::NoteOn => {
                     if let Some(id) = self.live_notes[key].take() {
@@ -337,6 +380,7 @@ impl PlaybackSession {
                         .schedule_note(now, live_note_on(&event, id, track))
                         .map_err(|error| ProjectError::Transport(error.to_string()))?;
                     self.live_notes[key] = Some(id);
+                    self.live_note_channel[key] = event.channel;
                 }
                 LiveMidiKind::NoteOff => {
                     if let Some(id) = self.live_notes[key].take() {
@@ -378,6 +422,7 @@ impl PlaybackSession {
             .set_loop(range)
             .map_err(|error| ProjectError::Record(error.to_string()))?;
         self.record_events.clear();
+        self.live_events.clear();
         self.recording = true;
         if resume {
             self.queue_current_pass();
@@ -400,6 +445,22 @@ impl PlaybackSession {
             .map_err(|error| ProjectError::Record(error.to_string()))?;
         if self.transport.is_recording() {
             self.transport.play();
+        }
+        let stop_tick = self.transport.position_tick();
+        for (key, note) in self.live_notes.iter().enumerate() {
+            if note.is_some() {
+                self.live_events.push(RecordedMidiEvent {
+                    tick: stop_tick,
+                    channel: self.live_note_channel[key],
+                    kind: LiveMidiKind::NoteOff,
+                    data1: key as u8,
+                    data2: 0,
+                });
+            }
+        }
+        if !self.live_events.is_empty() {
+            let events = std::mem::take(&mut self.live_events);
+            self.live_takes.push(LiveMidiTake { events });
         }
         self.record_events.clear();
         self.recording = false;
@@ -506,6 +567,7 @@ impl PlaybackSession {
         self.next_note_id = 1;
         self.pass = 0;
         self.live_notes = [None; 128];
+        self.live_note_channel = [0; 128];
     }
 
     /// Put one loop pass in the engine queue. Pass zero is the first, partial

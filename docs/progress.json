@@ -260,7 +260,8 @@
         },
         {
           "name": "MIDI recording",
-          "status": "done"
+          "status": "done",
+          "progress": "live notes + CC + bend take"
         },
         {
           "name": "Playback scheduler",
@@ -470,7 +471,7 @@
         {
           "name": "MIDI device input",
           "status": "done",
-          "progress": "loopMIDI note + VST3 instrument"
+          "progress": "loopMIDI input + live take"
         },
         {
           "name": "Take WAV writer",

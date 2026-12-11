@@ -39,6 +39,7 @@ pub use project::{
     ProjectTrack,
 };
 pub use rustdaw_sequencer::{Tick, PPQ};
+pub use session::{LiveMidiTake, RecordedMidiEvent};
 pub use session::{PlaybackSession, SessionHandle};
 pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};
 
