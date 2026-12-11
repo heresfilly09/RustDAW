@@ -224,8 +224,8 @@ impl Playlist {
         let mut left = original.clone();
         let mut right = original.clone();
         left.length = at - left.start;
-        left.fades.fade_out = left.fades.fade_out.min(left.length);
         left.fades.fade_in = left.fades.fade_in.min(left.length);
+        left.fades.fade_out = 0;
         right.id = right_id;
         right.start = at;
         right.length = original_end - at;
@@ -282,7 +282,14 @@ impl Playlist {
                 end: right_clip.start,
             });
         }
-        self.clips[left_index].length = left_clip.length.saturating_add(right_clip.length);
+        let length = left_clip.length.saturating_add(right_clip.length);
+        let fade_out = right_clip
+            .fades
+            .fade_out
+            .min(length.saturating_sub(left_clip.fades.fade_in));
+        let merged = &mut self.clips[left_index];
+        merged.length = length;
+        merged.fades.fade_out = fade_out;
         self.clips.remove(right_index);
         Ok(())
     }
@@ -345,14 +352,12 @@ impl Playlist {
         name: impl Into<String>,
     ) -> Result<usize, PlaylistError> {
         let marker = Marker::new(tick, name, 0)?;
-        self.markers.push(marker);
-        self.markers
-            .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.name.cmp(&b.name)));
-        Ok(self
-            .markers
-            .iter()
-            .position(|known| known.tick == tick)
-            .unwrap_or(0))
+        let index = self.markers.partition_point(|known| {
+            known.tick < marker.tick
+                || (known.tick == marker.tick && known.name.as_str() < marker.name.as_str())
+        });
+        self.markers.insert(index, marker);
+        Ok(index)
     }
 
     /// Remove a marker by sorted index.
@@ -424,13 +429,9 @@ impl Playlist {
         name: impl Into<String>,
     ) -> Result<usize, PlaylistError> {
         let region = Region::new(start, end, name, 0)?;
-        self.regions.push(region);
-        self.regions.sort_by_key(|known| known.start);
-        Ok(self
-            .regions
-            .iter()
-            .position(|known| known.start == start)
-            .unwrap_or(0))
+        let index = self.regions.partition_point(|known| known.start < start);
+        self.regions.insert(index, region);
+        Ok(index)
     }
 
     /// Remove a region by sorted index.
@@ -466,13 +467,11 @@ impl Playlist {
         let marker = self.markers[index].clone();
         let region = Region::new(marker.tick, end, marker.name, marker.color)?;
         self.markers.remove(index);
-        self.regions.push(region);
-        self.regions.sort_by_key(|known| known.start);
-        Ok(self
+        let region_index = self
             .regions
-            .iter()
-            .position(|known| known.start == marker.tick)
-            .unwrap_or(0))
+            .partition_point(|known| known.start < region.start);
+        self.regions.insert(region_index, region);
+        Ok(region_index)
     }
 
     /// Turn a region into a marker at its start.
@@ -483,14 +482,12 @@ impl Playlist {
         let region = self.regions[index].clone();
         self.regions.remove(index);
         let marker = Marker::new(region.start, region.name, region.color)?;
-        self.markers.push(marker);
-        self.markers
-            .sort_by(|a, b| a.tick.cmp(&b.tick).then_with(|| a.name.cmp(&b.name)));
-        Ok(self
-            .markers
-            .iter()
-            .position(|known| known.tick == region.start)
-            .unwrap_or(0))
+        let marker_index = self.markers.partition_point(|known| {
+            known.tick < marker.tick
+                || (known.tick == marker.tick && known.name.as_str() < marker.name.as_str())
+        });
+        self.markers.insert(marker_index, marker);
+        Ok(marker_index)
     }
 
     /// Playback mode.
@@ -561,7 +558,10 @@ impl Playlist {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
-        let mut repeat = from.div_euclid(pattern.length).max(0) * pattern.length;
+        let mut repeat = from
+            .div_euclid(pattern.length)
+            .max(0)
+            .saturating_mul(pattern.length);
         while repeat < to {
             for note in pattern.notes.iter() {
                 if note.start >= pattern.length {
@@ -633,7 +633,10 @@ impl Playlist {
                 if note.start >= pattern.length {
                     continue;
                 }
-                let tick = clip.start - clip.offset + note.start;
+                let tick = clip
+                    .start
+                    .saturating_sub(clip.offset)
+                    .saturating_add(note.start);
                 if tick < clip.start || tick >= clip_end || tick < from || tick >= to {
                     continue;
                 }
@@ -761,6 +764,50 @@ mod tests {
     }
 
     #[test]
+    fn split_handles_fades_at_the_cut() {
+        let mut playlist = playlist();
+        let id = playlist
+            .add_clip(PlaylistClip::new(ClipKind::Pattern { pattern: 1 }, 1, 0, 96, 0).unwrap())
+            .unwrap();
+        playlist.set_fades(id, 48, 48).unwrap();
+        let (left, right) = playlist.split_clip(id, 48).unwrap();
+        assert_eq!(playlist.clip(left).unwrap().fades.fade_in, 48);
+        assert_eq!(playlist.clip(left).unwrap().fades.fade_out, 0);
+        assert_eq!(playlist.clip(right).unwrap().fades.fade_in, 0);
+        assert_eq!(playlist.clip(right).unwrap().fades.fade_out, 48);
+        playlist.merge_clips(left, right).unwrap();
+        let merged = playlist.clip(left).unwrap();
+        assert_eq!(merged.length, 96);
+        assert_eq!(merged.fades.fade_out, 48);
+    }
+
+    #[test]
+    fn duplicate_and_trim_copy_the_source_window() {
+        let mut playlist = playlist();
+        let mut clip = PlaylistClip::new(ClipKind::Audio { source: 7 }, 1, 0, 96, 24).unwrap();
+        clip.gain = 0.5;
+        clip.pan = -20;
+        clip.reversed = true;
+        clip.fades.fade_in = 12;
+        clip.fades.fade_out = 24;
+        let id = playlist.add_clip(clip).unwrap();
+        playlist.trim_clip(id, 24, 48, 12).unwrap();
+        assert_eq!(playlist.clip(id).unwrap().start, 24);
+        assert_eq!(playlist.clip(id).unwrap().length, 48);
+        assert_eq!(playlist.clip(id).unwrap().offset, 12);
+        let copy = playlist.duplicate_clip(id, 1, 96).unwrap();
+        let copy = playlist.clip(copy).unwrap();
+        assert_ne!(copy.id, id);
+        assert_eq!(copy.start, 96);
+        assert_eq!(copy.offset, 12);
+        assert_eq!(copy.gain, 0.5);
+        assert_eq!(copy.pan, -20);
+        assert!(copy.reversed);
+        assert_eq!(copy.fades.fade_in, 12);
+        assert_eq!(copy.fades.fade_out, 24);
+    }
+
+    #[test]
     fn pattern_clip_offsets_and_trim() {
         let mut bank = bank_with_note(60, 24, 96);
         let mut playlist = playlist();
@@ -809,7 +856,10 @@ mod tests {
             .add_point(AutomationPoint::new(48, 1.0).unwrap())
             .unwrap();
         let id = playlist.add_automation(automation).unwrap();
-        assert_eq!(playlist.automation(id).unwrap().points.len(), 2);
+        let linked = playlist.automation(id).unwrap();
+        assert_eq!(linked.points.len(), 2);
+        assert_eq!(linked.target.parameter, 1);
+        assert_eq!(linked.target.label, "Volume");
         assert!(playlist
             .automation_mut(id)
             .unwrap()
@@ -824,6 +874,24 @@ mod tests {
         assert_eq!(playlist.regions()[region].end, 192);
         assert_eq!(playlist.region_to_marker(region).unwrap(), 0);
         assert_eq!(playlist.markers()[0].name, "Verse");
+    }
+
+    #[test]
+    fn duplicate_marker_ticks_return_inserted_indexes() {
+        let mut playlist = playlist();
+        assert_eq!(playlist.add_marker(96, "Z").unwrap(), 0);
+        assert_eq!(playlist.add_marker(96, "A").unwrap(), 0);
+        assert_eq!(playlist.markers()[0].name, "A");
+        assert_eq!(playlist.markers()[1].name, "Z");
+        playlist.rename_marker(1, "Y").unwrap();
+        assert_eq!(playlist.markers()[0].name, "A");
+        assert_eq!(playlist.markers()[1].name, "Y");
+
+        assert_eq!(playlist.add_region(10, 20, "Z").unwrap(), 0);
+        assert_eq!(playlist.add_region(10, 30, "A").unwrap(), 0);
+        assert_eq!(playlist.regions()[0].name, "A");
+        assert_eq!(playlist.marker_to_region(0, 200).unwrap(), 2);
+        assert_eq!(playlist.regions()[2].name, "A");
     }
 
     #[test]

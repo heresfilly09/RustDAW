@@ -259,7 +259,7 @@ impl AutomationClip {
         if tick < self.start || tick >= self.end() || self.points.is_empty() {
             return 0.0;
         }
-        let local = tick - self.start + self.offset;
+        let local = tick - self.start;
         if local <= self.points[0].tick {
             return self.points[0].value;
         }
@@ -271,7 +271,7 @@ impl AutomationClip {
             let [a, b] = pair else {
                 continue;
             };
-            if local < a.tick || local > b.tick {
+            if local < a.tick || local >= b.tick {
                 continue;
             }
             let span = (b.tick - a.tick) as f64;
@@ -360,5 +360,30 @@ mod tests {
         assert_eq!(clip.value_at(148), 1.0);
         assert_eq!(clip.value_at(195), 1.0);
         assert_eq!(clip.value_at(196), 0.0);
+    }
+
+    #[test]
+    fn values_use_clip_local_ticks_and_exact_point_boundaries() {
+        let mut clip = AutomationClip::new(
+            1,
+            AutomationTarget::new(7, "Volume").unwrap(),
+            100,
+            96,
+            24,
+            AutomationMode::Envelope,
+        )
+        .unwrap();
+        let mut a = AutomationPoint::new(0, 0.0).unwrap();
+        a.curve = CurveMode::Linear;
+        clip.add_point(a).unwrap();
+        let mut b = AutomationPoint::new(48, 1.0).unwrap();
+        b.curve = CurveMode::Hold;
+        clip.add_point(b).unwrap();
+        clip.add_point(AutomationPoint::new(72, 0.0).unwrap())
+            .unwrap();
+        assert_eq!(clip.value_at(100), 0.0);
+        assert!((clip.value_at(124) - 0.5).abs() < 1e-9);
+        assert_eq!(clip.value_at(148), 1.0);
+        assert_eq!(clip.value_at(172), 0.0);
     }
 }

@@ -70,6 +70,8 @@ published fields and offsets are:
 
 | Offset | Field | Role |
 |--------|-------|------|
+| 0x7C0 | `OkBtn` | OK |
+| 0x7C8 | `ResetBtn` | Reset |
 | 0x7D0 | `LevelsBox` | Level display |
 | 0x7D8 | `PitchLabel` | Pitch label |
 | 0x7E0 | `PitchWheel` | Pitch in semitones |
@@ -79,22 +81,31 @@ published fields and offsets are:
 | 0x800 | `LengthSelect` | Length control |
 | 0x808 | `TimeSelect` | Time unit control |
 | 0x810 | `PitchFineWheel` | Fine pitch |
+| 0x818 | `FineLabel` | Fine pitch label |
 | 0x820 | `ReverseClipBox` | Reverse flag |
 | 0x828 | `GainWheel` | Gain |
-| 0x840 | `ClipMutedBox` | Mute flag |
-| 0x848 | `ChanSettingsBtn` | Channel settings |
+| 0x830 | `GainLabel` | Gain label |
+| 0x838 | `ClipMutedBox` | Mute flag |
+| 0x840 | `ChanSettingsBtn` | Channel settings |
+| 0x848 | `MuteLabel` | Mute label |
 | 0x850 | `MuteSelect` | Mute mode |
 | 0x858 | `ReverseSelect` | Reverse mode |
+| 0x860 | `ReverseLabel` | Reverse label |
 | 0x868 | `SetModeBox` | Set mode |
-| 0x880 | `KnobMenu` | Knob menu |
+| 0x870 | `SetModeLabel` | Mode label |
+| 0x878 | `KnobMenu` | Knob menu |
+| 0x880 | `KnobResetMenu` | Reset menu |
+| 0x888 | `KnobNormalizeMenu` | Normalize menu |
+| 0x890 | `KnobNormalizeMultiselMenu` | Normalize selection |
 | 0x898 | `PanWheel` | Pan |
+| 0x8A0 | `PanLabel` | Pan label |
 | 0x8A8 | `ResetStretchBtn` | Reset stretch |
 
 The method table names `FormCreate`, `FormShow`, `GainWheelChange`,
 `GainWheelRelease`, `SetModeBoxChange`, `MuteSelectChange`,
 `ClipMutedBoxClick`, `TimeSelectRelease`, `ResetStretchBtnClick` and
-`ChanSettingsBtnClick` at RVAs 0xE29930, 0xE2C080, 0xE2AD20, 0xE2AFE0,
-0xE2ACB0, 0xE2CEF0, 0xE2CB50, 0xE2D490, 0xE2BFE0 and 0xE2CA30. This confirms
+`ChanSettingsBtnClick` at RVAs 0xA29930, 0xA2C080, 0xA2AD20, 0xA2AFE0,
+0xA2ACB0, 0xA2CEF0, 0xA2CB50, 0xA2D490, 0xA2BFE0 and 0xA2CA30. This confirms
 that the form edits timing, gain, pan, pitch, mute, reverse and stretch.
 
 `TPLMergeArrangementForm` is 2016 bytes with 110 slots and class ref
@@ -132,7 +143,9 @@ Editing is modeled by `move_clip`, `trim_clip`, `slip_clip`, `split_clip`,
 refused. Split keeps the source offset of the right part. Merge requires the
 same source and adjacent ends; the reference merge form has selectable modes,
 so the exact merge policy is **candidate**. Fades are a linear model, not a
-reference fade curve.
+reference fade curve. Clip gain, pan, pitch, reverse and stretch are stored and
+copied by the edit operations, but Song mode note events do not apply them yet;
+that render path is **open**.
 
 Audio clips carry no sample data in this crate. Their placement, timing and
 fade tests are real; audio decoding and playback are **open**.
@@ -191,7 +204,9 @@ offset, mode, muted flag and sorted local points. `value_at` maps a song tick
 to the local point range and interpolates. Linear and hold are direct; the
 curve uses `t^(2^tension)`, which is a **model**, not a recovered formula.
 Envelope removal keeps at least two points and LFO removal keeps at least one.
-The clip cannot have two points on one tick.
+The clip cannot have two points on one tick. `AutomationMode::Lfo` is stored and
+uses the one-point minimum, but `value_at` still reads the point list as an
+envelope; the LFO oscillation rule is **open**.
 
 The automation rows in the tracker and README move to Done with this section.
 The exact target-link encoding and the envelope render path are **open**.
@@ -209,8 +224,10 @@ published fields are:
 
 | Offset | Field |
 |--------|-------|
-| 0x7A0 | `CountSelect` |
-| 0x7B0 | `SpacingSelect` |
+| 0x7A8 | `CountSelect` |
+| 0x7B0 | `CountLabel` |
+| 0x7B8 | `SpacingSelect` |
+| 0x7C0 | `SpacingLabel` |
 
 That is a counted marker series: a count and a spacing. The Rust
 `add_marker_series` follows it.
@@ -305,15 +322,18 @@ loop a pattern inside one clip.
 | Playback mode toolbar | `PlayMode` |
 | Pattern and clip note resolution | `PlaylistEvent` |
 
-`cargo test -p rustdaw-playlist` covers 17 tests:
+`cargo test -p rustdaw-playlist` covers 21 tests:
 
 - track ids, remove, reorder, mute and solo;
 - clip defaults, property checks, overlap refusal and move;
-- split, slip, merge, duplicate and fade bounds;
+- split, slip, trim, merge, duplicate and fade bounds;
+- split with fades at the cut and merge fade restoration;
 - pattern offset, trim and note-length clipping;
 - Pattern mode tiling versus Song mode clip reading;
-- automation point ordering, minimum counts and value lookup;
-- marker sorting, next/previous jump, marker series and region conversion;
+- automation point ordering, minimum counts, clip-local lookup and exact
+  point boundaries;
+- marker sorting, next/previous jump, duplicate ticks, marker series and
+  region conversion;
 - song end from clips.
 
 ## 7. Open questions
