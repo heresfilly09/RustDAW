@@ -8,8 +8,10 @@
 //!
 //! See `docs/re-notes/07-plugin-host.md`.
 
+pub mod process;
 pub mod scan;
 
+pub use process::{Chain, PluginProcessor, ProcessContext};
 pub use scan::{identify, scan_dir, scan_dirs, PluginInfo, PluginKind, ScanOptions};
 
 use core::fmt;
@@ -35,6 +37,8 @@ pub enum PluginError {
         /// Requested parameter.
         id: u32,
     },
+    /// A chain stage index is not in the chain.
+    InvalidStage(usize),
     /// A parameter range is empty or not finite.
     InvalidRange {
         /// Lower bound.
@@ -46,6 +50,8 @@ pub enum PluginError {
     NotFound(String),
     /// The plugin instance is not active.
     NotActive,
+    /// The audio block layer refused a block.
+    Block(String),
     /// A CLAP factory or descriptor breaks the ABI rules.
     Clap(String),
     /// A state blob has a bad magic, version or length.
@@ -79,9 +85,11 @@ impl fmt::Display for PluginError {
                 "block shape {actual_channels}x{actual_frames} does not match {expected_channels}x{expected_frames}"
             ),
             Self::InvalidParam { id } => write!(f, "parameter {id} is not in the set"),
+            Self::InvalidStage(index) => write!(f, "chain stage {index} is not in the chain"),
             Self::InvalidRange { min, max } => write!(f, "invalid parameter range {min}..{max}"),
             Self::NotFound(path) => write!(f, "not found: {path}"),
             Self::NotActive => f.write_str("plugin instance is not active"),
+            Self::Block(message) => write!(f, "audio block error: {message}"),
             Self::Clap(message) => write!(f, "CLAP error: {message}"),
             Self::BadState(message) => write!(f, "bad plugin state: {message}"),
             Self::StateTooLarge { bytes, limit } => {
@@ -90,6 +98,25 @@ impl fmt::Display for PluginError {
             Self::Sandbox(message) => write!(f, "sandbox error: {message}"),
             Self::Editor(message) => write!(f, "editor error: {message}"),
             Self::Io(message) => write!(f, "file error: {message}"),
+        }
+    }
+}
+
+impl From<rustdaw_engine::EngineError> for PluginError {
+    fn from(error: rustdaw_engine::EngineError) -> Self {
+        match error {
+            rustdaw_engine::EngineError::ShapeMismatch {
+                expected_channels,
+                expected_frames,
+                actual_channels,
+                actual_frames,
+            } => Self::ShapeMismatch {
+                expected_channels,
+                expected_frames,
+                actual_channels,
+                actual_frames,
+            },
+            other => Self::Block(other.to_string()),
         }
     }
 }

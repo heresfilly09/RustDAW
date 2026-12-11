@@ -177,7 +177,7 @@
         },
         {
           "name": "VST3 processing",
-          "status": "not_started"
+          "status": "done"
         },
         {
           "name": "CLAP support",

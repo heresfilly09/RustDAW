@@ -1,0 +1,428 @@
+//! Block processing through a plugin chain.
+//!
+//! The reference has one plugin base for every hosted format:
+//! `TBaseAudioPlugin` (1960 B, 119 slots). `TVST3Plugin` (2432 B, 119 slots,
+//! unit `VST3Plug`) overrides 55 slots, `TVSTPlugin` (2528 B, 121 slots, unit
+//! `VSTPlug`) overrides 51, and `TCLAPPlugin` (2504 B, 119 slots, unit
+//! `CLAPPlug`) overrides 32. The host therefore drives every format through one
+//! call shape, and the format classes only replace parts of it.
+//!
+//! VST3 audio crosses the boundary as `IComponent` (14 slots) plus
+//! `IAudioPluginStream` (5 slots, unit `AudioPlugIntf`); the generic stream is
+//! `TGenericPluginStream` (24 B, 5 slots). See `07-plugin-host.md` section 2.
+
+use rustdaw_engine::AudioBlock;
+
+use crate::PluginError;
+
+/// Timing and transport for one block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProcessContext {
+    /// Sample rate in Hz.
+    pub sample_rate: u32,
+    /// Frames in the block.
+    pub frames: usize,
+    /// Global sample of frame zero.
+    pub start_sample: u64,
+    /// True while the transport runs.
+    pub playing: bool,
+    /// Tempo in beats per minute.
+    pub tempo: f64,
+}
+
+impl ProcessContext {
+    /// Build a playing context at the default tempo of 120 BPM.
+    pub fn new(sample_rate: u32, frames: usize, start_sample: u64) -> Self {
+        Self {
+            sample_rate,
+            frames,
+            start_sample,
+            playing: true,
+            tempo: 120.0,
+        }
+    }
+
+    /// End sample, exclusive.
+    pub const fn end_sample(&self) -> u64 {
+        self.start_sample + self.frames as u64
+    }
+}
+
+/// One hosted plugin that processes planar blocks.
+pub trait PluginProcessor {
+    /// Fill `output` from `input`. Both blocks have the chain shape.
+    fn process(
+        &mut self,
+        context: &ProcessContext,
+        input: &AudioBlock,
+        output: &mut AudioBlock,
+    ) -> Result<(), PluginError>;
+
+    /// Processing delay in samples.
+    fn latency(&self) -> u32 {
+        0
+    }
+
+    /// Samples that can follow the last input.
+    fn tail(&self) -> u32 {
+        0
+    }
+
+    /// Drop held samples, for example on a transport jump.
+    fn reset(&mut self) {}
+}
+
+/// A serial chain of plugins with one scratch block per stage.
+pub struct Chain {
+    processors: Vec<Box<dyn PluginProcessor>>,
+    stages: Vec<AudioBlock>,
+    bypass: Vec<bool>,
+    channels: usize,
+    frames: usize,
+    active: bool,
+}
+
+impl Chain {
+    /// Build an empty chain with one fixed block shape.
+    pub fn new(channels: usize, frames: usize) -> Result<Self, PluginError> {
+        let first = AudioBlock::new(channels, frames)
+            .map_err(|error| PluginError::InvalidKind(error.to_string()))?;
+        Ok(Self {
+            processors: Vec::new(),
+            stages: vec![first],
+            bypass: Vec::new(),
+            channels,
+            frames,
+            active: true,
+        })
+    }
+
+    /// Block shape.
+    pub const fn shape(&self) -> (usize, usize) {
+        (self.channels, self.frames)
+    }
+
+    /// Number of plugins.
+    pub fn len(&self) -> usize {
+        self.processors.len()
+    }
+
+    /// True when the chain passes audio through.
+    pub fn is_empty(&self) -> bool {
+        self.processors.is_empty()
+    }
+
+    /// Append one plugin. It gets its own scratch block.
+    pub fn add<P>(&mut self, processor: P) -> Result<usize, PluginError>
+    where
+        P: PluginProcessor + 'static,
+    {
+        let block = AudioBlock::new(self.channels, self.frames)
+            .map_err(|error| PluginError::InvalidKind(error.to_string()))?;
+        self.stages.push(block);
+        self.bypass.push(false);
+        self.processors.push(Box::new(processor));
+        Ok(self.processors.len() - 1)
+    }
+
+    /// Bypass one plugin, or clear its bypass.
+    pub fn set_bypass(&mut self, index: usize, bypass: bool) -> Result<(), PluginError> {
+        let slot = self
+            .bypass
+            .get_mut(index)
+            .ok_or(PluginError::InvalidStage(index))?;
+        *slot = bypass;
+        Ok(())
+    }
+
+    /// True when one plugin is bypassed.
+    pub fn is_bypassed(&self, index: usize) -> Result<bool, PluginError> {
+        self.bypass
+            .get(index)
+            .copied()
+            .ok_or(PluginError::InvalidStage(index))
+    }
+
+    /// Enable or disable the chain. A disabled chain refuses to process.
+    pub fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
+    /// True when the chain processes audio.
+    pub const fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Process one block. An empty chain copies the input.
+    pub fn process(
+        &mut self,
+        context: &ProcessContext,
+        input: &AudioBlock,
+        output: &mut AudioBlock,
+    ) -> Result<(), PluginError> {
+        if !self.active {
+            return Err(PluginError::NotActive);
+        }
+        if context.frames != self.frames {
+            return Err(PluginError::ShapeMismatch {
+                expected_channels: self.channels,
+                expected_frames: self.frames,
+                actual_channels: input.channels(),
+                actual_frames: context.frames,
+            });
+        }
+        check_shape(self.channels, self.frames, input)?;
+        check_shape(self.channels, self.frames, output)?;
+
+        let Self {
+            processors,
+            stages,
+            bypass,
+            ..
+        } = self;
+        stages[0].copy_from(input)?;
+        for index in 0..processors.len() {
+            let (left, right) = stages.split_at_mut(index + 1);
+            let source = &left[index];
+            let target = &mut right[0];
+            if bypass[index] {
+                target.copy_from(source)?;
+            } else {
+                processors[index].process(context, source, target)?;
+            }
+        }
+        output.copy_from(stages.last().expect("a chain has one stage"))?;
+        Ok(())
+    }
+
+    /// Total chain latency in samples.
+    pub fn latency(&self) -> u32 {
+        self.processors.iter().fold(0u32, |sum, processor| {
+            sum.saturating_add(processor.latency())
+        })
+    }
+
+    /// Total tail in samples.
+    pub fn tail(&self) -> u32 {
+        self.processors
+            .iter()
+            .fold(0u32, |sum, processor| sum.saturating_add(processor.tail()))
+    }
+
+    /// Reset every plugin.
+    pub fn reset(&mut self) {
+        for processor in &mut self.processors {
+            processor.reset();
+        }
+    }
+}
+
+fn check_shape(channels: usize, frames: usize, block: &AudioBlock) -> Result<(), PluginError> {
+    if block.channels() == channels && block.frames() == frames {
+        return Ok(());
+    }
+    Err(PluginError::ShapeMismatch {
+        expected_channels: channels,
+        expected_frames: frames,
+        actual_channels: block.channels(),
+        actual_frames: block.frames(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(start_sample: u64) -> ProcessContext {
+        ProcessContext::new(48_000, 8, start_sample)
+    }
+
+    fn block(value: f32) -> AudioBlock {
+        AudioBlock::filled(1, 8, value).unwrap()
+    }
+
+    struct Add(f32);
+
+    impl PluginProcessor for Add {
+        fn process(
+            &mut self,
+            _context: &ProcessContext,
+            input: &AudioBlock,
+            output: &mut AudioBlock,
+        ) -> Result<(), PluginError> {
+            output.copy_from(input)?;
+            for sample in output.data_mut() {
+                *sample += self.0;
+            }
+            Ok(())
+        }
+    }
+
+    struct Multiply(f32);
+
+    impl PluginProcessor for Multiply {
+        fn process(
+            &mut self,
+            _context: &ProcessContext,
+            input: &AudioBlock,
+            output: &mut AudioBlock,
+        ) -> Result<(), PluginError> {
+            output.copy_from(input)?;
+            output.scale(self.0);
+            Ok(())
+        }
+
+        fn latency(&self) -> u32 {
+            3
+        }
+
+        fn tail(&self) -> u32 {
+            9
+        }
+    }
+
+    /// Writes the block start sample into every frame.
+    struct Stamp;
+
+    impl PluginProcessor for Stamp {
+        fn process(
+            &mut self,
+            context: &ProcessContext,
+            _input: &AudioBlock,
+            output: &mut AudioBlock,
+        ) -> Result<(), PluginError> {
+            output.fill(context.start_sample as f32);
+            Ok(())
+        }
+    }
+
+    /// Adds one per call and resets to zero.
+    struct Counter(f32);
+
+    impl PluginProcessor for Counter {
+        fn process(
+            &mut self,
+            _context: &ProcessContext,
+            _input: &AudioBlock,
+            output: &mut AudioBlock,
+        ) -> Result<(), PluginError> {
+            self.0 += 1.0;
+            output.fill(self.0);
+            Ok(())
+        }
+
+        fn reset(&mut self) {
+            self.0 = 0.0;
+        }
+    }
+
+    #[test]
+    fn chain_runs_in_order() {
+        let mut chain = Chain::new(1, 8).unwrap();
+        chain.add(Add(1.0)).unwrap();
+        chain.add(Multiply(2.0)).unwrap();
+        let mut output = AudioBlock::new(1, 8).unwrap();
+        chain
+            .process(&context(0), &block(0.5), &mut output)
+            .unwrap();
+        assert_eq!(output.channel(0), &[3.0; 8]);
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain.latency(), 3);
+        assert_eq!(chain.tail(), 9);
+    }
+
+    #[test]
+    fn empty_chain_passes_the_input_through() {
+        let mut chain = Chain::new(1, 8).unwrap();
+        assert!(chain.is_empty());
+        let mut output = AudioBlock::new(1, 8).unwrap();
+        chain
+            .process(&context(0), &block(0.25), &mut output)
+            .unwrap();
+        assert_eq!(output.channel(0), &[0.25; 8]);
+    }
+
+    #[test]
+    fn bypass_skips_one_stage_and_checks_the_index() {
+        let mut chain = Chain::new(1, 8).unwrap();
+        chain.add(Add(1.0)).unwrap();
+        chain.add(Multiply(2.0)).unwrap();
+        chain.set_bypass(1, true).unwrap();
+        assert!(chain.is_bypassed(1).unwrap());
+        let mut output = AudioBlock::new(1, 8).unwrap();
+        chain
+            .process(&context(0), &block(0.5), &mut output)
+            .unwrap();
+        assert_eq!(output.channel(0), &[1.5; 8]);
+        assert_eq!(chain.set_bypass(2, true), Err(PluginError::InvalidStage(2)));
+        assert_eq!(chain.is_bypassed(2), Err(PluginError::InvalidStage(2)));
+    }
+
+    #[test]
+    fn chain_checks_the_block_shape() {
+        let mut chain = Chain::new(1, 8).unwrap();
+        let mut output = AudioBlock::new(2, 8).unwrap();
+        assert!(matches!(
+            chain.process(&context(0), &block(0.0), &mut output),
+            Err(PluginError::ShapeMismatch {
+                actual_channels: 2,
+                ..
+            })
+        ));
+        let mut short = AudioBlock::new(1, 8).unwrap();
+        let wrong_context = ProcessContext::new(48_000, 4, 0);
+        assert!(matches!(
+            chain.process(&wrong_context, &block(0.0), &mut short),
+            Err(PluginError::ShapeMismatch {
+                actual_frames: 4,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_context_reaches_every_plugin() {
+        let mut chain = Chain::new(1, 8).unwrap();
+        chain.add(Stamp).unwrap();
+        let mut output = AudioBlock::new(1, 8).unwrap();
+        chain
+            .process(&context(320), &block(0.0), &mut output)
+            .unwrap();
+        assert_eq!(output.channel(0), &[320.0; 8]);
+    }
+
+    #[test]
+    fn an_inactive_chain_refuses_to_process() {
+        let mut chain = Chain::new(1, 8).unwrap();
+        chain.set_active(false);
+        assert!(!chain.is_active());
+        let mut output = AudioBlock::new(1, 8).unwrap();
+        assert_eq!(
+            chain.process(&context(0), &block(0.0), &mut output),
+            Err(PluginError::NotActive)
+        );
+        chain.set_active(true);
+        chain
+            .process(&context(0), &block(0.0), &mut output)
+            .unwrap();
+    }
+
+    #[test]
+    fn reset_clears_held_state() {
+        let mut chain = Chain::new(1, 8).unwrap();
+        chain.add(Counter(0.0)).unwrap();
+        let mut output = AudioBlock::new(1, 8).unwrap();
+        chain
+            .process(&context(0), &block(0.0), &mut output)
+            .unwrap();
+        chain
+            .process(&context(8), &block(0.0), &mut output)
+            .unwrap();
+        assert_eq!(output.channel(0), &[2.0; 8]);
+        chain.reset();
+        chain
+            .process(&context(16), &block(0.0), &mut output)
+            .unwrap();
+        assert_eq!(output.channel(0), &[1.0; 8]);
+    }
+}

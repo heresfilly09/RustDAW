@@ -8,6 +8,7 @@ base 0x400000). RVAs below are evidence labels. The Rust crate is
 | Layer | Reference evidence | Rust module | Confidence |
 |-------|--------------------|-------------|------------|
 | VST3 scanning | `TPluginFormat` 40 B / 15 slots, `TPluginFormatVST3` 48 B, `TPluginFormatList` 96 B, `TPluginFileInfo` 120 B, `TPluginLocator` 56 B, `TPluginSearchPathList` 40 B; `LoadLibraryW` / `GetProcAddress` imports | `scan.rs` | format classes and loader imports confirmed; walk order candidate |
+| VST3 processing | `TBaseAudioPlugin` 1960 B / 119 slots, `TVST3Plugin` 2432 B / 119 slots / 55 overrides, `TVSTPlugin` 2528 B / 121 slots, `TCLAPPlugin` 2504 B / 119 slots; `IComponent` 14 slots, `IAudioPluginStream` 5 slots | `process.rs` | shared base and ABI slot counts confirmed; slot roles candidate |
 
 The module imports `LoadLibraryA`, `LoadLibraryW`, `LoadLibraryExW`,
 `GetProcAddress` and `FreeLibrary` from `kernel32.dll`, so it opens plugin
@@ -61,6 +62,55 @@ The scan order inside one directory follows the file system, then the whole
 list is sorted, so the result is stable. The reference order is not observed;
 that is candidate.
 
+## 2. VST3 audio processing
+
+The host has one plugin base and one subclass per format:
+
+| Class | Size | Slots | Parent | Unit | Overrides |
+|-------|------|-------|--------|------|-----------|
+| `TBaseAudioPlugin` | 1960 | 119 | `TObject` | `AudioPlug` | 119 (base table) |
+| `TVST3Plugin` | 2432 | 119 | `TBaseAudioPlugin` | `VST3Plug` | 55 |
+| `TVSTPlugin` | 2528 | 121 | `TBaseAudioPlugin` | `VSTPlug` | 51 |
+| `TCLAPPlugin` | 2504 | 119 | `TBaseAudioPlugin` | `CLAPPlug` | 32 |
+
+The base class owns the 119-slot call shape. A format subclass replaces only
+the slots it needs: VST3 replaces 55 of them, at indices 12, 25, 27, 30, 32-34,
+36, 38, 39, 44-46, 53-55, 57-62, 65, 67, 68, 70, 72-75, 78-81, 83-87, 91, 92,
+106-108, 110, 112 and 118. CLAP replaces 32, so the host can drive both through
+the same base pointer. A separate adapter class would not be needed.
+
+The VST3 side uses the published object model from `Vst3Base`:
+
+| Interface | Slots | Parent | Unit |
+|-----------|-------|--------|------|
+| `FUnknown` | 3 | `TObject` | `Vst3Base` |
+| `IPluginBase` | 5 | `FUnknown` | `Vst3Base` |
+| `IComponent` | 14 | `IPluginBase` | `Vst3Base` |
+| `IBStream` | 7 | `FUnknown` | `Vst3Base` |
+
+Those counts match the VST3 C++ vtables (`FUnknown` 3, `IPluginBase` 5,
+`IComponent` 14, `IBStream` 7), so the engine talks to the module through the
+published VST3 ABI. `IAudioPluginStream` (5 slots, unit `AudioPlugIntf`) is the
+host-side stream; `TGenericPluginStream` (24 B) implements it for the generic
+format.
+
+The Rust model keeps the call shape, not the 119 Delphi slots:
+
+- `PluginProcessor` is one plugin: `process`, `latency`, `tail`, `reset`.
+- `ProcessContext` carries rate, frames, start sample, transport state and
+  tempo.
+- `Chain` owns one scratch block per stage, so a block moves through the chain
+  without a new allocation. A bypassed stage copies its input. An empty chain
+  passes the input through. Latency and tail are sums.
+- `set_active` models `IComponent::setActive`; an inactive chain returns
+  `PluginError::NotActive`.
+- Shape errors are `PluginError::ShapeMismatch`; a bad stage index is
+  `PluginError::InvalidStage`.
+
+Which base slot runs `process` is not named in the image, so the mapping is
+candidate. The 55 VST3 overrides are counted from the vtable, which is
+confirmed.
+
 ## 7. Rust tests
 
 `cargo test -p rustdaw-plugins` covers:
@@ -68,7 +118,10 @@ that is candidate.
 - extension mapping and kind properties;
 - bundle, CLAP and VST2 discovery, with non-plugin files skipped;
 - the depth limit and a missing root;
-- duplicate roots and nameless paths.
+- duplicate roots and nameless paths;
+- chain order, empty pass-through, bypass and its index check;
+- block shape checks, context delivery, inactive refusal, latency/tail sums and
+  reset.
 
 ## 8. Open questions
 
