@@ -301,7 +301,7 @@
         {
           "name": "Audio clips",
           "status": "done",
-          "progress": "WAV/FLAC/MP3 app playback; master mix only"
+          "progress": "WAV/FLAC/MP3 playback through track strip"
         },
         {
           "name": "Automation lanes",

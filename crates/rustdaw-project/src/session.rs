@@ -13,11 +13,14 @@
 //!
 //! See `docs/re-notes/11-transport-project.md` sections 1, 3 and 4.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
+use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind};
+use rustdaw_mixer::ChannelStrip;
 use rustdaw_playlist::TimeSigMap;
 use rustdaw_record::{BitDepth, RecordFormat, RecordOptions, Recorder, Take};
 use rustdaw_sequencer::note::Note;
@@ -135,6 +138,50 @@ pub struct TimelineAudioClip {
     pub gain: f32,
     /// Decoded samples at the device rate.
     pub source: Arc<AudioClip>,
+    /// Source file, for project save and reload.
+    pub path: PathBuf,
+}
+
+/// Fader, pan, mute and solo for one arrangement track.
+///
+/// The session applies these settings through a real mixer `ChannelStrip`
+/// before the clip reaches the master. A track without settings stays at
+/// unity, center and audible.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackStripSettings {
+    /// Post-fader gain in dB, -96..=12.
+    pub gain_db: f32,
+    /// Pan, -64..=64.
+    pub pan: i8,
+    /// Mute flag.
+    pub mute: bool,
+    /// Solo flag.
+    pub solo: bool,
+}
+
+impl Default for TrackStripSettings {
+    fn default() -> Self {
+        Self {
+            gain_db: 0.0,
+            pan: 0,
+            mute: false,
+            solo: false,
+        }
+    }
+}
+
+impl TrackStripSettings {
+    fn apply(&self, strip: &mut ChannelStrip) -> Result<(), ProjectError> {
+        strip
+            .set_gain_db(self.gain_db)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        strip
+            .set_pan(f32::from(self.pan) / 64.0)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        strip.set_mute(self.mute);
+        strip.set_solo(self.solo);
+        Ok(())
+    }
 }
 
 /// One engine, transport and metronome for live playback.
@@ -164,6 +211,9 @@ pub struct PlaybackSession {
     live_takes: Vec<LiveMidiTake>,
     audio_clips: Vec<TimelineAudioClip>,
     next_audio_clip_id: u64,
+    channel_strips: Vec<Option<ChannelStrip>>,
+    track_blocks: Vec<Option<AudioBlock>>,
+    strip_block: AudioBlock,
 }
 
 impl PlaybackSession {
@@ -224,6 +274,8 @@ impl PlaybackSession {
             .arm(0, "Session")
             .map_err(|error| ProjectError::Record(error.to_string()))?;
         let (midi_sender, midi_events) = crossbeam_channel::bounded(1_024);
+        let strip_block = AudioBlock::new(config.channels, config.block_frames)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
         Ok(Self {
             engine,
             transport,
@@ -250,6 +302,9 @@ impl PlaybackSession {
             live_takes: Vec::new(),
             audio_clips: Vec::new(),
             next_audio_clip_id: 1,
+            channel_strips: Vec::new(),
+            track_blocks: Vec::new(),
+            strip_block,
         })
     }
 
@@ -315,7 +370,9 @@ impl PlaybackSession {
                 "audio clip start must not be negative".to_string(),
             ));
         }
+        let path = path.as_ref();
         let source = Arc::new(AudioClip::load(path, self.transport.sample_rate())?);
+        self.ensure_track_strip(track)?;
         let seconds_per_tick = self.transport.seconds_per_tick_at(start_tick as f64);
         let length_tick = (source.seconds() / seconds_per_tick).ceil().max(1.0) as Tick;
         let id = self.next_audio_clip_id;
@@ -329,6 +386,7 @@ impl PlaybackSession {
             offset_frames: 0,
             gain: 1.0,
             source,
+            path: path.to_path_buf(),
         });
         Ok(id)
     }
@@ -336,6 +394,43 @@ impl PlaybackSession {
     /// Audio clips on the playlist timeline, in placement order.
     pub fn timeline_audio_clips(&self) -> &[TimelineAudioClip] {
         &self.audio_clips
+    }
+
+    /// Set the fader, pan, mute and solo of one track. The mixer strip is
+    /// built on first use. The setting applies to every audio clip on the
+    /// track before it reaches the master.
+    pub fn set_track_strip(
+        &mut self,
+        track: u32,
+        settings: TrackStripSettings,
+    ) -> Result<(), ProjectError> {
+        self.ensure_track_strip(track)?;
+        let strip = self.channel_strips[track as usize]
+            .as_mut()
+            .ok_or_else(|| ProjectError::Transport("track strip is missing".to_string()))?;
+        settings.apply(strip)
+    }
+
+    fn ensure_track_strip(&mut self, track: u32) -> Result<(), ProjectError> {
+        let track = track as usize;
+        let config = self.engine.config();
+        while self.channel_strips.len() <= track {
+            self.channel_strips.push(None);
+            self.track_blocks.push(None);
+        }
+        if self.channel_strips[track].is_none() {
+            let strip = ChannelStrip::new(
+                format!("track {track}"),
+                config.channels,
+                config.block_frames,
+            )
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            let block = AudioBlock::new(config.channels, config.block_frames)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            self.channel_strips[track] = Some(strip);
+            self.track_blocks[track] = Some(block);
+        }
+        Ok(())
     }
 
     /// Audio takes captured by the session, oldest first.
@@ -391,7 +486,7 @@ impl PlaybackSession {
         self.engine
             .render_next(output)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        self.mix_audio_clips(output, &block);
+        self.mix_audio_clips(output, &block, block_start)?;
         if self.recording {
             self.audio
                 .process(&[(0, output)])
@@ -775,12 +870,18 @@ impl PlaybackSession {
         self.record_events.sort_by_key(|event| event.at);
     }
 
-    /// Mix timeline audio clips into the device block. The source position
-    /// follows the transport tick, including a loop wrap inside the block, so
-    /// a clip stays on its playlist position at any tempo.
-    fn mix_audio_clips(&self, output: &mut AudioBlock, block: &TransportBlock) {
+    /// Mix timeline audio clips into per-track blocks, then run each track's
+    /// channel strip before the master. The source position follows the
+    /// transport tick, including a loop wrap inside the block, so a clip stays
+    /// on its playlist position at any tempo.
+    fn mix_audio_clips(
+        &mut self,
+        output: &mut AudioBlock,
+        block: &TransportBlock,
+        start_sample: u64,
+    ) -> Result<(), ProjectError> {
         if self.audio_clips.is_empty() {
-            return;
+            return Ok(());
         }
         let rate = f64::from(self.transport.sample_rate());
         let seconds_per_tick = self.transport.seconds_per_tick_at(block.start_tick);
@@ -788,6 +889,9 @@ impl PlaybackSession {
         let wrap = block.loop_wrap;
         let output_channels = output.channels();
         let frames = output.frames();
+        for track in self.track_blocks.iter_mut().flatten() {
+            track.clear();
+        }
         for frame in 0..frames {
             let tick = match wrap {
                 Some(wrap) if frame >= wrap.frame_offset as usize => {
@@ -800,19 +904,56 @@ impl PlaybackSession {
                 if tick < clip.start_tick as f64 || tick >= end {
                     continue;
                 }
+                let Some(track) = self
+                    .track_blocks
+                    .get_mut(clip.track as usize)
+                    .and_then(Option::as_mut)
+                else {
+                    continue;
+                };
                 let position = ((tick - clip.start_tick as f64) * frames_per_tick).round() as usize;
                 let position = position.saturating_add(clip.offset_frames);
                 if position >= clip.source.frames() {
                     continue;
                 }
                 for channel in 0..output_channels {
-                    output.channel_mut(channel)[frame] +=
+                    track.channel_mut(channel)[frame] +=
                         clip.source
                             .channel_sample(channel, output_channels, position)
                             * clip.gain;
                 }
             }
         }
+        let any_solo = self
+            .channel_strips
+            .iter()
+            .flatten()
+            .any(ChannelStrip::is_soloed);
+        let context = BlockContext::new(self.engine.config().sample_rate, frames, start_sample);
+        let Self {
+            channel_strips,
+            track_blocks,
+            strip_block,
+            ..
+        } = self;
+        for (track, strip) in channel_strips.iter_mut().enumerate() {
+            let (Some(strip), Some(track_block)) = (
+                strip.as_mut(),
+                track_blocks.get(track).and_then(Option::as_ref),
+            ) else {
+                continue;
+            };
+            strip.set_any_solo(any_solo);
+            strip_block.clear();
+            let source = [track_block];
+            strip
+                .process(&context, Inputs::direct(&source), strip_block)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            output
+                .add_from(strip_block)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        }
+        Ok(())
     }
 
     fn mix_clicks(
@@ -911,6 +1052,41 @@ mod tests {
 
     fn make_session(with_note: bool) -> PlaybackSession {
         make_session_with_tempo(with_note, TempoMap::new(120.0).unwrap())
+    }
+
+    fn make_stereo_session() -> PlaybackSession {
+        let config = DeviceConfig::new(RATE, 2, FRAMES).unwrap();
+        let mut lanes = LaneSet::new(2, FRAMES).unwrap();
+        let mut lane = Lane::new("silent", 2, FRAMES).unwrap();
+        lane.add(Constant::new(0.0)).unwrap();
+        lanes.add(lane).unwrap();
+        let engine = Engine::new(config, lanes, 1).unwrap();
+        PlaybackSession::new(
+            engine,
+            PatternBank::new(),
+            Arrangement::new(1).unwrap(),
+            TempoMap::new(120.0).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn constant_wav(value: f32) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-strip-{}-{}-{value}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = crate::RenderedAudio {
+            sample_rate: RATE,
+            channels: 1,
+            frames: 2_000,
+            samples: vec![value; 2_000],
+        };
+        crate::write_wav(&path, &audio, crate::WavDepth::Float32).unwrap();
+        path
     }
 
     fn make_session_with_tempo(with_note: bool, tempo: TempoMap) -> PlaybackSession {
@@ -1209,6 +1385,69 @@ mod tests {
         }
         assert!(samples[..999].iter().all(|sample| *sample == 0.0));
         assert!((samples[1_000] - 0.5).abs() < 1e-3);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_audio_clip_runs_through_its_track_strip() {
+        let path = constant_wav(0.5);
+
+        let mut muted = make_stereo_session();
+        muted.add_audio_clip(1, 0, &path).unwrap();
+        muted
+            .set_track_strip(
+                1,
+                TrackStripSettings {
+                    mute: true,
+                    ..TrackStripSettings::default()
+                },
+            )
+            .unwrap();
+        muted.handle().play();
+        let mut block = AudioBlock::new(2, FRAMES).unwrap();
+        muted.render(&mut block).unwrap();
+        assert_eq!(peak(&block), 0.0, "a muted track strip leaked the clip");
+
+        let mut panned = make_stereo_session();
+        panned.add_audio_clip(1, 0, &path).unwrap();
+        panned
+            .set_track_strip(
+                1,
+                TrackStripSettings {
+                    pan: 64,
+                    ..TrackStripSettings::default()
+                },
+            )
+            .unwrap();
+        panned.handle().play();
+        panned.render(&mut block).unwrap();
+        assert_eq!(block.channel(0)[0], 0.0, "hard right kept the left channel");
+        assert!((block.channel(1)[0] - 0.5).abs() < 1e-3);
+
+        let mut gained = make_stereo_session();
+        gained.add_audio_clip(1, 0, &path).unwrap();
+        gained
+            .set_track_strip(
+                1,
+                TrackStripSettings {
+                    gain_db: -6.0,
+                    ..TrackStripSettings::default()
+                },
+            )
+            .unwrap();
+        gained.handle().play();
+        gained.render(&mut block).unwrap();
+        let expected = 0.5 * 10.0_f32.powf(-6.0 / 20.0);
+        assert!((block.channel(0)[0] - expected).abs() < 1e-3);
+        assert!(gained
+            .set_track_strip(
+                1,
+                TrackStripSettings {
+                    pan: 65,
+                    ..TrackStripSettings::default()
+                }
+            )
+            .is_err());
         std::fs::remove_file(path).unwrap();
     }
 
