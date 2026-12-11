@@ -1,0 +1,9 @@
+[package]
+name = "rustdaw-vst3-fixture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal real VST3 module used by the RustDAW plugin integration test"
+
+[lib]
+crate-type = ["cdylib", "rlib"]

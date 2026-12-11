@@ -459,7 +459,8 @@
         },
         {
           "name": "Real VST3 module",
-          "status": "not_started"
+          "status": "done",
+          "progress": "libloading dll + audio test"
         },
         {
           "name": "MIDI device input",

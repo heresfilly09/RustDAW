@@ -170,7 +170,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
 | Real CPAL output | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `sine_device` example opens the default F32 output and renders a real sine note through `Engine::open_device` |
-| Real VST3 module | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Real VST3 module | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Minimal real VST3 `.dll` exports `GetPluginFactory`; `real_vst3` loads it with `libloading`, processes planar stereo, and `plugin_output` plays it through CPAL |
 | MIDI device input | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Take WAV writer | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Project bincode save/load | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |

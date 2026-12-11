@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 rustdaw-engine = { path = "../rustdaw-engine" }
 libloading = { workspace = true }
+
+[dev-dependencies]
+rustdaw-vst3-fixture = { path = "../rustdaw-vst3-fixture" }

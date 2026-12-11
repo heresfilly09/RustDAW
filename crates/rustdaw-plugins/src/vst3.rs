@@ -819,6 +819,12 @@ impl Vst3Instance {
     }
 }
 
+// SAFETY: a `Vst3Instance` owns its component, processor and module. Moving it
+// to another thread transfers the only handle; the type is not `Sync`, so no
+// two threads can call it at the same time. A plugin that must run on a
+// specific thread is still the caller's responsibility.
+unsafe impl Send for Vst3Instance {}
+
 impl Drop for Vst3Instance {
     fn drop(&mut self) {
         if self.active {
