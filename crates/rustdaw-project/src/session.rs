@@ -39,6 +39,15 @@ const STATE_STOPPED: u8 = 0;
 const STATE_PLAYING: u8 = 1;
 const STATE_RECORDING: u8 = 2;
 
+/// Which timeline the live session plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaybackMode {
+    /// The arrangement clips.
+    Song,
+    /// A selected pattern, tiled four times from tick zero.
+    Pattern(u32),
+}
+
 /// Lock-free control for a session that runs on the audio thread.
 #[derive(Clone, Debug)]
 pub struct SessionHandle {
@@ -190,6 +199,8 @@ pub struct PlaybackSession {
     transport: Transport,
     click: ClickVoice,
     notes: Vec<SessionNote>,
+    arrangement: Arrangement,
+    mode: PlaybackMode,
     audio: Recorder,
     midi: MidiRecorder,
     record_events: Vec<RecordEvent>,
@@ -283,6 +294,8 @@ impl PlaybackSession {
             transport,
             click,
             notes,
+            arrangement: arrangement.clone(),
+            mode: PlaybackMode::Song,
             audio,
             midi: MidiRecorder::new(),
             record_events: Vec::new(),
@@ -412,6 +425,64 @@ impl PlaybackSession {
         &self.audio_clips
     }
 
+    /// Which timeline the session plays.
+    pub const fn play_mode(&self) -> PlaybackMode {
+        self.mode
+    }
+
+    /// Select Song mode or one pattern. Pattern mode tiles the pattern four
+    /// times from tick zero, so it plays without an arrangement clip.
+    pub fn set_play_mode(
+        &mut self,
+        bank: &PatternBank,
+        mode: PlaybackMode,
+    ) -> Result<(), ProjectError> {
+        if self.running {
+            return Err(ProjectError::Transport(
+                "stop before changing the play mode".to_string(),
+            ));
+        }
+        match mode {
+            PlaybackMode::Song => {
+                let arrangement = self.arrangement.clone();
+                self.reload_timeline(bank, &arrangement)
+            }
+            PlaybackMode::Pattern(id) => {
+                let pattern = bank
+                    .get(id)
+                    .ok_or_else(|| ProjectError::Transport(format!("unknown pattern {id}")))?;
+                let end_tick = pattern
+                    .length
+                    .checked_mul(4)
+                    .ok_or_else(|| ProjectError::Transport("pattern is too long".to_string()))?;
+                let mut notes = Vec::new();
+                for pass in 0..4 {
+                    let offset = pattern.length.saturating_mul(pass);
+                    for note in pattern.notes.iter() {
+                        notes.push(SessionNote {
+                            tick: note.start.saturating_add(offset),
+                            length: note.length,
+                            track: 0,
+                            pattern: id,
+                            key: note.key,
+                            velocity: note.velocity,
+                            pan: note.pan,
+                            pitch: note.pitch,
+                            slide: note.slide,
+                            porta: note.porta,
+                        });
+                    }
+                }
+                notes.sort_by_key(|note| note.tick);
+                self.notes = notes;
+                self.end_tick = end_tick.max(1);
+                self.mode = mode;
+                self.reset_engine();
+                Ok(())
+            }
+        }
+    }
+
     /// Replace the pattern bank and arrangement before playback. Clip edits
     /// made after a session starts use this method to rebuild the note
     /// schedule and the song end.
@@ -425,6 +496,8 @@ impl PlaybackSession {
                 "stop before reloading the arrangement".to_string(),
             ));
         }
+        self.arrangement = arrangement.clone();
+        self.mode = PlaybackMode::Song;
         let end_tick = arrangement
             .clips()
             .iter()
@@ -1423,6 +1496,34 @@ mod tests {
         project.apply_to_session(&mut session).unwrap();
         assert_eq!(session.transport().bar_ticks_at(0), 336);
         assert_eq!(session.transport().bar_ticks_at(384), 288);
+    }
+
+    #[test]
+    fn pattern_mode_plays_without_an_arrangement_clip() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("pattern", 1).unwrap();
+        bank.get_mut(id)
+            .unwrap()
+            .notes
+            .add(Note::new(60, 0, 24).unwrap())
+            .unwrap();
+        let mut session = make_session(false);
+        session
+            .set_play_mode(&bank, PlaybackMode::Pattern(id))
+            .unwrap();
+        assert_eq!(session.play_mode(), PlaybackMode::Pattern(id));
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        assert!(peak(&block) > 0.01, "pattern mode was silent");
+        session.handle().stop();
+        session.render(&mut block).unwrap();
+
+        session.set_play_mode(&bank, PlaybackMode::Song).unwrap();
+        assert_eq!(session.play_mode(), PlaybackMode::Song);
+        assert!(session
+            .set_play_mode(&bank, PlaybackMode::Pattern(99))
+            .is_err());
     }
 
     #[test]
