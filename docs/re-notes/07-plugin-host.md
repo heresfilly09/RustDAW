@@ -65,6 +65,11 @@ The Rust model keeps the scan boundaries, not the Delphi memory image:
   duplicate paths. Both sort by path.
 - A `.vst3` directory is a bundle. The scan records it once and does not walk
   into it, because the inner module file also ends in `.vst3`.
+- `scan_dir_cached` probes each new or changed module in
+  `rustdaw-plugin-worker` and caches path, size, modification time and entry
+  point in JSON. A matching file skips the probe; a changed file is probed
+  again. A crashed probe is recorded as no entry point and does not stop the
+  scan.
 - A missing root is `PluginError::NotFound`. A file error is
   `PluginError::Io`.
 
@@ -306,6 +311,15 @@ The Rust model keeps the policy and the lifecycle:
 - `Sandbox` moves `Stopped -> Starting -> Running`. A late heartbeat gives
   `TimedOut`; `restart` counts up to the limit and then gives `Failed`.
 - Every refusal is `PluginError::Sandbox`.
+
+`sandbox.rs` also has a real child-process path. `SandboxedVst3` starts
+`rustdaw-plugin-worker host <path> <rate> <frames> <channels>`, waits for
+`READY <latency> <tail>`, and sends one planar f32 block over stdin. The worker
+loads the module, runs `Vst3Instance::process_block` and writes the planar
+result to stdout. A load or process crash ends only the worker; the parent
+returns `PluginError::Sandbox`, clears the block and keeps the host alive. The
+round trip is synchronous in this version, so it does not yet meet a real-time
+callback budget; a shared-memory ring with a worker thread is the next step.
 
 The message field layout is not recovered from the image; the kind, request and
 payload fields are the host's contract, so they are candidate. The classes,

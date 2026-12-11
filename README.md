@@ -83,13 +83,13 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
-| VST3 plugin scanning | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `scan.rs`: probes `GetPluginFactory`, `VST3PluginMain`, `clap_entry`; VST3 bundles resolve inner module |
+| VST3 plugin scanning | ![Done](https://img.shields.io/badge/-Done-brightgreen) | recursive + cached | `scan.rs`: walks the VST3 folder, resolves bundle inner modules, probes `GetPluginFactory`, `VSTPluginMain` and `clap_entry` in a worker process, and caches each result by file size and modification time; a scan of `C:\Program Files\Common Files\VST3` finds Surge XT, and the second scan is all cache hits |
 | VST3 audio processing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | live insert | `process.rs`: `PluginProcessor` and engine `Processor` for `Vst3Instance`, planar f32 blocks via `libloading` FFI; mixer `InsertEffect::external` hosts it in a channel insert |
 | VST3 instrument hosting | ![Done](https://img.shields.io/badge/-Done-brightgreen) | MIDI events | `Vst3Instrument` implements the engine `Instrument` trait and passes note events through a host `IEventList`; Surge XT plays from loopMIDI without its editor, and live MIDI reaches the CPAL callback at peak 0.2125 |
 | CLAP plugin support | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `clap.rs`: probes `clap_entry`, `PluginInfo` carries result |
 | Plugin parameter automation | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 14 real params | `Vst3Instance` creates the `IEditController`, connects it to the component through `IConnectionPoint`, and enumerates Surge XT's 14 effect parameters; `set_parameter` changes a normalized value. `param.rs` still models the process-data queue |
 | Plugin state save/restore | ![Done](https://img.shields.io/badge/-Done-brightgreen) | real VST3 state | `Vst3Instance::save_plugin_state` calls `IComponent::getState` and `IEditController::getState` through a host `IBStream`, writes a versioned blob, and restores both. A Surge XT parameter changed from 0.5 to 0.75 survived a bincode project save/load and restored at 0.75 |
-| Plugin sandboxing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `sandbox.rs`: crash isolation via subprocess model |
+| Plugin sandboxing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | child-process blocks | `sandbox.rs`: `SandboxedVst3` loads and runs a real VST3 in `rustdaw-plugin-worker` over a planar block pipe; Surge XT Effects returned peak 0.3249 through the child, and a corrupt `.vst3` failed only the worker. The round trip is synchronous, so the callback waits for the child |
 | Plugin GUI hosting | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `gui.rs`: plugin editor window embedding model |
 
 ### Sequencer & Piano Roll

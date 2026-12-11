@@ -30,7 +30,14 @@
 //! See `07-plugin-host.md` section 6.
 
 use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
+use rustdaw_engine::{AudioBlock, EngineError};
+
+use crate::process::{PluginProcessor, ProcessContext};
 use crate::PluginError;
 
 /// How a plugin process is hosted.
@@ -214,6 +221,35 @@ impl BridgeChannel {
     }
 }
 
+/// Find the worker binary beside the host executable or from the
+/// `RUSTDAW_PLUGIN_WORKER` environment variable.
+pub fn worker_binary() -> Result<PathBuf, PluginError> {
+    if let Some(path) = std::env::var_os("RUSTDAW_PLUGIN_WORKER") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    let name = format!("rustdaw-plugin-worker{}", std::env::consts::EXE_SUFFIX);
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(folder) = executable.parent() {
+            let mut candidates = vec![folder.join(&name)];
+            if let Some(parent) = folder.parent() {
+                candidates.push(parent.join(&name));
+            }
+            candidates.push(folder.join("deps").join(&name));
+            for candidate in candidates {
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+    Err(PluginError::Sandbox(format!(
+        "plugin worker `{name}` is not next to the host"
+    )))
+}
+
 /// Lifecycle of one sandbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxState {
@@ -352,6 +388,290 @@ impl Sandbox {
         self.state = SandboxState::Stopped;
         self.last_heartbeat_ms = 0;
     }
+}
+
+/// A VST3 effect hosted in a child process.
+///
+/// The parent sends one planar block and waits for the processed block over
+/// pipes. A plugin that crashes during load or process ends only the worker;
+/// the host gets an error, clears the block and can keep the audio device
+/// open. The round trip runs synchronously, so the first version accepts the
+/// callback stall of an IPC round trip to gain crash isolation.
+pub struct SandboxedVst3 {
+    path: PathBuf,
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    frames: usize,
+    channels: usize,
+    latency: u32,
+    tail: u32,
+    failed: Option<String>,
+    sandbox: Sandbox,
+}
+
+impl SandboxedVst3 {
+    /// Start a worker and load the plugin inside it.
+    pub fn spawn(
+        path: impl Into<PathBuf>,
+        sample_rate: u32,
+        frames: usize,
+        channels: usize,
+        policy: SandboxPolicy,
+    ) -> Result<Self, PluginError> {
+        if !policy.uses_bridge() {
+            return Err(PluginError::Sandbox(
+                "sandboxed VST3 requires shared-memory bridge mode".into(),
+            ));
+        }
+        if frames == 0 || channels == 0 {
+            return Err(PluginError::Sandbox("empty block shape".into()));
+        }
+        let path = path.into();
+        let worker = worker_binary()?;
+        let mut child = Command::new(worker)
+            .arg("host")
+            .arg(&path)
+            .arg(sample_rate.to_string())
+            .arg(frames.to_string())
+            .arg(channels.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| PluginError::Sandbox(format!("worker spawn: {error}")))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| PluginError::Sandbox("worker has no stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| PluginError::Sandbox("worker has no stdout".into()))?;
+        let mut stdout = BufReader::new(stdout);
+        let mut line = String::new();
+        if let Err(error) = stdout.read_line(&mut line) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(PluginError::Sandbox(format!("worker handshake: {error}")));
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() != 3 || parts[0] != "READY" {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(PluginError::Sandbox(format!(
+                "worker did not load {}: {}",
+                path.display(),
+                line.trim()
+            )));
+        }
+        let latency = parts[1]
+            .parse()
+            .map_err(|_| PluginError::Sandbox("bad worker latency".into()))?;
+        let tail = parts[2]
+            .parse()
+            .map_err(|_| PluginError::Sandbox("bad worker tail".into()))?;
+        let mut sandbox = Sandbox::new(policy);
+        let now = now_ms();
+        sandbox.start(now)?;
+        sandbox.running(now)?;
+        Ok(Self {
+            path,
+            child,
+            stdin,
+            stdout,
+            frames,
+            channels,
+            latency,
+            tail,
+            failed: None,
+            sandbox,
+        })
+    }
+
+    /// Plugin path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Block shape.
+    pub const fn shape(&self) -> (usize, usize) {
+        (self.channels, self.frames)
+    }
+
+    /// Sandbox lifecycle.
+    pub const fn sandbox(&self) -> &Sandbox {
+        &self.sandbox
+    }
+
+    /// True after the worker crashed or broke the protocol.
+    pub const fn failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
+    /// Run one planar block in the worker.
+    pub fn process_block(
+        &mut self,
+        context: &ProcessContext,
+        input: &AudioBlock,
+        output: &mut AudioBlock,
+    ) -> Result<(), PluginError> {
+        if let Some(message) = &self.failed {
+            output.clear();
+            return Err(PluginError::Sandbox(message.clone()));
+        }
+        if context.frames != self.frames
+            || input.channels() != self.channels
+            || output.channels() != self.channels
+            || input.frames() != self.frames
+            || output.frames() != self.frames
+        {
+            return Err(PluginError::ShapeMismatch {
+                expected_channels: self.channels,
+                expected_frames: self.frames,
+                actual_channels: input.channels(),
+                actual_frames: context.frames,
+            });
+        }
+        let result = self.round_trip(input, output);
+        if let Err(error) = &result {
+            self.failed = Some(error.to_string());
+            output.clear();
+        }
+        result
+    }
+
+    fn round_trip(
+        &mut self,
+        input: &AudioBlock,
+        output: &mut AudioBlock,
+    ) -> Result<(), PluginError> {
+        let samples = self
+            .frames
+            .checked_mul(self.channels)
+            .and_then(|count| count.checked_mul(4))
+            .ok_or_else(|| PluginError::Sandbox("block is too large".into()))?;
+        self.stdin
+            .write_all(b"BLCK")
+            .and_then(|()| self.stdin.write_all(&(samples as u32).to_le_bytes()))
+            .map_err(|error| PluginError::Sandbox(format!("worker write: {error}")))?;
+        for channel in 0..self.channels {
+            for sample in input.channel(channel) {
+                self.stdin
+                    .write_all(&sample.to_le_bytes())
+                    .map_err(|error| PluginError::Sandbox(format!("worker write: {error}")))?;
+            }
+        }
+        self.stdin
+            .flush()
+            .map_err(|error| PluginError::Sandbox(format!("worker flush: {error}")))?;
+
+        let mut header = [0_u8; 8];
+        self.stdout
+            .read_exact(&mut header)
+            .map_err(|error| self.worker_error("read header", error))?;
+        if &header[..4] != b"AOUT" {
+            return Err(PluginError::Sandbox(
+                "worker replied with a bad header".into(),
+            ));
+        }
+        let length = u32::from_le_bytes(header[4..8].try_into().expect("four bytes")) as usize;
+        if length != samples {
+            return Err(PluginError::Sandbox(format!(
+                "worker returned {length} bytes, expected {samples}"
+            )));
+        }
+        let mut bytes = vec![0_u8; length];
+        self.stdout
+            .read_exact(&mut bytes)
+            .map_err(|error| self.worker_error("read audio", error))?;
+        let frames = self.frames;
+        for channel in 0..self.channels {
+            let target = output.channel_mut(channel);
+            for (frame, sample) in target.iter_mut().enumerate() {
+                let offset = (channel * frames + frame) * 4;
+                *sample =
+                    f32::from_le_bytes(bytes[offset..offset + 4].try_into().expect("four bytes"));
+            }
+        }
+        Ok(())
+    }
+
+    fn worker_error(&mut self, stage: &str, error: std::io::Error) -> PluginError {
+        let status = self.child.try_wait().ok().flatten();
+        match status {
+            Some(status) => {
+                PluginError::Sandbox(format!("worker exited during {stage} ({status}): {error}"))
+            }
+            None => PluginError::Sandbox(format!("worker {stage}: {error}")),
+        }
+    }
+}
+
+impl Drop for SandboxedVst3 {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl PluginProcessor for SandboxedVst3 {
+    fn process(
+        &mut self,
+        context: &ProcessContext,
+        input: &AudioBlock,
+        output: &mut AudioBlock,
+    ) -> Result<(), PluginError> {
+        self.process_block(context, input, output)
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    fn tail(&self) -> u32 {
+        self.tail
+    }
+}
+
+impl Processor for SandboxedVst3 {
+    fn process(
+        &mut self,
+        context: &BlockContext,
+        inputs: Inputs<'_>,
+        output: &mut AudioBlock,
+    ) -> Result<(), EngineError> {
+        if inputs.len() != 1 {
+            return Err(EngineError::InputCount {
+                expected: 1,
+                actual: inputs.len(),
+            });
+        }
+        let context = ProcessContext {
+            sample_rate: context.sample_rate,
+            frames: context.frames,
+            start_sample: context.start_sample,
+            playing: true,
+            tempo: 120.0,
+        };
+        self.process_block(&context, &inputs[0], output)
+            .map_err(|error| EngineError::Processor(error.to_string()))
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
+    }
+
+    fn name(&self) -> &str {
+        "sandboxed-vst3"
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -15,14 +15,19 @@
 //! load stays in the list with no entry point, so one bad file does not stop
 //! the scan. See `07-plugin-host.md` section 1.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use serde::{Deserialize, Serialize};
+
+use crate::sandbox::worker_binary;
 use crate::PluginError;
 
 /// A plugin module format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PluginKind {
     /// VST 2.4, a `.dll` with `VSTPluginMain`.
     Vst2,
@@ -65,7 +70,7 @@ impl PluginKind {
 }
 
 /// The entry point a module exports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EntryPoint {
     /// `GetPluginFactory`, for VST3.
     Vst3Factory,
@@ -102,7 +107,7 @@ impl ModuleExports {
 }
 
 /// One module found by a scan.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginInfo {
     /// Module or bundle path.
     pub path: PathBuf,
@@ -281,6 +286,219 @@ pub fn scan_dirs(roots: &[PathBuf], options: ScanOptions) -> Result<Vec<PluginIn
     found.sort_by(|left, right| left.path.cmp(&right.path));
     found.dedup_by(|left, right| left.path == right.path);
     Ok(found)
+}
+
+/// Result of a cached scan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CachedScan {
+    /// Plugins found, sorted by path.
+    pub plugins: Vec<PluginInfo>,
+    /// Entries reused from the cache.
+    pub cache_hits: usize,
+    /// Entries probed in a worker.
+    pub probes: usize,
+}
+
+/// The default VST3 folder on this platform.
+pub fn default_vst3_root() -> Option<PathBuf> {
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        return Some(
+            PathBuf::from(program_files)
+                .join("Common Files")
+                .join("VST3"),
+        );
+    }
+    if cfg!(target_os = "macos") {
+        return Some(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
+    }
+    Some(PathBuf::from("/usr/local/lib/vst3"))
+}
+
+/// The default cache file under the user profile.
+pub fn default_cache_path() -> Option<PathBuf> {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return Some(
+            PathBuf::from(local)
+                .join("RustDAW")
+                .join("plugin-cache.json"),
+        );
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return Some(
+            PathBuf::from(home)
+                .join(".cache")
+                .join("rustdaw")
+                .join("plugin-cache.json"),
+        );
+    }
+    None
+}
+
+/// Scan one root and cache the probe results.
+///
+/// A file whose size and modification time match the cache is not loaded
+/// again. A changed or new file is probed in the worker process, so a corrupt
+/// module can end only the worker. The cache is written after every scan.
+pub fn scan_dir_cached(
+    root: &Path,
+    options: ScanOptions,
+    cache_path: &Path,
+) -> Result<CachedScan, PluginError> {
+    if !root.is_dir() {
+        return Err(PluginError::NotFound(root.display().to_string()));
+    }
+    let mut paths = Vec::new();
+    collect_paths(root, 0, options, &mut paths)?;
+    paths.sort_by(|left, right| left.0.cmp(&right.0));
+    paths.dedup_by(|left, right| left.0 == right.0);
+    let previous = load_cache(cache_path);
+    let mut entries = Vec::with_capacity(paths.len());
+    let mut cache_hits = 0;
+    let mut probes = 0;
+    for (path, kind) in paths {
+        let (modified, size) = fingerprint(&path);
+        let cached = previous.get(&path).filter(|entry| {
+            entry.modified == modified && entry.size == size && entry.info.kind == kind
+        });
+        let info = if let Some(entry) = cached {
+            cache_hits += 1;
+            entry.info.clone()
+        } else {
+            probes += 1;
+            let mut info = PluginInfo::from_path(path.clone(), kind)?;
+            info.entry = probe_isolated(&path)?;
+            info
+        };
+        entries.push(CachedEntry {
+            path,
+            modified,
+            size,
+            info,
+        });
+    }
+    let mut plugins: Vec<PluginInfo> = entries.iter().map(|entry| entry.info.clone()).collect();
+    plugins.sort_by(|left, right| left.path.cmp(&right.path));
+    plugins.dedup_by(|left, right| left.path == right.path);
+    save_cache(cache_path, &entries)?;
+    Ok(CachedScan {
+        plugins,
+        cache_hits,
+        probes,
+    })
+}
+
+fn probe_isolated(path: &Path) -> Result<Option<EntryPoint>, PluginError> {
+    let worker = worker_binary()?;
+    let output = Command::new(worker)
+        .arg("probe")
+        .arg(path)
+        .output()
+        .map_err(|error| PluginError::Sandbox(format!("probe worker: {error}")))?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    Ok(match String::from_utf8_lossy(&output.stdout).trim() {
+        "vst3" => Some(EntryPoint::Vst3Factory),
+        "vst2" => Some(EntryPoint::Vst2Main),
+        "clap" => Some(EntryPoint::ClapEntry),
+        _ => None,
+    })
+}
+
+fn collect_paths(
+    directory: &Path,
+    depth: usize,
+    options: ScanOptions,
+    found: &mut Vec<(PathBuf, PluginKind)>,
+) -> Result<(), PluginError> {
+    let entries = fs::read_dir(directory).map_err(|error| PluginError::Io(error.to_string()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| PluginError::Io(error.to_string()))?;
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|error| PluginError::Io(error.to_string()))?;
+        if file_type.is_symlink() && !options.follow_links {
+            continue;
+        }
+        let is_directory = entry
+            .metadata()
+            .map(|metadata| metadata.is_dir())
+            .unwrap_or(false);
+        let Some(kind) = identify(&path) else {
+            if is_directory && depth < options.max_depth {
+                collect_paths(&path, depth + 1, options, found)?;
+            }
+            continue;
+        };
+        if is_directory && !kind.is_bundle() {
+            if depth < options.max_depth {
+                collect_paths(&path, depth + 1, options, found)?;
+            }
+            continue;
+        }
+        found.push((path, kind));
+    }
+    Ok(())
+}
+
+const CACHE_VERSION: u32 = 1;
+
+#[derive(Default, Serialize, Deserialize)]
+struct ScanCache {
+    version: u32,
+    entries: Vec<CachedEntry>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct CachedEntry {
+    path: PathBuf,
+    modified: u64,
+    size: u64,
+    info: PluginInfo,
+}
+
+fn load_cache(path: &Path) -> HashMap<PathBuf, CachedEntry> {
+    let cache: Option<ScanCache> = fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    cache
+        .filter(|cache| cache.version == CACHE_VERSION)
+        .map(|cache| {
+            cache
+                .entries
+                .into_iter()
+                .map(|entry| (entry.path.clone(), entry))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_cache(path: &Path, entries: &[CachedEntry]) -> Result<(), PluginError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|error| PluginError::Io(error.to_string()))?;
+        }
+    }
+    let cache = ScanCache {
+        version: CACHE_VERSION,
+        entries: entries.to_vec(),
+    };
+    let bytes =
+        serde_json::to_vec_pretty(&cache).map_err(|error| PluginError::Io(error.to_string()))?;
+    fs::write(path, bytes).map_err(|error| PluginError::Io(error.to_string()))
+}
+
+fn fingerprint(path: &Path) -> (u64, u64) {
+    let metadata = fs::metadata(path).ok();
+    let modified = metadata
+        .as_ref()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let size = metadata.map(|metadata| metadata.len()).unwrap_or(0);
+    (modified, size)
 }
 
 fn walk(

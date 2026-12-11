@@ -188,7 +188,8 @@
       "components": [
         {
           "name": "VST3 scanning",
-          "status": "done"
+          "status": "done",
+          "progress": "recursive + cached + isolated probe"
         },
         {
           "name": "VST3 processing",
@@ -216,7 +217,8 @@
         },
         {
           "name": "Sandboxing",
-          "status": "done"
+          "status": "done",
+          "progress": "child process + VST3 block IPC"
         },
         {
           "name": "GUI hosting",

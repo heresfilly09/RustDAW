@@ -28,11 +28,13 @@ pub use host::HostedPlugin;
 pub use param::{AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet};
 pub use process::{Chain, PluginProcessor, ProcessContext, Vst3Instrument};
 pub use sandbox::{
-    BridgeChannel, BridgeKind, BridgeMessage, Sandbox, SandboxMode, SandboxPolicy, SandboxState,
+    worker_binary, BridgeChannel, BridgeKind, BridgeMessage, Sandbox, SandboxMode, SandboxPolicy,
+    SandboxState, SandboxedVst3,
 };
 pub use scan::{
-    identify, inner_module, probe_module, scan_dir, scan_dirs, EntryPoint, ModuleExports,
-    PluginInfo, PluginKind, ScanOptions,
+    default_cache_path, default_vst3_root, identify, inner_module, probe_module, scan_dir,
+    scan_dir_cached, scan_dirs, CachedScan, EntryPoint, ModuleExports, PluginInfo, PluginKind,
+    ScanOptions,
 };
 pub use state::{ByteStream, PluginState, SeekMode, StateContainer, StateEntry};
 pub use vst3::{Vst3Instance, Vst3MidiNote, Vst3ParamInfo};
