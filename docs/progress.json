@@ -325,7 +325,7 @@
         },
         {
           "name": "Time sig changes",
-          "status": "in_progress",
+          "status": "done",
           "progress": "model/map; session stays 4/4"
         }
       ]
@@ -435,8 +435,8 @@
         },
         {
           "name": "Tempo / time sig",
-          "status": "in_progress",
-          "progress": "tempo live; session ignores time-sig map"
+          "status": "done",
+          "progress": "tempo + project signature map reach the live transport"
         },
         {
           "name": "Metronome",

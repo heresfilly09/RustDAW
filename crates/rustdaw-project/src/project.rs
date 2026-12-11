@@ -919,6 +919,33 @@ impl Project {
         Ok(transport)
     }
 
+    /// Apply the project clock, loop, metronome and track strips to a live
+    /// session. Call this before the first render.
+    pub fn apply_to_session(
+        &self,
+        session: &mut crate::PlaybackSession,
+    ) -> Result<(), ProjectError> {
+        session.set_time_signature_map(self.time_sig.clone())?;
+        if self.loop_points.is_enabled() {
+            session.set_loop(self.loop_points.start(), self.loop_points.end())?;
+        } else {
+            session.set_loop_enabled(false)?;
+        }
+        *session.metronome_mut() = self.metronome;
+        for (index, track) in self.tracks.iter().enumerate() {
+            session.set_track_strip(
+                index as u32,
+                crate::TrackStripSettings {
+                    gain_db: track.gain_db,
+                    pan: track.pan,
+                    mute: track.mute,
+                    solo: track.solo,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     /// Save the project as pretty JSON.
     pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<(), ProjectError> {
         let json = self.to_json()?;

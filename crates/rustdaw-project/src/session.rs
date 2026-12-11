@@ -338,6 +338,18 @@ impl PlaybackSession {
         self.transport.metronome_mut()
     }
 
+    /// Replace the time-signature map used by the transport, metronome and
+    /// bar navigation. Stop before changing it.
+    pub fn set_time_signature_map(&mut self, time_sig: TimeSigMap) -> Result<(), ProjectError> {
+        if self.running {
+            return Err(ProjectError::Transport(
+                "stop before changing time signatures".to_string(),
+            ));
+        }
+        self.transport.set_time_signature_map(time_sig);
+        Ok(())
+    }
+
     /// Set and enable the loop. Stop before changing it.
     pub fn set_loop(&mut self, start: Tick, end: Tick) -> Result<(), ProjectError> {
         if self.running {
@@ -1038,6 +1050,7 @@ fn live_note_off(key: u8, id: u64, track: u32) -> NoteEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Project;
     use rustdaw_engine::graph::Constant;
     use rustdaw_engine::{DeviceConfig, Lane, LaneSet, SineInstrument};
     use rustdaw_sequencer::note::Note;
@@ -1291,6 +1304,39 @@ mod tests {
         assert_eq!(midi[0][0].key, 64);
         assert_eq!(midi[0][0].start, 16);
         assert_eq!(midi[0][0].length, 4);
+    }
+
+    #[test]
+    fn a_project_applies_its_time_signature_map() {
+        let mut project = Project::new("sig", 120.0).unwrap();
+        project.set_time_signature(0, 7, 8).unwrap();
+        project.set_time_signature(384, 3, 4).unwrap();
+        let mut session = make_session(false);
+        project.apply_to_session(&mut session).unwrap();
+        assert_eq!(session.transport().bar_ticks_at(0), 336);
+        assert_eq!(session.transport().bar_ticks_at(384), 288);
+    }
+
+    #[test]
+    fn the_session_carries_the_time_signature_map() {
+        let mut session = make_session(false);
+        let mut time_sig = TimeSigMap::default();
+        time_sig
+            .set(0, rustdaw_playlist::TimeSignature::new(7, 8).unwrap())
+            .unwrap();
+        time_sig
+            .set(384, rustdaw_playlist::TimeSignature::new(3, 4).unwrap())
+            .unwrap();
+        session.set_time_signature_map(time_sig).unwrap();
+        assert_eq!(session.transport().bar_ticks_at(0), 336);
+        assert_eq!(session.transport().bar_ticks_at(384), 288);
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        assert!(session
+            .set_time_signature_map(TimeSigMap::default())
+            .is_err());
     }
 
     #[test]
