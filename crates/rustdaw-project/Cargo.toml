@@ -12,6 +12,9 @@ rustdaw-record = { path = "../rustdaw-record" }
 rustdaw-sequencer = { path = "../rustdaw-sequencer" }
 serde = { workspace = true }
 serde_json = "1"
+midir = { workspace = true }
+crossbeam-channel = { workspace = true }
+bincode = { workspace = true }
 hound = { workspace = true }
 flacenc = "0.5"
 shine-rs = "0.1.6"

@@ -464,7 +464,8 @@
         },
         {
           "name": "MIDI device input",
-          "status": "not_started"
+          "status": "in_progress",
+          "progress": "midir wired; no Windows port, issue #4"
         },
         {
           "name": "Take WAV writer",

@@ -16,6 +16,7 @@
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
+use crossbeam_channel::{Receiver, Sender};
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind};
 use rustdaw_playlist::TimeSigMap;
 use rustdaw_record::{BitDepth, RecordFormat, RecordOptions, Recorder, Take};
@@ -26,6 +27,7 @@ use rustdaw_sequencer::tempo::TempoMap;
 use rustdaw_sequencer::{Tick, BAR_TICKS};
 
 use crate::metronome::ClickVoice;
+use crate::midi_input::{LiveMidiEvent, LiveMidiKind};
 use crate::transport::{Transport, TransportBlock};
 use crate::ProjectError;
 
@@ -111,6 +113,9 @@ pub struct PlaybackSession {
     next_note_id: u64,
     end_tick: Tick,
     latency: u64,
+    midi_events: Receiver<LiveMidiEvent>,
+    midi_sender: Sender<LiveMidiEvent>,
+    live_notes: [Option<(u64, u8)>; 128],
 }
 
 impl PlaybackSession {
@@ -170,6 +175,7 @@ impl PlaybackSession {
         audio
             .arm(0, "Session")
             .map_err(|error| ProjectError::Record(error.to_string()))?;
+        let (midi_sender, midi_events) = crossbeam_channel::bounded(1_024);
         Ok(Self {
             engine,
             transport,
@@ -187,7 +193,16 @@ impl PlaybackSession {
             next_note_id: 1,
             end_tick,
             latency,
+            midi_events,
+            midi_sender,
+            live_notes: [None; 128],
         })
+    }
+
+    /// A sender for live MIDI events. A full queue drops the newest event;
+    /// the audio path never blocks on MIDI.
+    pub fn midi_sender(&self) -> Sender<LiveMidiEvent> {
+        self.midi_sender.clone()
     }
 
     /// A handle that another thread can use to play or stop.
@@ -264,6 +279,7 @@ impl PlaybackSession {
         if !self.running {
             self.start()?;
         }
+        self.accept_live_midi()?;
         let want_record = state == STATE_RECORDING;
         if want_record && !self.recording {
             self.begin_recording(true)?;
@@ -285,6 +301,43 @@ impl PlaybackSession {
         if block.loop_wrap.is_some() {
             self.pass = self.pass.saturating_add(1);
             self.schedule_pass(self.pass + 1)?;
+        }
+        Ok(())
+    }
+
+    /// Move queued MIDI notes into the engine at the current sample.
+    ///
+    /// The events come from the MIDI thread through a bounded channel, so the
+    /// render thread never waits for the driver. A repeated note-on closes the
+    /// old voice first. Controllers and pitch bend are parsed but not routed
+    /// yet.
+    fn accept_live_midi(&mut self) -> Result<(), ProjectError> {
+        let now = self.engine.clock().position();
+        while let Ok(event) = self.midi_events.try_recv() {
+            let key = usize::from(event.key());
+            match event.kind {
+                LiveMidiKind::NoteOn => {
+                    if let Some((id, channel)) = self.live_notes[key].take() {
+                        self.engine
+                            .schedule_note(now, live_note_off(channel, event.key(), id))
+                            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+                    }
+                    let id = self.next_note_id;
+                    self.next_note_id = self.next_note_id.saturating_add(1);
+                    self.engine
+                        .schedule_note(now, live_note_on(&event, id))
+                        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+                    self.live_notes[key] = Some((id, event.channel));
+                }
+                LiveMidiKind::NoteOff => {
+                    if let Some((id, channel)) = self.live_notes[key].take() {
+                        self.engine
+                            .schedule_note(now, live_note_off(channel, event.key(), id))
+                            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+                    }
+                }
+                LiveMidiKind::ControlChange | LiveMidiKind::PitchBend => {}
+            }
         }
         Ok(())
     }
@@ -443,6 +496,7 @@ impl PlaybackSession {
         self.click.reset();
         self.next_note_id = 1;
         self.pass = 0;
+        self.live_notes = [None; 128];
     }
 
     /// Put one loop pass in the engine queue. Pass zero is the first, partial
@@ -634,6 +688,38 @@ impl PlaybackSession {
             }
             click_voice.queue(click, offset as usize, metronome.gain(click.accent));
         });
+    }
+}
+
+fn live_note_on(event: &LiveMidiEvent, id: u64) -> NoteEvent {
+    NoteEvent {
+        kind: NoteEventKind::On,
+        tick: 0,
+        track: u32::from(event.channel),
+        pattern: 0,
+        key: event.key(),
+        velocity: event.velocity(),
+        pan: 0,
+        pitch: 0.0,
+        slide: false,
+        porta: false,
+        note_id: id,
+    }
+}
+
+fn live_note_off(channel: u8, key: u8, id: u64) -> NoteEvent {
+    NoteEvent {
+        kind: NoteEventKind::Off,
+        tick: 0,
+        track: u32::from(channel),
+        pattern: 0,
+        key,
+        velocity: 0,
+        pan: 0,
+        pitch: 0.0,
+        slide: false,
+        porta: false,
+        note_id: id,
     }
 }
 
@@ -870,5 +956,45 @@ mod tests {
         session.render(&mut block).unwrap();
         assert!(session.set_loop(0, 48).is_err());
         assert!(session.set_loop_enabled(false).is_err());
+    }
+
+    #[test]
+    fn a_live_midi_note_reaches_the_instrument() {
+        let mut session = make_session(false);
+        let sender = session.midi_sender();
+        let handle = session.handle();
+        handle.play();
+        sender
+            .send(LiveMidiEvent {
+                channel: 0,
+                kind: LiveMidiKind::NoteOn,
+                data1: 60,
+                data2: 100,
+            })
+            .unwrap();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        let peak = block
+            .channel(0)
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak > 0.01, "the live note was silent: {peak}");
+
+        sender
+            .send(LiveMidiEvent {
+                channel: 0,
+                kind: LiveMidiKind::NoteOff,
+                data1: 60,
+                data2: 0,
+            })
+            .unwrap();
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+        }
+        let tail = block
+            .channel(0)
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(tail < 0.01, "the live note did not stop: {tail}");
     }
 }

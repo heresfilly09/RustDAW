@@ -22,7 +22,7 @@ use rustdaw_instruments::{
     Waveform,
 };
 use rustdaw_mixer::{InsertChain, InsertEffect as Effect, InsertedInstrument};
-use rustdaw_project::{PlaybackSession, SessionHandle};
+use rustdaw_project::{LiveMidiKind, MidiInputDevice, PlaybackSession, SessionHandle};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, Clip, Pattern, PatternBank};
 use rustdaw_sequencer::tempo::TempoMap;
@@ -38,13 +38,15 @@ const DEFAULT_SECONDS: f32 = 12.0;
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;
 
-const USAGE: &str = "use --instrument <name>, --seconds <number>, --no-loop, --no-click or --list";
+const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --no-loop, --no-click, --list or --list-midi";
 
 /// What the demo does for this run.
 #[derive(Debug)]
 enum Command {
     /// Print the instrument names.
     List,
+    /// Print the MIDI input ports.
+    ListMidi,
     /// Play the demo clip.
     Play(Options),
 }
@@ -56,12 +58,23 @@ struct Options {
     seconds: f32,
     loop_enabled: bool,
     click: bool,
+    midi_port: Option<usize>,
 }
 
 fn main() -> Result<()> {
     match parse_args(std::env::args().skip(1))? {
         Command::List => {
             println!("instruments: {}", INSTRUMENTS.join(", "));
+            Ok(())
+        }
+        Command::ListMidi => {
+            let ports = MidiInputDevice::ports()?;
+            if ports.is_empty() {
+                println!("no MIDI input ports");
+            }
+            for port in ports {
+                println!("{}: {}", port.index, port.name);
+            }
             Ok(())
         }
         Command::Play(options) => play(options),
@@ -74,6 +87,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut seconds = DEFAULT_SECONDS;
     let mut loop_enabled = true;
     let mut click = true;
+    let mut midi_port = None;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -99,6 +113,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
             "--no-loop" => loop_enabled = false,
             "--no-click" => click = false,
             "--list" => return Ok(Command::List),
+            "--list-midi" => return Ok(Command::ListMidi),
+            "--midi" => {
+                let value = args.next().context("--midi needs a port index")?;
+                midi_port = Some(
+                    value
+                        .parse()
+                        .with_context(|| format!("--midi needs a port index, got {value}"))?,
+                );
+            }
             other => bail!("unknown argument {other}; {USAGE}"),
         }
     }
@@ -107,6 +130,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
         seconds,
         loop_enabled,
         click,
+        midi_port,
     }))
 }
 
@@ -127,6 +151,22 @@ fn play(options: Options) -> Result<()> {
     }
     session.metronome_mut().set_enabled(options.click);
     let handle = session.handle();
+    let midi_sender = session.midi_sender();
+    let _midi = match options.midi_port {
+        Some(index) => {
+            let midi_handle = handle.clone();
+            let device = MidiInputDevice::open_with(index, move |event| {
+                if event.kind == LiveMidiKind::NoteOn {
+                    midi_handle.play();
+                }
+                let _ = midi_sender.try_send(event);
+            })
+            .with_context(|| format!("cannot open MIDI input {index}"))?;
+            println!("MIDI input {index} connected");
+            Some(device)
+        }
+        None => None,
+    };
 
     println!(
         "playing channel 0 through the {name} instrument and 2 inserts; loop {}, click {}",
@@ -365,7 +405,7 @@ mod tests {
     fn options(args: &[&str]) -> Options {
         match parse(args).unwrap() {
             Command::Play(options) => options,
-            Command::List => panic!("expected a play command"),
+            Command::List | Command::ListMidi => panic!("expected a play command"),
         }
     }
 
@@ -414,8 +454,17 @@ mod tests {
     #[test]
     fn list_names_the_instruments_and_bad_names_are_errors() {
         assert!(matches!(parse(&["--list"]), Ok(Command::List)));
+        assert!(matches!(parse(&["--list-midi"]), Ok(Command::ListMidi)));
         assert!(parse(&["--instrument", "bogus"]).is_err());
         assert!(parse(&["--wat"]).is_err());
         assert_eq!(options(&["--instrument", "drums"]).instrument, "drums");
+    }
+
+    #[test]
+    fn a_midi_port_is_optional_and_checked() {
+        assert_eq!(options(&[]).midi_port, None);
+        assert_eq!(options(&["--midi", "2"]).midi_port, Some(2));
+        assert!(parse(&["--midi"]).is_err());
+        assert!(parse(&["--midi", "fast"]).is_err());
     }
 }
