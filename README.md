@@ -116,7 +116,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Audio clip placement | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `audio clip` / `insert audio clip` strings; audio source id placement, trim and fade model; decoding and playback are open |
 | Automation clips / lanes | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TPLMEnvEditor` 240 B; 24-byte automation point; add/delete/move/tension/curve commands; envelope keeps 2 points, LFO keeps 1; value lookup and target link tests |
 | Clip operations (split, merge, slip) | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `PlaylistClip` move, trim, slip, split, duplicate, merge and fades; overlap refusal and offset tests |
-| Markers / regions | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Markers / regions | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TUndoEvent_PLMarker` 48 B / 3; add-marker count + spacing form; sorted markers, regions, next/previous jump and marker↔region conversion |
 | Time signature changes | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 
 ### Audio Recording

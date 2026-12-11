@@ -195,3 +195,62 @@ The clip cannot have two points on one tick.
 
 The automation rows in the tracker and README move to Done with this section.
 The exact target-link encoding and the envelope render path are **open**.
+
+## 4. Time markers and regions
+
+The playlist marker undo class is `TUndoEvent_PLMarker`: class ref 0xC0E5B0,
+48 bytes, 3 slots. `TUndoEvent_PRMarker` (class ref 0xC0EA00) is the piano-roll
+marker class; the two names are separate. The 48-byte undo event has a 24-byte
+`TUndoEvent` base, so the playlist marker payload is about 24 bytes. The exact
+payload fields are **open**.
+
+`TAddMarkerSettingsForm` is 2000 bytes with 110 slots, class ref 0xD56BD8. Its
+published fields are:
+
+| Offset | Field |
+|--------|-------|
+| 0x7A0 | `CountSelect` |
+| 0x7B0 | `SpacingSelect` |
+
+That is a counted marker series: a count and a spacing. The Rust
+`add_marker_series` follows it.
+
+The marker and region command strings:
+
+| RVA | Text |
+|-----|------|
+| 0x8DD278 | `Turn into region` |
+| 0x8DD2A8 | `Turn into marker` |
+| 0x8DE278 | `add region` |
+| 0x8DE29C | `marker` |
+| 0x8DE2B8 | `region` |
+| 0x8DED38 | `Marker` |
+| 0x8DED54 | `Region` |
+| 0x8E0594 | `delete regions` |
+| 0x8E87C0 | `quick rename regions` |
+| 0xBB0CDC | `Marker ` |
+| 0xBB0CF8 | `Added at ` |
+| 0xBB0D18 | `Deleted` |
+| 0xBB0FE8 | `Moved to ` |
+| 0xBB514C | `Marker select mode` |
+| 0xBB5180 | `Marker jump mode` |
+| 0x91E3B4 | `Marker %d` |
+| 0x9310D4 | `initialise_markers` |
+
+The `Toolbar: Song mode` tutorial also names song-loop markers, and the marker
+menus add markers every 1, 2, 4 or 8 bars and add time-signature markers. Those
+actions pin the feature set. The exact marker record layout is **open**.
+
+`TTimeMarker4` and `TTimeMarkerChan` belong to `Mixer.Time` and are clock
+markers, not playlist markers. They are not used as evidence here.
+
+The Rust model keeps markers sorted by tick and regions sorted by start. A
+marker has tick, name and color. A region has start, exclusive end, name and
+color. The model supports add, remove, rename, next/previous marker,
+marker series, marker-to-region and region-to-marker conversion. `next_marker`
+and `previous_marker` are strict comparisons; the reference marker jump mode
+implies this, but the exact wrap rule is **candidate**.
+
+The MARKER SELECT and MARKER JUMP modes are not UI code here. They name the
+navigation behavior that the Rust `next_marker` and `previous_marker` methods
+model.
