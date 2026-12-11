@@ -294,7 +294,8 @@
         },
         {
           "name": "Audio clips",
-          "status": "done"
+          "status": "done",
+          "progress": "WAV/FLAC/MP3 decode + resample + live mix"
         },
         {
           "name": "Automation lanes",

@@ -18,7 +18,5 @@ bincode = { workspace = true }
 hound = { workspace = true }
 flacenc = "0.5"
 shine-rs = "0.1.6"
-
-[dev-dependencies]
 claxon = "0.4"
 symphonia = { workspace = true }

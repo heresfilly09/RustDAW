@@ -26,6 +26,7 @@ use rustdaw_sequencer::record::MidiRecorder;
 use rustdaw_sequencer::tempo::TempoMap;
 use rustdaw_sequencer::{Tick, BAR_TICKS};
 
+use crate::audio_clip::AudioClip;
 use crate::metronome::ClickVoice;
 use crate::midi_input::{LiveMidiEvent, LiveMidiKind};
 use crate::transport::{Transport, TransportBlock};
@@ -117,6 +118,25 @@ struct RecordEvent {
     velocity: u8,
 }
 
+/// One audio clip placed on the playlist timeline.
+#[derive(Clone, Debug)]
+pub struct TimelineAudioClip {
+    /// Stable clip id inside this session.
+    pub id: u64,
+    /// Arrangement track that owns the clip.
+    pub track: u32,
+    /// First timeline tick.
+    pub start_tick: Tick,
+    /// Clip length on the timeline.
+    pub length_tick: Tick,
+    /// Source frame offset when playback starts.
+    pub offset_frames: usize,
+    /// Linear gain.
+    pub gain: f32,
+    /// Decoded samples at the device rate.
+    pub source: Arc<AudioClip>,
+}
+
 /// One engine, transport and metronome for live playback.
 pub struct PlaybackSession {
     engine: Engine,
@@ -142,6 +162,8 @@ pub struct PlaybackSession {
     live_track: u32,
     live_events: Vec<RecordedMidiEvent>,
     live_takes: Vec<LiveMidiTake>,
+    audio_clips: Vec<TimelineAudioClip>,
+    next_audio_clip_id: u64,
 }
 
 impl PlaybackSession {
@@ -226,6 +248,8 @@ impl PlaybackSession {
             live_track: 0,
             live_events: Vec::new(),
             live_takes: Vec::new(),
+            audio_clips: Vec::new(),
+            next_audio_clip_id: 1,
         })
     }
 
@@ -277,6 +301,41 @@ impl PlaybackSession {
             ));
         }
         self.transport.set_loop_enabled(enabled)
+    }
+
+    /// Decode an audio file at the device rate and place it at `start_tick`.
+    pub fn add_audio_clip(
+        &mut self,
+        track: u32,
+        start_tick: Tick,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<u64, ProjectError> {
+        if start_tick < 0 {
+            return Err(ProjectError::Transport(
+                "audio clip start must not be negative".to_string(),
+            ));
+        }
+        let source = Arc::new(AudioClip::load(path, self.transport.sample_rate())?);
+        let seconds_per_tick = self.transport.seconds_per_tick_at(start_tick as f64);
+        let length_tick = (source.seconds() / seconds_per_tick).ceil().max(1.0) as Tick;
+        let id = self.next_audio_clip_id;
+        self.next_audio_clip_id = self.next_audio_clip_id.saturating_add(1);
+        self.end_tick = self.end_tick.max(start_tick.saturating_add(length_tick));
+        self.audio_clips.push(TimelineAudioClip {
+            id,
+            track,
+            start_tick,
+            length_tick,
+            offset_frames: 0,
+            gain: 1.0,
+            source,
+        });
+        Ok(id)
+    }
+
+    /// Audio clips on the playlist timeline, in placement order.
+    pub fn timeline_audio_clips(&self) -> &[TimelineAudioClip] {
+        &self.audio_clips
     }
 
     /// Audio takes captured by the session, oldest first.
@@ -332,6 +391,7 @@ impl PlaybackSession {
         self.engine
             .render_next(output)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        self.mix_audio_clips(output, &block);
         if self.recording {
             self.audio
                 .process(&[(0, output)])
@@ -715,6 +775,46 @@ impl PlaybackSession {
         self.record_events.sort_by_key(|event| event.at);
     }
 
+    /// Mix timeline audio clips into the device block. The source position
+    /// follows the transport tick, including a loop wrap inside the block, so
+    /// a clip stays on its playlist position at any tempo.
+    fn mix_audio_clips(&self, output: &mut AudioBlock, block: &TransportBlock) {
+        if self.audio_clips.is_empty() {
+            return;
+        }
+        let rate = f64::from(self.transport.sample_rate());
+        let seconds_per_tick = self.transport.seconds_per_tick_at(block.start_tick);
+        let frames_per_tick = (rate * seconds_per_tick).max(1.0);
+        let wrap = block.loop_wrap;
+        let output_channels = output.channels();
+        let frames = output.frames();
+        for frame in 0..frames {
+            let tick = match wrap {
+                Some(wrap) if frame >= wrap.frame_offset as usize => {
+                    wrap.tick as f64 + (frame - wrap.frame_offset as usize) as f64 / frames_per_tick
+                }
+                _ => block.start_tick + frame as f64 / frames_per_tick,
+            };
+            for clip in &self.audio_clips {
+                let end = clip.start_tick as f64 + clip.length_tick as f64;
+                if tick < clip.start_tick as f64 || tick >= end {
+                    continue;
+                }
+                let position = ((tick - clip.start_tick as f64) * frames_per_tick).round() as usize;
+                let position = position.saturating_add(clip.offset_frames);
+                if position >= clip.source.frames() {
+                    continue;
+                }
+                for channel in 0..output_channels {
+                    output.channel_mut(channel)[frame] +=
+                        clip.source
+                            .channel_sample(channel, output_channels, position)
+                            * clip.gain;
+                }
+            }
+        }
+    }
+
     fn mix_clicks(
         &mut self,
         output: &mut AudioBlock,
@@ -1027,6 +1127,89 @@ mod tests {
         session.render(&mut block).unwrap();
         assert!(session.set_loop(0, 48).is_err());
         assert!(session.set_loop_enabled(false).is_err());
+    }
+
+    #[test]
+    fn an_audio_clip_plays_at_its_timeline_position() {
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-session-clip-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = crate::RenderedAudio {
+            sample_rate: RATE,
+            channels: 1,
+            frames: RATE as usize / 4,
+            samples: (0..RATE as usize / 4)
+                .map(|frame| {
+                    (std::f32::consts::TAU * 440.0 * frame as f32 / RATE as f32).sin() * 0.5
+                })
+                .collect(),
+        };
+        crate::write_wav(&path, &audio, crate::WavDepth::Float32).unwrap();
+
+        let mut session = make_session(false);
+        let id = session.add_audio_clip(0, 0, &path).unwrap();
+        assert_eq!(id, 1);
+        assert_eq!(session.timeline_audio_clips().len(), 1);
+        assert_eq!(session.timeline_audio_clips()[0].track, 0);
+        assert_eq!(session.timeline_audio_clips()[0].length_tick, 48);
+        assert_eq!(session.timeline_audio_clips()[0].source.channels(), 1);
+        let expected = session.timeline_audio_clips()[0].source.channel(0)[..FRAMES].to_vec();
+
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        for (frame, expected) in expected.iter().enumerate() {
+            assert!(
+                (block.channel(0)[frame] - expected).abs() < 1e-3,
+                "frame {frame}: {} != {expected}",
+                block.channel(0)[frame]
+            );
+        }
+
+        for _ in 0..24 {
+            session.render(&mut block).unwrap();
+        }
+        assert_eq!(peak(&block), 0.0, "the clip did not end with its source");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_audio_clip_respects_its_start_tick() {
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-session-delay-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = crate::RenderedAudio {
+            sample_rate: RATE,
+            channels: 1,
+            frames: 2_000,
+            samples: vec![0.5; 2_000],
+        };
+        crate::write_wav(&path, &audio, crate::WavDepth::Float32).unwrap();
+
+        let mut session = make_session(false);
+        session.add_audio_clip(0, 4, &path).unwrap();
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            session.render(&mut block).unwrap();
+            samples.extend_from_slice(block.channel(0));
+        }
+        assert!(samples[..999].iter().all(|sample| *sample == 0.0));
+        assert!((samples[1_000] - 0.5).abs() < 1e-3);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

@@ -15,6 +15,7 @@
 //!
 //! See `docs/re-notes/11-transport-project.md`.
 
+pub mod audio_clip;
 pub mod export;
 pub mod loop_points;
 pub mod metronome;
@@ -24,6 +25,7 @@ pub mod project;
 pub mod session;
 pub mod transport;
 
+pub use audio_clip::AudioClip;
 pub use export::{
     render_project, write_flac, write_mp3, write_wav, ExportOptions, RenderedAudio, WavDepth,
 };
@@ -62,6 +64,8 @@ pub enum ProjectError {
     Midi(String),
     /// An audio or MIDI recording operation failed.
     Record(String),
+    /// An audio file could not be decoded or resampled.
+    Audio(String),
 }
 
 impl fmt::Display for ProjectError {
@@ -76,6 +80,7 @@ impl fmt::Display for ProjectError {
             Self::Encode(message) => write!(f, "audio encode error: {message}"),
             Self::Midi(message) => write!(f, "MIDI error: {message}"),
             Self::Record(message) => write!(f, "recording error: {message}"),
+            Self::Audio(message) => write!(f, "audio clip error: {message}"),
         }
     }
 }
