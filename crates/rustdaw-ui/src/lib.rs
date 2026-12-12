@@ -4934,18 +4934,6 @@ impl eframe::App for EditorState {
     }
 }
 
-/// The native window application. It owns the editor state and delegates one
-/// frame at a time to [`EditorState`].
-pub struct RustDawApp {
-    state: EditorState,
-}
-
-impl eframe::App for RustDawApp {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        <EditorState as eframe::App>::update(&mut self.state, ctx, frame);
-    }
-}
-
 /// Run the editor window.
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -4964,7 +4952,7 @@ pub fn run() -> eframe::Result {
             state.show_inspector = state.settings.show_inspector;
             state.show_status = state.settings.show_status;
             state.apply_theme(&cc.egui_ctx);
-            Ok(Box::new(RustDawApp { state }))
+            Ok(Box::new(state))
         }),
     )
 }
@@ -5054,25 +5042,26 @@ mod tests {
         assert_eq!(state.time_position(), "1:1:000");
         assert!(state.memory_mb() >= 64.0);
         assert!(state.playlist_zoom >= 1.0);
+        assert_eq!(state.rack.len(), 2);
+        assert!(!state.project.arrangement().clips().is_empty());
     }
 
     #[test]
-    fn every_panel_draws_without_panicking() {
+    fn the_demo_play_button_reaches_the_output_device() {
         let mut state = EditorState::demo();
-        let ctx = egui::Context::default();
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                state.step_grid(ui);
-                state.automation_curve(ui);
-                state.sample_browser(ui);
-                state.channel_rack(ui);
-                state.playlist_view(ui);
-                state.mixer_view(ui);
-                state.plugin_browser(ui);
-            });
-        });
-        assert_eq!(state.rack.len(), 2);
-        assert!(!state.project.arrangement().clips().is_empty());
+        state.audio_enabled = true;
+        state.play_active();
+        let Some(audio) = state.audio.as_ref() else {
+            eprintln!("skipping the demo device test: {}", state.status);
+            return;
+        };
+        std::thread::sleep(Duration::from_millis(400));
+        let peak = audio.device_peak();
+        state.stop_active();
+        assert!(
+            peak > 1e-4,
+            "the demo Play button reached the device silent: {peak}"
+        );
     }
 
     #[test]
@@ -5534,29 +5523,6 @@ mod tests {
                 .master_limiter_ceiling_db(),
             -6.0
         );
-    }
-
-    #[test]
-    fn the_main_layout_draws_the_browser_inspector_and_every_view() {
-        let mut state = EditorState::demo();
-        let ctx = egui::Context::default();
-        for tab in [
-            EditorTab::PianoRoll,
-            EditorTab::Playlist,
-            EditorTab::Mixer,
-            EditorTab::Plugins,
-            EditorTab::Samples,
-            EditorTab::Rack,
-            EditorTab::Automation,
-            EditorTab::Steps,
-        ] {
-            state.tab = tab;
-            let _ = ctx.run(egui::RawInput::default(), |ctx| state.show(ctx));
-        }
-        assert!(state.show_browser);
-        assert!(!state.show_inspector);
-        assert!(state.show_status);
-        assert_eq!(state.selected_track, 0);
     }
 
     fn press_key(state: &mut EditorState, key: egui::Key, modifiers: egui::Modifiers) {

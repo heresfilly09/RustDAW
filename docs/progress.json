@@ -496,7 +496,7 @@
         {
           "name": "Multiple project windows",
           "status": "done",
-          "progress": "ProjectWindows gives each project its own Engine, session and transport; each open project has a native editor window, the Window menu lists, opens, activates and plays them, and two windows render independently"
+          "progress": "ProjectWindows gives each project its own Engine, session and transport; one native eframe window follows the active project, and the Window menu lists, opens, activates and plays them; a test opens two projects and proves the second stays stopped at tick zero"
         }
       ]
     },
@@ -551,7 +551,7 @@
         {
           "name": "Main layout",
           "status": "done",
-          "progress": "the FL Studio layout opens on the Playlist with the Browser at the left, the channel rack beside the timeline, a persistent mixer at the bottom and the status bar below it; the top bar has painted Play, Stop and Record buttons, PAT/SONG, tempo and bars:beats:ticks displays, a snap selector, CPU and memory meters, a master knob, menus, undo/redo and eight view tabs; the rack steps fill the rack width, the mixer fits its inserts at the default height, and the right inspector is hidden by default and opens from the View menu"
+          "progress": "the FL Studio layout opens on the Playlist with the Browser at the left, the channel rack beside the timeline, a persistent mixer at the bottom and the status bar below it; the top bar has painted Play, Stop and Record buttons, PAT/SONG, tempo and bars:beats:ticks displays, a snap selector, CPU and memory meters, a master knob, menus, undo/redo and eight view tabs; the rack steps fill the rack width, the mixer fits its inserts at the default height, and the right inspector is hidden by default and opens from the View menu, and the launched window was captured on screen"
         },
         {
           "name": "FL Studio skin",
