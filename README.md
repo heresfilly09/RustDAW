@@ -184,7 +184,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
-| Window framework | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe | `rustdaw-ui` opens a native eframe window; `cargo run -p rustdaw-app -- --editor` launches it from the app binary |
+| Window framework | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe + live session | `rustdaw-ui` opens a native eframe window and repaints every 16 ms. The toolbar Play, Stop and Record buttons drive the active project's `Engine` and `PlaybackSession`, and a test proves the transport moves and stops. `cargo run -p rustdaw-app -- --editor` launches it from the app binary |
 | Main layout | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Mixer view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Piano roll view | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe grid | `rustdaw-ui` draws the piano-roll grid, notes, velocity bars and CC curve from `PianoRollView`; the app `--editor` path opens it, and headless tests cover the view |

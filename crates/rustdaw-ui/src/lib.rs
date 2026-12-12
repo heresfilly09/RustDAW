@@ -6,6 +6,8 @@
 //! `StepSequencer`. It is deliberately a thin view. The model tests below run
 //! headless and the binary only adds the eframe loop.
 
+use std::time::Duration;
+
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use rustdaw_playlist::automation_editor::AutomationEditor;
@@ -621,7 +623,73 @@ impl EditorState {
         }
     }
 
+    /// Start the active project window's session.
+    fn play_active(&mut self) {
+        let Some(id) = self.project_windows.active_id() else {
+            self.status = "No project window is open".to_string();
+            return;
+        };
+        match self.project_windows.play(id) {
+            Ok(()) => self.status = "Playing".to_string(),
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    /// Stop the active project window's session.
+    fn stop_active(&mut self) {
+        let Some(id) = self.project_windows.active_id() else {
+            self.status = "No project window is open".to_string();
+            return;
+        };
+        match self.project_windows.stop(id) {
+            Ok(()) => self.status = "Stopped".to_string(),
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    /// Record into the active project window's session.
+    fn record_active(&mut self) {
+        let Some(id) = self.project_windows.active_id() else {
+            self.status = "No project window is open".to_string();
+            return;
+        };
+        match self.project_windows.record(id) {
+            Ok(()) => self.status = "Recording".to_string(),
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    /// Playhead of the active project window.
+    fn active_position(&self) -> Tick {
+        self.project_windows
+            .active()
+            .map_or(0, |window| window.info().position_tick)
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("Play").clicked() {
+                self.play_active();
+            }
+            if ui.button("Stop").clicked() {
+                self.stop_active();
+            }
+            if ui.button("Record").clicked() {
+                self.record_active();
+            }
+            ui.separator();
+            let bpm = self
+                .project
+                .tempo()
+                .points()
+                .first()
+                .map_or(120.0, |point| point.bpm);
+            ui.label(format!("{bpm:.1} BPM"));
+            ui.separator();
+            ui.label(format!("Tick {}", self.active_position()));
+            ui.separator();
+            ui.label(format!("{} track(s)", self.project.tracks().len()));
+        });
         ui.horizontal(|ui| {
             self.window_menu(ui);
             ui.separator();
@@ -1590,6 +1658,9 @@ impl eframe::App for EditorState {
                 },
             );
         }
+        // Keep the transport, meters and playhead live while the window is
+        // idle. eframe otherwise repaints only on input.
+        ctx.request_repaint_after(Duration::from_millis(16));
     }
 }
 
@@ -1723,6 +1794,19 @@ mod tests {
         assert_ne!(state.rack.step(0, 1).unwrap(), before);
         assert!(state.undo());
         assert_eq!(state.rack.step(0, 1).unwrap(), before);
+    }
+
+    #[test]
+    fn the_toolbar_transport_drives_the_active_project_session() {
+        let mut state = EditorState::demo();
+        let id = state.project_windows.active_id().unwrap();
+        state.play_active();
+        state.advance_window_transports();
+        assert!(state.project_windows.window(id).unwrap().info().playing);
+        assert!(state.active_position() > 0);
+        state.stop_active();
+        state.advance_window_transports();
+        assert!(!state.project_windows.window(id).unwrap().info().playing);
     }
 
     #[test]

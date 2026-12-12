@@ -526,7 +526,7 @@
         {
           "name": "Window framework",
           "status": "done",
-          "progress": "eframe opens the rustdaw-ui editor; cargo run -p rustdaw-app -- --editor launches it"
+          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the toolbar Play, Stop and Record buttons drive the active project's Engine and PlaybackSession, and cargo run -p rustdaw-app -- --editor launches it"
         },
         {
           "name": "Main layout",
