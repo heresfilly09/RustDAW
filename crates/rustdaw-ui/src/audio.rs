@@ -1,0 +1,242 @@
+//! Real audio output for the editor.
+//!
+//! The window keeps its own in-memory sessions for editing and playhead
+//! drawing. This module owns a second session behind a mutex and renders it on
+//! the CPAL callback, so Play reaches the speakers. Mixer changes lock the
+//! session for one short update; the audio callback locks it for one block.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use rustdaw_engine::{CpalDevice, DeviceConfig, StreamHandle};
+use rustdaw_playlist::automation::AutomationClip;
+use rustdaw_project::{
+    build_project_session, PlaybackSession, PluginReferenceData, Project, SessionHandle, Tick,
+    TimelineClipSpec, TrackStripSettings,
+};
+use rustdaw_sequencer::pattern::{Arrangement, PatternBank};
+
+/// One open output stream and the session it renders.
+pub struct LiveAudio {
+    stream: StreamHandle,
+    session: Arc<Mutex<PlaybackSession>>,
+    handle: SessionHandle,
+    #[allow(dead_code)]
+    device_peak: Arc<AtomicU32>,
+}
+
+impl LiveAudio {
+    /// Open the default output device and build a stopped session from the
+    /// visible project.
+    pub fn open(project: &Project) -> Result<Self, String> {
+        let config = CpalDevice::default_config().map_err(|error| error.to_string())?;
+        let session = build_project_session(project, config).map_err(|error| error.to_string())?;
+        let handle = session.handle();
+        let shared = Arc::new(Mutex::new(session));
+        let render_session = Arc::clone(&shared);
+        let device_peak = Arc::new(AtomicU32::new(0));
+        let render_peak = Arc::clone(&device_peak);
+        let stream = CpalDevice::open_default(config, move |block| {
+            block.clear();
+            match render_session.lock() {
+                Ok(mut session) => {
+                    if session.render(block).is_err() {
+                        block.clear();
+                    }
+                }
+                Err(_) => block.clear(),
+            }
+            let peak = (0..block.channels()).fold(0.0_f32, |peak, channel| {
+                block
+                    .channel(channel)
+                    .iter()
+                    .fold(peak, |peak, sample| peak.max(sample.abs()))
+            });
+            render_peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
+        })
+        .map_err(|error| error.to_string())?;
+        Ok(Self {
+            stream,
+            session: shared,
+            handle,
+            device_peak,
+        })
+    }
+
+    /// Negotiated output shape.
+    pub const fn config(&self) -> DeviceConfig {
+        self.stream.config()
+    }
+
+    /// Start playback.
+    pub fn play(&self) {
+        self.handle.play();
+    }
+
+    /// Hold the playhead.
+    pub fn pause(&self) {
+        self.handle.pause();
+    }
+
+    /// Stop and return to the launch tick.
+    pub fn stop(&self) {
+        self.handle.stop();
+    }
+
+    /// Start recording.
+    pub fn record(&self) {
+        self.handle.record();
+    }
+
+    /// Current musical position.
+    pub fn position_tick(&self) -> Tick {
+        self.read(|session| session.transport().position_tick())
+            .unwrap_or(0)
+    }
+
+    /// Master peak and RMS of the last rendered block.
+    pub fn master_meter(&self) -> (f32, f32) {
+        self.read(PlaybackSession::master_meter)
+            .unwrap_or((0.0, 0.0))
+    }
+
+    /// Highest sample the audio callback wrote to the device buffer.
+    #[allow(dead_code)]
+    pub fn device_peak(&self) -> f32 {
+        f32::from_bits(self.device_peak.load(Ordering::Relaxed))
+    }
+
+    /// Change one track strip while the engine runs.
+    pub fn set_track_strip(&self, track: u32, settings: TrackStripSettings) -> Result<(), String> {
+        self.update(|session| session.set_track_strip(track, settings))
+    }
+
+    /// Change one send level while the engine runs.
+    pub fn set_send_level(&self, track: u32, bus: usize, value: f32) -> Result<(), String> {
+        self.update(|session| session.set_send_level(track, bus, value))
+    }
+
+    /// Change the master gain.
+    pub fn set_master_gain(&self, gain_db: f32) -> Result<(), String> {
+        self.update(|session| session.set_master_gain_db(gain_db))
+    }
+
+    /// Change the master limiter.
+    pub fn set_master_limiter(&self, enabled: bool, ceiling_db: f32) -> Result<(), String> {
+        self.update(|session| session.set_master_limiter(enabled, ceiling_db))
+    }
+
+    /// Replace the scheduled notes from the edited pattern bank.
+    pub fn reload_timeline(
+        &self,
+        bank: &PatternBank,
+        arrangement: &Arrangement,
+    ) -> Result<(), String> {
+        self.update(|session| session.reload_timeline(bank, arrangement))
+    }
+
+    /// Replace the timeline audio clips.
+    pub fn replace_audio_clips(
+        &self,
+        clips: Vec<(u32, Tick, TimelineClipSpec)>,
+    ) -> Result<(), String> {
+        self.update(|session| session.replace_audio_clips(clips))
+    }
+
+    /// Replace the automation clips.
+    pub fn set_automation(
+        &self,
+        track_ids: Vec<u32>,
+        automations: Vec<AutomationClip>,
+    ) -> Result<(), String> {
+        self.update(|session| session.set_automation(track_ids, automations))
+    }
+
+    /// Add one plugin to a live strip chain.
+    pub fn add_plugin(&self, track: u32, reference: &PluginReferenceData) -> Result<(), String> {
+        self.update(|session| session.add_project_plugin(track, reference).map(|_| ()))
+    }
+
+    /// Remove one insert from a live strip chain.
+    pub fn remove_insert(&self, track: u32, slot: usize) -> bool {
+        self.session
+            .lock()
+            .map(|mut session| session.remove_insert(track, slot))
+            .unwrap_or(false)
+    }
+
+    /// Remove every hosted insert from one live strip chain.
+    pub fn clear_inserts(&self, track: u32) -> usize {
+        self.session
+            .lock()
+            .map(|mut session| {
+                let mut removed = 0;
+                while session.remove_insert(track, 0) {
+                    removed += 1;
+                }
+                removed
+            })
+            .unwrap_or(0)
+    }
+
+    fn read<T>(&self, read: impl FnOnce(&PlaybackSession) -> T) -> Option<T> {
+        self.session.lock().ok().map(|session| read(&session))
+    }
+
+    fn update(
+        &self,
+        update: impl FnOnce(&mut PlaybackSession) -> Result<(), rustdaw_project::ProjectError>,
+    ) -> Result<(), String> {
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| "audio session lock failed".to_string())?;
+        update(&mut session).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustdaw_sequencer::note::Note;
+    use rustdaw_sequencer::pattern::Clip;
+    use rustdaw_sequencer::BAR_TICKS;
+    use std::time::Duration;
+
+    fn project() -> Project {
+        let mut project = Project::new("Audio smoke", 120.0).unwrap();
+        let pattern = project.bank_mut().create("Tone", 1).unwrap();
+        project
+            .bank_mut()
+            .get_mut(pattern)
+            .unwrap()
+            .notes
+            .add(Note::new(60, 0, 192).unwrap())
+            .unwrap();
+        project
+            .arrangement_mut()
+            .add_clip(Clip::new(pattern, 0, 0, BAR_TICKS, 0).unwrap())
+            .unwrap();
+        project
+    }
+
+    #[test]
+    fn a_played_project_reaches_the_output_device() {
+        let project = project();
+        let audio = match LiveAudio::open(&project) {
+            Ok(audio) => audio,
+            Err(error) => {
+                eprintln!("skipping the real device test: {error}");
+                return;
+            }
+        };
+        audio.play();
+        std::thread::sleep(Duration::from_millis(350));
+        let peak = audio.device_peak();
+        audio.stop();
+        assert!(
+            peak > 1e-4,
+            "the live editor session reached the device silent: {peak}"
+        );
+    }
+}

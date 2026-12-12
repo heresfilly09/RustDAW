@@ -21,8 +21,10 @@ use rustdaw_sequencer::rack::ChannelRack;
 use rustdaw_sequencer::step::StepSequencer;
 use rustdaw_sequencer::{PatternBank, Tick, TICKS_PER_STEP};
 
+mod audio;
 mod settings;
 
+use audio::LiveAudio;
 use settings::UiSettings;
 
 const KEY_ROWS: i32 = 128;
@@ -131,6 +133,10 @@ pub struct EditorState {
     pub project: Project,
     /// Open project windows, each with its own engine and transport.
     pub project_windows: ProjectWindows,
+    /// Real CPAL output for the visible project. It opens on first Play.
+    audio: Option<LiveAudio>,
+    /// False in unit tests, so they never open the sound device.
+    audio_enabled: bool,
     /// Render target used to advance the project window transports.
     window_block: rustdaw_engine::AudioBlock,
     /// Native preview output, opened on the first audition.
@@ -274,11 +280,11 @@ impl EditorState {
             .expect("demo rack pattern load");
         let mut project_windows = ProjectWindows::new();
         project_windows
-            .open(Project::new("Demo", 120.0).expect("demo window project"))
-            .expect("demo project window");
-        project_windows
             .open_empty("Sketch", 90.0)
             .expect("sketch project window");
+        project_windows
+            .open(project.clone())
+            .expect("demo project window");
         let window_block = rustdaw_engine::AudioBlock::new(2, 512).expect("window block");
         let mut state = Self {
             view,
@@ -297,6 +303,8 @@ impl EditorState {
                 .to_string(),
             project,
             project_windows,
+            audio: None,
+            audio_enabled: !cfg!(test),
             window_block,
             preview_output: None,
             folder_input,
@@ -314,9 +322,8 @@ impl EditorState {
             selected_track: 0,
             master_peak: 0.0,
             master_rms: 0.0,
-            status:
-                "Click a note to select it. Drag a note to move, drag its right edge to resize."
-                    .to_string(),
+            status: "Click empty grid to add a note. Drag a note to move, drag its right edge to resize, right-click to delete."
+                .to_string(),
             history: SnapshotHistory::new(128),
             drag: None,
             automation_drag: None,
@@ -382,6 +389,9 @@ impl EditorState {
         };
         self.restore(current);
         self.status = format!("Undid {label}");
+        self.sync_editor_project();
+        self.sync_audio_clips();
+        self.sync_automation();
         true
     }
 
@@ -394,6 +404,9 @@ impl EditorState {
         };
         self.restore(current);
         self.status = format!("Redid {label}");
+        self.sync_editor_project();
+        self.sync_audio_clips();
+        self.sync_automation();
         true
     }
 
@@ -556,8 +569,13 @@ impl EditorState {
         let specs = self.project.audio_clip_specs();
         if let Some(window) = self.project_windows.active_mut() {
             window.set_project(self.project.clone());
-            if let Err(error) = window.session_mut().replace_audio_clips(specs) {
+            if let Err(error) = window.session_mut().replace_audio_clips(specs.clone()) {
                 self.status = error.to_string();
+            }
+        }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.replace_audio_clips(specs) {
+                self.status = error;
             }
         }
     }
@@ -574,8 +592,16 @@ impl EditorState {
         let automations = self.project.automation_clips().to_vec();
         if let Some(window) = self.project_windows.active_mut() {
             window.set_project(self.project.clone());
-            if let Err(error) = window.session_mut().set_automation(track_ids, automations) {
+            if let Err(error) = window
+                .session_mut()
+                .set_automation(track_ids.clone(), automations.clone())
+            {
                 self.status = error.to_string();
+            }
+        }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.set_automation(track_ids, automations) {
+                self.status = error;
             }
         }
     }
@@ -585,31 +611,52 @@ impl EditorState {
     /// playhead, so an edit is audible in the current pass; a stopped session
     /// rebuilds its queue immediately.
     pub fn sync_editor_project(&mut self) {
-        let Some(window) = self.project_windows.active_mut() else {
-            return;
-        };
-        window.set_project(self.project.clone());
-        if let Err(error) = window
-            .session_mut()
-            .reload_timeline(self.project.bank(), self.project.arrangement())
-        {
-            self.status = error.to_string();
+        let bank = self.project.bank().clone();
+        let arrangement = self.project.arrangement().clone();
+        if let Some(window) = self.project_windows.active_mut() {
+            window.set_project(self.project.clone());
+            if let Err(error) = window.session_mut().reload_timeline(&bank, &arrangement) {
+                self.status = error.to_string();
+            }
+        }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.reload_timeline(&bank, &arrangement) {
+                self.status = error;
+            }
         }
     }
 
     /// Add a note at the first visible tick on key 60.
     fn add_note(&mut self) {
-        let tick = self.view.scroll_tick;
-        let before = self.snapshot();
-        match self.editor.add_note(Note::new(60, tick, 24).expect("note")) {
-            Ok(_) => {
-                self.history.commit("Add note", before);
-                self.sync_editor_to_pattern();
-                self.status = "Added a C4 note".to_string();
+        self.add_note_at(self.view.scroll_tick, 60);
+    }
+
+    /// Add one note at a snapped tick and key. The piano roll calls this for a
+    /// click on empty grid space.
+    fn add_note_at(&mut self, tick: Tick, key: u8) -> bool {
+        let tick = (tick.max(0) / TICKS_PER_STEP) * TICKS_PER_STEP;
+        let note = match Note::new(key.min(127), tick, TICKS_PER_STEP) {
+            Ok(note) => note,
+            Err(error) => {
+                self.status = error.to_string();
+                return false;
             }
-            Err(error) => self.status = error.to_string(),
+        };
+        let before = self.snapshot();
+        match self.editor.add_note(note) {
+            Ok(index) => {
+                self.history.commit("Add note", before);
+                self.select_note(index);
+                self.sync_editor_to_pattern();
+                self.refresh_velocity();
+                self.status = format!("Added note {} at tick {tick}", key);
+                true
+            }
+            Err(error) => {
+                self.status = error.to_string();
+                false
+            }
         }
-        self.refresh_velocity();
     }
 
     fn delete_selected(&mut self) {
@@ -763,11 +810,9 @@ impl EditorState {
         }
     }
 
-    /// Draw the toolbar.
+    /// Keep every window transport alive. The in-memory session drives the
+    /// playhead and window state; the real device meters come from LiveAudio.
     fn advance_window_transports(&mut self) {
-        // A window that was just asked to play reports stopped until its first
-        // block runs, so every window gets one block and the stopped ones stay
-        // still.
         let ids: Vec<u64> = self
             .project_windows
             .list()
@@ -785,49 +830,39 @@ impl EditorState {
                 }
             }
         }
+        if let Some(audio) = &self.audio {
+            let (peak, rms) = audio.master_meter();
+            self.master_peak = peak;
+            self.master_rms = rms;
+        }
     }
 
-    /// One native project window. It shows the project the window owns and
-    /// drives only that window's transport.
-    fn project_window_panel(&mut self, ui: &mut egui::Ui, id: u64) {
-        if ui.input(|input| input.viewport().close_requested()) {
-            self.project_windows.close(id);
-        }
-        let Some(info) = self
+    /// Make the visible editor follow a project window. The old device stream
+    /// is closed; the next Play rebuilds from this project.
+    fn follow_project_window(&mut self, id: u64) {
+        self.audio = None;
+        if let Some(project) = self
             .project_windows
-            .list()
-            .into_iter()
-            .find(|info| info.id == id)
-        else {
-            ui.label("This project window is closed.");
-            return;
-        };
-        ui.heading(&info.name);
-        ui.label(format!(
-            "{} track(s), {} Hz, {} ticks",
-            info.track_count, info.sample_rate, info.position_tick
-        ));
-        ui.horizontal(|ui| {
-            if ui.button("Play").clicked() {
-                let _ = self.project_windows.play(id);
+            .window(id)
+            .map(|window| window.project().clone())
+        {
+            self.project = project;
+        }
+        self.selected_track = 0;
+        let pattern = self
+            .project
+            .bank()
+            .patterns()
+            .first()
+            .map(|pattern| pattern.id);
+        match pattern {
+            Some(pattern) => self.load_pattern_into_editor(pattern),
+            None => {
+                self.pattern_id = None;
+                self.editor = NoteEditor::new();
+                self.refresh_velocity();
             }
-            if ui.button("Record").clicked() {
-                let _ = self.project_windows.record(id);
-            }
-            if ui.button("Stop").clicked() {
-                let _ = self.project_windows.stop(id);
-            }
-            if ui.button("Close window").clicked() {
-                self.project_windows.close(id);
-            }
-        });
-        ui.separator();
-        ui.label(if info.playing {
-            "This project is playing."
-        } else {
-            "This project is stopped."
-        });
-        ui.label("This window owns its own engine, session and transport.");
+        }
     }
 
     fn window_menu(&mut self, ui: &mut egui::Ui) {
@@ -844,6 +879,7 @@ impl EditorState {
                     .clicked()
                 {
                     let _ = self.project_windows.activate(info.id);
+                    self.follow_project_window(info.id);
                     self.status = format!("Activated window {}", info.name);
                     ui.close_menu();
                 }
@@ -852,7 +888,10 @@ impl EditorState {
             if ui.button("New project window").clicked() {
                 let name = format!("Project {}", self.project_windows.len() + 1);
                 match self.project_windows.open_empty(&name, 120.0) {
-                    Ok(id) => self.status = format!("Opened {name} (window {id})"),
+                    Ok(id) => {
+                        self.follow_project_window(id);
+                        self.status = format!("Opened {name} (window {id})");
+                    }
                     Err(error) => self.status = error.to_string(),
                 }
                 ui.close_menu();
@@ -869,6 +908,44 @@ impl EditorState {
                 if let Err(error) = self.project_windows.stop(info.id) {
                     self.status = error.to_string();
                 }
+            }
+        }
+    }
+
+    /// Open the real output stream and start the visible project. A stopped
+    /// session is rebuilt from the project so every edit reaches the device.
+    fn start_audio(&mut self, record: bool) {
+        if !self.audio_enabled {
+            let _ = record;
+            self.status = "Test mode: live audio is covered by the device smoke test".to_string();
+            return;
+        }
+        self.start_audio_live(record);
+    }
+
+    /// Build the real output session. Unit tests disable this wrapper so they
+    /// do not open a device; the audio module has its own device test.
+    fn start_audio_live(&mut self, record: bool) {
+        self.audio = None;
+        match LiveAudio::open(&self.project) {
+            Ok(audio) => {
+                if record {
+                    audio.record();
+                } else {
+                    audio.play();
+                }
+                let config = audio.config();
+                self.status = format!(
+                    "{} at {} Hz, {} channel(s)",
+                    if record { "Recording" } else { "Playing" },
+                    config.sample_rate,
+                    config.channels
+                );
+                self.audio = Some(audio);
+            }
+            Err(error) => {
+                self.status =
+                    format!("Audio device unavailable: {error}. Playback is visual only.");
             }
         }
     }
@@ -892,10 +969,23 @@ impl EditorState {
                 self.status = error.to_string();
                 return;
             }
-        }
-        match self.project_windows.play(id) {
-            Ok(()) => self.status = "Playing".to_string(),
-            Err(error) => self.status = error.to_string(),
+            if let Err(error) = self.project_windows.play(id) {
+                self.status = error.to_string();
+                return;
+            }
+            self.start_audio(false);
+        } else {
+            if let Err(error) = self.project_windows.play(id) {
+                self.status = error.to_string();
+                return;
+            }
+            match &self.audio {
+                Some(audio) => {
+                    audio.play();
+                    self.status = "Playing".to_string();
+                }
+                None => self.start_audio(false),
+            }
         }
     }
 
@@ -906,7 +996,12 @@ impl EditorState {
             return;
         };
         match self.project_windows.pause(id) {
-            Ok(()) => self.status = "Paused".to_string(),
+            Ok(()) => {
+                if let Some(audio) = &self.audio {
+                    audio.pause();
+                }
+                self.status = "Paused".to_string();
+            }
             Err(error) => self.status = error.to_string(),
         }
     }
@@ -918,7 +1013,12 @@ impl EditorState {
             return;
         };
         match self.project_windows.stop(id) {
-            Ok(()) => self.status = "Stopped".to_string(),
+            Ok(()) => {
+                if let Some(audio) = &self.audio {
+                    audio.stop();
+                }
+                self.status = "Stopped".to_string();
+            }
             Err(error) => self.status = error.to_string(),
         }
     }
@@ -937,13 +1037,26 @@ impl EditorState {
             return;
         }
         match self.project_windows.record(id) {
-            Ok(()) => self.status = "Recording".to_string(),
+            Ok(()) => self.start_audio(true),
             Err(error) => self.status = error.to_string(),
         }
     }
 
-    /// Playhead of the active project window.
+    /// Playhead of the active project window, from the real audio clock when
+    /// a device is open.
     fn active_position(&self) -> Tick {
+        let paused = self
+            .project_windows
+            .active()
+            .is_some_and(|window| window.is_paused());
+        if !paused {
+            if let Some(audio) = &self.audio {
+                let position = audio.position_tick();
+                if position > 0 {
+                    return position;
+                }
+            }
+        }
         self.project_windows
             .active()
             .map_or(0, |window| window.info().position_tick)
@@ -1162,7 +1275,31 @@ impl EditorState {
             });
         ui.separator();
         ui.label("Plugins");
-        ui.label(format!("{} scanned", self.plugins.len()));
+        let plugin_count = self.plugins.len();
+        ui.horizontal(|ui| {
+            ui.label(format!("{plugin_count} scanned"));
+            if ui.button("Scan").clicked() {
+                self.scan_plugins();
+            }
+        });
+        let plugins = self.plugins.clone();
+        if plugins.is_empty() {
+            ui.label("None scanned yet.");
+        } else {
+            egui::ScrollArea::vertical()
+                .id_source("browser-plugins")
+                .max_height(150.0)
+                .show(ui, |ui| {
+                    for (index, plugin) in plugins.iter().enumerate() {
+                        if ui
+                            .selectable_label(false, format!("{} ({:?})", plugin.name, plugin.kind))
+                            .clicked()
+                        {
+                            self.load_plugin(index);
+                        }
+                    }
+                });
+        }
         if ui.button("Open plugin browser").clicked() {
             self.tab = EditorTab::Plugins;
         }
@@ -1234,6 +1371,11 @@ impl EditorState {
                 self.status = error.to_string();
             }
         }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.set_track_strip(index as u32, settings) {
+                self.status = error;
+            }
+        }
     }
 
     /// Set one send level on a track's mixer strip.
@@ -1264,6 +1406,11 @@ impl EditorState {
                 self.status = error.to_string();
             }
         }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.set_send_level(track_index as u32, bus, value) {
+                self.status = error;
+            }
+        }
     }
 
     /// Set the project master gain.
@@ -1274,6 +1421,11 @@ impl EditorState {
             window.project_mut().mixer_mut().master.gain_db = gain_db;
             if let Err(error) = window.session_mut().set_master_gain_db(gain_db) {
                 self.status = error.to_string();
+            }
+        }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.set_master_gain(gain_db) {
+                self.status = error;
             }
         }
     }
@@ -1288,6 +1440,11 @@ impl EditorState {
                 self.status = error.to_string();
             }
         }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.set_master_limiter(enabled, ceiling) {
+                self.status = error;
+            }
+        }
     }
 
     /// Set the master limiter ceiling in dB.
@@ -1299,6 +1456,11 @@ impl EditorState {
             window.project_mut().mixer_mut().master.limiter_ceiling_db = ceiling_db;
             if let Err(error) = window.session_mut().set_master_limiter(enabled, ceiling_db) {
                 self.status = error.to_string();
+            }
+        }
+        if let Some(audio) = &self.audio {
+            if let Err(error) = audio.set_master_limiter(enabled, ceiling_db) {
+                self.status = error;
             }
         }
     }
@@ -1387,6 +1549,12 @@ impl EditorState {
                         Err(error) => self.status = error.to_string(),
                     }
                 }
+                if let Some(audio) = &self.audio {
+                    match audio.add_plugin(self.selected_track as u32, &reference) {
+                        Ok(()) => live = true,
+                        Err(error) => self.status = error,
+                    }
+                }
                 self.status = format!(
                     "Loaded {} on track {} insert {}{}",
                     plugin.name,
@@ -1433,6 +1601,9 @@ impl EditorState {
             window.set_project(self.project.clone());
             while window.session_mut().remove_insert(track_index as u32, 0) {}
         }
+        if let Some(audio) = &self.audio {
+            audio.clear_inserts(track_index as u32);
+        }
         self.status = format!("Removed inserts from track {}", track_index + 1);
     }
 
@@ -1469,6 +1640,9 @@ impl EditorState {
             window
                 .session_mut()
                 .remove_insert(track_index as u32, usize::from(plugin.1));
+        }
+        if let Some(audio) = &self.audio {
+            audio.remove_insert(track_index as u32, usize::from(plugin.1));
         }
         self.status = format!(
             "Removed insert {} on track {}",
@@ -1857,6 +2031,19 @@ impl EditorState {
             );
         }
 
+        if response.secondary_clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let local = pointer - origin;
+                if let Some(index) = self.editor.hit_test(&self.view, local.x, local.y) {
+                    self.select_note(index);
+                    self.commit("Delete note");
+                    let removed = self.editor.delete_selected();
+                    self.sync_editor_to_pattern();
+                    self.refresh_velocity();
+                    self.status = format!("Deleted {removed} note(s)");
+                }
+            }
+        }
         if response.drag_started() {
             if let Some(pointer) = response.interact_pointer_pos() {
                 self.begin_drag(pointer, origin);
@@ -1871,6 +2058,9 @@ impl EditorState {
                 if let Some(index) = self.editor.hit_test(&self.view, local.x, local.y) {
                     self.select_note(index);
                     self.status = format!("Selected note {}", index + 1);
+                } else if let Some(key) = self.view.key_at(local.y) {
+                    let tick = self.view.tick_at(local.x.max(0.0));
+                    self.add_note_at(tick, key);
                 }
             }
         }
@@ -2765,32 +2955,21 @@ impl EditorState {
 impl eframe::App for EditorState {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.show(ctx);
-
-        // Each open project gets its own native window. They are immediate
-        // viewports so a button in a child window can drive its own session
-        // without a shared lock. eframe embeds them when the backend cannot
-        // open extra windows.
-        let windows: Vec<(u64, String)> = self
-            .project_windows
-            .list()
-            .into_iter()
-            .map(|info| (info.id, info.name))
-            .collect();
-        for (id, name) in windows {
-            ctx.show_viewport_immediate(
-                egui::ViewportId::from_hash_of(("rustdaw-project", id)),
-                egui::ViewportBuilder::default()
-                    .with_title(format!("RustDAW - {name}"))
-                    .with_inner_size([640.0, 420.0])
-                    .with_min_inner_size([420.0, 300.0]),
-                |ctx, _class| {
-                    egui::CentralPanel::default().show(ctx, |ui| self.project_window_panel(ui, id));
-                },
-            );
-        }
         // Keep the transport, meters and playhead live while the window is
         // idle. eframe otherwise repaints only on input.
         ctx.request_repaint_after(Duration::from_millis(16));
+    }
+}
+
+/// The native window application. It owns the editor state and delegates one
+/// frame at a time to [`EditorState`].
+pub struct RustDawApp {
+    state: EditorState,
+}
+
+impl eframe::App for RustDawApp {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        <EditorState as eframe::App>::update(&mut self.state, ctx, frame);
     }
 }
 
@@ -2812,7 +2991,7 @@ pub fn run() -> eframe::Result {
             state.show_inspector = state.settings.show_inspector;
             state.show_status = state.settings.show_status;
             state.apply_theme(&cc.egui_ctx);
-            Ok(Box::new(state))
+            Ok(Box::new(RustDawApp { state }))
         }),
     )
 }
@@ -3159,6 +3338,28 @@ mod tests {
         state.select_note(0);
         state.delete_selected();
         assert_eq!(state.project.bank().get(id).unwrap().notes.len(), before);
+    }
+
+    #[test]
+    fn a_roll_coordinate_adds_a_note_to_the_pattern() {
+        let mut state = EditorState::demo();
+        let id = state.pattern_id.expect("the piano roll edits a pattern");
+        let before = state.project.bank().get(id).unwrap().notes.len();
+        assert!(state.add_note_at(47, 65));
+        assert_eq!(
+            state.project.bank().get(id).unwrap().notes.len(),
+            before + 1
+        );
+        let note = state
+            .project
+            .bank()
+            .get(id)
+            .unwrap()
+            .notes
+            .iter()
+            .find(|note| note.key == 65)
+            .expect("the new note is in the pattern");
+        assert_eq!(note.start, TICKS_PER_STEP);
     }
 
     #[test]

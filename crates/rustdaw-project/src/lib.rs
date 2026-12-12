@@ -50,7 +50,7 @@ pub use session::{
     TrackStripSettings,
 };
 pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};
-pub use windows::{ProjectWindow, ProjectWindowInfo, ProjectWindows};
+pub use windows::{build_project_session, ProjectWindow, ProjectWindowInfo, ProjectWindows};
 
 use core::fmt;
 

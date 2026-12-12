@@ -2,6 +2,7 @@
 name = "rustdaw-ui"
 version.workspace = true
 edition.workspace = true
+default-run = "rustdaw-editor"
 
 [dependencies]
 rustdaw-engine = { path = "../rustdaw-engine" }

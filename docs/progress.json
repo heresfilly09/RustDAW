@@ -526,17 +526,17 @@
         {
           "name": "Window framework",
           "status": "done",
-          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the visible editor project is the source, and Play, note edits and mixer changes sync it into the active window's project and live session; a piano-roll edit while playing resets and reschedules from the current playhead, so the note plays in the current loop pass; Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
+          "progress": "cargo run -p rustdaw-ui opens the native RustDAW editor window and repaints every 16 ms; the toolbar has Play, Stop, Record, BPM and the transport tick, the left browser lists audio files and scanned plugins, and F5/F6/F7 switch Playlist, Piano Roll and Mixer; Play opens the default CPAL output and renders a real PlaybackSession, so faders, sends and master changes reach the speakers; a real-device smoke test checks a non-silent device buffer, and the window was launched and captured on screen"
         },
         {
           "name": "Full-chain smoke test",
           "status": "done",
-          "progress": "one headless editor test loads pattern notes, a Surge XT insert, a send, a volume curve and an audio clip, calls Play and checks the device block the CPAL callback receives: non-silent master, one loaded plugin and a live aux return; it does not open a physical device, and issue 6 tracks hardware verification"
+          "progress": "one headless editor test loads pattern notes, a Surge XT insert, a send, a volume curve and an audio clip, calls Play and checks the device block the CPAL callback receives: non-silent master, one loaded plugin and a live aux return; a real-device smoke test opens the default output and checks a non-silent device buffer; the physical loopMIDI input test remains issue 6"
         },
         {
           "name": "Main layout",
           "status": "done",
-          "progress": "a top toolbar holds transport, tempo and view tabs; a resizable left browser lists audio files, a right inspector lists tracks, and the center switches between piano roll, playlist, mixer, steps, automation, samples and rack views"
+          "progress": "a top toolbar holds Play, Stop, Record, BPM and the transport tick; a resizable left browser lists audio files and scanned plugins, a right inspector lists tracks, and F5/F6/F7 or the toolbar switch between piano roll, playlist, mixer, steps, automation, samples, rack and plugin views"
         },
         {
           "name": "Mixer view",
@@ -546,7 +546,7 @@
         {
           "name": "Piano roll view",
           "status": "done",
-          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; the roll loads the selected project pattern and writes every note, velocity, move and resize back into it; while playing, an edit reschedules from the current playhead so it is audible in the current loop, and the app --editor path opens it"
+          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; a click on empty grid space adds a snapped note at that key and tick, a right-click on a note deletes it, and drag moves or resizes; every edit writes back into the selected project pattern; while playing, an edit reschedules from the current playhead so it is audible in the current loop"
         },
         {
           "name": "Playlist view",
@@ -561,7 +561,7 @@
         {
           "name": "Plugin browser",
           "status": "done",
-          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert and swaps one instance directly into the live strip chain without stopping playback, so the same plugin processes pattern notes and clips; Remove last insert and Remove track inserts remove live with undo and a 5 ms fade-in avoids a click, the saved state blob restores on project open, each load records one undo step, and Ctrl+S copies the live VST3 state into the project; a browser test loads Surge XT Effects while playing, proves playback continues with one loaded instance and non-silent processed pattern audio, then removes it while playback continues; save/reload tests prove a changed VST3 parameter comes back from the state blob"
+          "progress": "the left browser lists every scanned VST3 and CLAP module with its name and type, and the Plugins page adds the path and scan controls using the isolated cached probe; a click adds a plugin on the selected track's first free insert and swaps one instance directly into the live strip chain without stopping playback, so the same plugin processes pattern notes and clips; Remove last insert and Remove track inserts remove live with undo and a 5 ms fade-in avoids a click, the saved state blob restores on project open, each load records one undo step, and Ctrl+S copies the live VST3 state into the project; a browser test loads Surge XT Effects while playing, proves playback continues with one loaded instance and non-silent processed pattern audio, then removes it while playback continues; save/reload tests prove a changed VST3 parameter comes back from the state blob"
         },
         {
           "name": "Keyboard shortcuts",

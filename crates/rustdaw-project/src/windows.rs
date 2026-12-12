@@ -280,6 +280,17 @@ impl ProjectWindows {
 fn build_session(project: &Project) -> Result<(PlaybackSession, SessionHandle), ProjectError> {
     let config = DeviceConfig::new(project.sample_rate(), WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES)
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    let session = build_project_session(project, config)?;
+    let handle = session.handle();
+    Ok((session, handle))
+}
+
+/// Build a stopped session for one project at a real device shape. The
+/// editor uses this to move playback from an in-memory window to CPAL.
+pub fn build_project_session(
+    project: &Project,
+    config: DeviceConfig,
+) -> Result<PlaybackSession, ProjectError> {
     let mut lanes = LaneSet::new(config.channels, config.block_frames)
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
     let mut lane = Lane::new("window", config.channels, config.block_frames)
@@ -305,8 +316,7 @@ fn build_session(project: &Project) -> Result<(PlaybackSession, SessionHandle), 
         strip_chains,
     )?;
     project.apply_to_session(&mut session)?;
-    let handle = session.handle();
-    Ok((session, handle))
+    Ok(session)
 }
 
 fn unknown(id: u64) -> ProjectError {
