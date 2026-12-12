@@ -193,7 +193,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Plugin browser | ![Done](https://img.shields.io/badge/-Done-brightgreen) | scan + load | The Plugins page scans a VST3 or CLAP folder and lists every module with its name, type and path. A click loads the plugin on the selected track's first free insert, adds it to the active window's project and records one undo step. A test scans a temporary folder and loads the module on track 2 |
 | Keyboard shortcuts | ![Done](https://img.shields.io/badge/-Done-brightgreen) | transport + views | Space plays or pauses the active project, Escape stops, R records, Ctrl+S saves the project, F5/F6/F7 switch to playlist, piano roll and mixer, and Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y undo and redo. A focused text field keeps its keys. A test sends every shortcut as a real key event |
 | Theming | ![Done](https://img.shields.io/badge/-Done-brightgreen) | dark + accent | The editor applies a dark egui `Visuals` theme with an amber accent. The Theme menu changes the accent with a color picker or resets the dark theme. `UiSettings` saves the accent and panel sizes to `ui.json` under the user profile and loads them on the next start; a test round-trips the file and checks the visuals |
-| Dockable panels | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Dockable panels | ![Done](https://img.shields.io/badge/-Done-brightgreen) | resizable + saved | The left browser and right inspector are resizable egui `SidePanel`s. Their widths and the browser, inspector and status bar visibility are saved in `ui.json` and restored on the next start, and the View menu toggles each panel. A test hides every panel, draws the layout and round-trips the sizes |
 
 ---
 

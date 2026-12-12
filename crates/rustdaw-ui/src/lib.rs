@@ -832,11 +832,16 @@ impl EditorState {
         ctx.set_visuals(visuals);
     }
 
-    /// Copy the live panel flags into the saved settings and write the file.
-    fn save_settings(&mut self) {
+    /// Copy the live panel flags into the saved settings.
+    fn sync_settings(&mut self) {
         self.settings.show_browser = self.show_browser;
         self.settings.show_inspector = self.show_inspector;
         self.settings.show_status = self.show_status;
+    }
+
+    /// Copy the live panel flags into the saved settings and write the file.
+    fn save_settings(&mut self) {
+        self.sync_settings();
         if let Err(error) = self.settings.save() {
             self.status = format!("Cannot save settings: {error}");
         }
@@ -868,6 +873,21 @@ impl EditorState {
         });
         ui.horizontal(|ui| {
             self.window_menu(ui);
+            ui.menu_button("View", |ui| {
+                let mut changed = false;
+                if ui.checkbox(&mut self.show_browser, "Browser").changed() {
+                    changed = true;
+                }
+                if ui.checkbox(&mut self.show_inspector, "Inspector").changed() {
+                    changed = true;
+                }
+                if ui.checkbox(&mut self.show_status, "Status bar").changed() {
+                    changed = true;
+                }
+                if changed {
+                    self.save_settings();
+                }
+            });
             ui.menu_button("Theme", |ui| {
                 ui.label("Accent color");
                 let mut accent = self.settings.accent;
@@ -2643,6 +2663,36 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| state.apply_shortcuts(ctx));
+    }
+
+    #[test]
+    fn panel_toggles_and_sizes_are_remembered() {
+        let mut state = EditorState::demo();
+        state.show_browser = false;
+        state.show_inspector = false;
+        state.show_status = false;
+        state.sync_settings();
+        assert!(!state.settings.show_browser);
+        assert!(!state.settings.show_inspector);
+        assert!(!state.settings.show_status);
+        state.settings.left_width = 300.0;
+        state.settings.right_width = 180.0;
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-ui-panels-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        state.settings.save_to(&path).unwrap();
+        let loaded = UiSettings::load_from(&path);
+        assert_eq!(loaded.left_width, 300.0);
+        assert_eq!(loaded.right_width, 180.0);
+        assert!(!loaded.show_browser);
+        std::fs::remove_file(path).unwrap();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| state.show(ctx));
     }
 
     #[test]

@@ -570,7 +570,8 @@
         },
         {
           "name": "Dockable panels",
-          "status": "not_started"
+          "status": "done",
+          "progress": "the left browser and right inspector are resizable egui SidePanels; their widths and the browser, inspector and status bar visibility are saved in ui.json and restored on the next start, and the View menu toggles each panel"
         }
       ]
     }
