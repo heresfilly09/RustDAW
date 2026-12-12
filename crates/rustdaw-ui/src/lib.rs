@@ -53,6 +53,8 @@ pub enum EditorTab {
     Rack,
     /// Playlist clips; a click opens the pattern in the rack.
     Playlist,
+    /// Channel strips, sends and the master bus.
+    Mixer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +120,14 @@ pub struct EditorState {
     browser_status: String,
     /// Active page.
     pub tab: EditorTab,
+    /// Show the left browser panel.
+    pub show_browser: bool,
+    /// Show the right inspector panel.
+    pub show_inspector: bool,
+    /// Show the bottom status bar.
+    pub show_status: bool,
+    /// Track selected in the inspector and mixer.
+    pub selected_track: usize,
     /// Status line text.
     pub status: String,
     /// Undo and redo snapshots of the editable models.
@@ -248,6 +258,10 @@ impl EditorState {
                 "Choose a folder, click a file to audition it, or drag it to the timeline."
                     .to_string(),
             tab: EditorTab::PianoRoll,
+            show_browser: true,
+            show_inspector: true,
+            show_status: true,
+            selected_track: 0,
             status:
                 "Click a note to select it. Drag a note to move, drag its right edge to resize."
                     .to_string(),
@@ -742,6 +756,12 @@ impl EditorState {
             {
                 self.tab = EditorTab::Playlist;
             }
+            if ui
+                .selectable_label(self.tab == EditorTab::Mixer, "Mixer")
+                .clicked()
+            {
+                self.tab = EditorTab::Mixer;
+            }
             ui.separator();
             if ui.button("Add").clicked() {
                 self.add_note();
@@ -770,6 +790,133 @@ impl EditorState {
             ));
             ui.separator();
             ui.label(&self.status);
+        });
+    }
+
+    /// Left panel: audio files and the plugin list.
+    fn browser_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Browser");
+        ui.label("Audio files");
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.folder_input).desired_width(150.0));
+            if ui.button("Scan").clicked() {
+                match SampleBrowser::new(&self.folder_input) {
+                    Ok(browser) => {
+                        let count = browser.entries().len();
+                        self.browser = browser;
+                        self.selected_sample = None;
+                        self.browser_status = format!("{count} audio file(s)");
+                    }
+                    Err(error) => self.browser_status = error.to_string(),
+                }
+            }
+        });
+        let entries = self.browser.entries().to_vec();
+        egui::ScrollArea::vertical()
+            .id_source("browser-files")
+            .max_height(220.0)
+            .show(ui, |ui| {
+                if entries.is_empty() {
+                    ui.label("No WAV, FLAC or MP3 files.");
+                }
+                for (index, entry) in entries.iter().enumerate() {
+                    if ui
+                        .selectable_label(self.selected_sample == Some(index), &entry.name)
+                        .clicked()
+                    {
+                        self.selected_sample = Some(index);
+                        self.audition(index);
+                    }
+                }
+            });
+        ui.separator();
+        ui.label("Plugins");
+        ui.label("Open the Plugins page to scan a folder.");
+        ui.separator();
+        ui.label(&self.browser_status);
+    }
+
+    /// Right panel: the selected track and the project summary.
+    fn inspector_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Inspector");
+        ui.label(format!("Project: {}", self.project.name()));
+        ui.label(format!("{} track(s)", self.project.tracks().len()));
+        ui.separator();
+        ui.label("Tracks");
+        let tracks: Vec<(usize, String)> = self
+            .project
+            .tracks()
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (index, track.name.clone()))
+            .collect();
+        for (index, name) in tracks {
+            if ui
+                .selectable_label(self.selected_track == index, name)
+                .clicked()
+            {
+                self.selected_track = index;
+            }
+        }
+        ui.separator();
+        if let Some(track) = self.project.tracks().get(self.selected_track) {
+            ui.label(format!("Gain {:.1} dB", track.gain_db));
+            ui.label(format!("Pan {}", track.pan));
+            ui.label(if track.mute {
+                "Muted"
+            } else if track.solo {
+                "Solo"
+            } else {
+                "Audible"
+            });
+            ui.label(format!("Instrument: {}", track.instrument));
+        }
+    }
+
+    /// Center view for the mixer. The strips arrive in the next step.
+    fn mixer_view(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Mixer");
+        ui.label("Channel strips, sends and the master bus are drawn here.");
+    }
+
+    /// Draw the whole window. Tests call this without an eframe backend.
+    fn show(&mut self, ctx: &egui::Context) {
+        self.advance_window_transports();
+        self.apply_shortcuts(ctx);
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            self.toolbar(ui);
+        });
+        if self.show_browser {
+            egui::SidePanel::left("browser")
+                .resizable(true)
+                .default_width(240.0)
+                .show(ctx, |ui| self.browser_panel(ui));
+        }
+        if self.show_inspector {
+            egui::SidePanel::right("inspector")
+                .resizable(true)
+                .default_width(220.0)
+                .show(ctx, |ui| self.inspector_panel(ui));
+        }
+        if self.show_status {
+            egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(&self.status);
+                });
+            });
+        }
+        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
+            EditorTab::PianoRoll => {
+                self.piano_roll(ui);
+                self.velocity_lane(ui);
+                self.cc_lane(ui);
+            }
+            EditorTab::Steps => self.step_grid(ui),
+            EditorTab::Automation => self.automation_curve(ui),
+            EditorTab::Samples => self.sample_browser(ui),
+            EditorTab::Rack => self.channel_rack(ui),
+            EditorTab::Playlist => self.playlist_view(ui),
+            EditorTab::Mixer => self.mixer_view(ui),
         });
     }
 
@@ -1618,23 +1765,7 @@ impl EditorState {
 
 impl eframe::App for EditorState {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.advance_window_transports();
-        self.apply_shortcuts(ctx);
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            self.toolbar(ui);
-        });
-        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
-            EditorTab::PianoRoll => {
-                self.piano_roll(ui);
-                self.velocity_lane(ui);
-                self.cc_lane(ui);
-            }
-            EditorTab::Steps => self.step_grid(ui),
-            EditorTab::Automation => self.automation_curve(ui),
-            EditorTab::Samples => self.sample_browser(ui),
-            EditorTab::Rack => self.channel_rack(ui),
-            EditorTab::Playlist => self.playlist_view(ui),
-        });
+        self.show(ctx);
 
         // Each open project gets its own native window. They are immediate
         // viewports so a button in a child window can drive its own session
@@ -1708,10 +1839,33 @@ mod tests {
                 state.sample_browser(ui);
                 state.channel_rack(ui);
                 state.playlist_view(ui);
+                state.mixer_view(ui);
             });
         });
         assert_eq!(state.rack.len(), 2);
         assert!(!state.project.arrangement().clips().is_empty());
+    }
+
+    #[test]
+    fn the_main_layout_draws_the_browser_inspector_and_every_view() {
+        let mut state = EditorState::demo();
+        let ctx = egui::Context::default();
+        for tab in [
+            EditorTab::PianoRoll,
+            EditorTab::Playlist,
+            EditorTab::Mixer,
+            EditorTab::Samples,
+            EditorTab::Rack,
+            EditorTab::Automation,
+            EditorTab::Steps,
+        ] {
+            state.tab = tab;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| state.show(ctx));
+        }
+        assert!(state.show_browser);
+        assert!(state.show_inspector);
+        assert!(state.show_status);
+        assert_eq!(state.selected_track, 0);
     }
 
     fn press_key(state: &mut EditorState, key: egui::Key, modifiers: egui::Modifiers) {

@@ -530,7 +530,8 @@
         },
         {
           "name": "Main layout",
-          "status": "not_started"
+          "status": "done",
+          "progress": "a top toolbar holds transport, tempo and view tabs; a resizable left browser lists audio files, a right inspector lists tracks, and the center switches between piano roll, playlist, mixer, steps, automation, samples and rack views"
         },
         {
           "name": "Mixer view",
