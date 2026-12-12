@@ -989,6 +989,19 @@ impl Project {
                 },
             )?;
         }
+        for clip in &self.audio_clips {
+            session.add_audio_clip_source(
+                clip.track,
+                clip.start,
+                crate::session::TimelineClipSpec {
+                    path: clip.path.clone(),
+                    source: Arc::clone(&clip.source),
+                    length_tick: clip.length,
+                    offset_frames: clip.offset_frames,
+                    gain: clip.gain,
+                },
+            )?;
+        }
         Ok(())
     }
 

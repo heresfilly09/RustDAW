@@ -536,6 +536,11 @@
           "status": "not_started"
         },
         {
+          "name": "Sample browser / preview",
+          "status": "done",
+          "progress": "scans a folder for WAV/FLAC/MP3, auditions through a separate CPAL preview bus, and drags a file onto the timeline as an audio clip"
+        },
+        {
           "name": "Plugin browser",
           "status": "not_started"
         },

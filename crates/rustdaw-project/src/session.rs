@@ -152,6 +152,21 @@ pub struct TimelineAudioClip {
     pub path: PathBuf,
 }
 
+/// Decoded samples and timeline geometry for one new audio clip.
+#[derive(Clone, Debug)]
+pub struct TimelineClipSpec {
+    /// Source file, for save and reload.
+    pub path: PathBuf,
+    /// Decoded samples at the device rate.
+    pub source: Arc<AudioClip>,
+    /// Clip length on the timeline.
+    pub length_tick: Tick,
+    /// First source frame shown.
+    pub offset_frames: usize,
+    /// Linear gain.
+    pub gain: f32,
+}
+
 /// Fader, pan, mute and solo for one arrangement track.
 ///
 /// The session applies these settings through a real mixer `ChannelStrip`
@@ -411,18 +426,62 @@ impl PlaybackSession {
         self.ensure_track_strip(track)?;
         let seconds_per_tick = self.transport.seconds_per_tick_at(start_tick as f64);
         let length_tick = (source.seconds() / seconds_per_tick).ceil().max(1.0) as Tick;
+        self.add_audio_clip_source(
+            track,
+            start_tick,
+            TimelineClipSpec {
+                path: path.to_path_buf(),
+                source,
+                length_tick,
+                offset_frames: 0,
+                gain: 1.0,
+            },
+        )
+    }
+
+    /// Place already decoded samples on the timeline. The project loader uses
+    /// this path so a saved clip does not decode its file again.
+    pub fn add_audio_clip_source(
+        &mut self,
+        track: u32,
+        start_tick: Tick,
+        spec: TimelineClipSpec,
+    ) -> Result<u64, ProjectError> {
+        if start_tick < 0 {
+            return Err(ProjectError::Transport(
+                "audio clip start must not be negative".to_string(),
+            ));
+        }
+        if spec.length_tick < 1 {
+            return Err(ProjectError::Transport(
+                "audio clip length must be at least one tick".to_string(),
+            ));
+        }
+        if spec.offset_frames > spec.source.frames() {
+            return Err(ProjectError::Transport(
+                "audio clip offset is past the source".to_string(),
+            ));
+        }
+        if !spec.gain.is_finite() || spec.gain < 0.0 {
+            return Err(ProjectError::Transport(
+                "audio clip gain is invalid".to_string(),
+            ));
+        }
+        self.ensure_track_strip(track)?;
         let id = self.next_audio_clip_id;
         self.next_audio_clip_id = self.next_audio_clip_id.saturating_add(1);
-        self.end_tick = self.end_tick.max(start_tick.saturating_add(length_tick));
+        self.end_tick = self
+            .end_tick
+            .max(start_tick.saturating_add(spec.length_tick));
         self.audio_clips.push(TimelineAudioClip {
             id,
             track,
             start_tick,
-            length_tick,
-            offset_frames: 0,
-            gain: 1.0,
-            source,
-            path: path.to_path_buf(),
+            length_tick: spec.length_tick,
+            offset_frames: spec.offset_frames,
+            gain: spec.gain,
+            source: spec.source,
+            path: spec.path,
         });
         Ok(id)
     }

@@ -9,7 +9,9 @@
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use rustdaw_playlist::automation_editor::AutomationEditor;
+use rustdaw_project::browser::{PreviewOutput, SampleBrowser};
 use rustdaw_project::history::SnapshotHistory;
+use rustdaw_project::Project;
 use rustdaw_sequencer::lanes::{ControllerLane, VelocityLane};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::piano_roll::{NoteEditor, PianoRollView, Rect as ModelRect};
@@ -42,6 +44,8 @@ pub enum EditorTab {
     Steps,
     /// Automation curve editor.
     Automation,
+    /// Sample browser with audition and a drop timeline.
+    Samples,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +87,20 @@ pub struct EditorState {
     pub automation: AutomationEditor,
     /// Pattern bank for burn-to-pattern.
     pub bank: PatternBank,
+    /// Folder of WAV, FLAC and MP3 files.
+    pub browser: SampleBrowser,
+    /// Demo project that receives dragged samples.
+    pub project: Project,
+    /// Native preview output, opened on the first audition.
+    preview_output: Option<PreviewOutput>,
+    /// Folder text field.
+    folder_input: String,
+    /// Entry under the pointer while dragging.
+    sample_drag: Option<usize>,
+    /// Selected browser entry.
+    selected_sample: Option<usize>,
+    /// Browser status line.
+    browser_status: String,
     /// Active page.
     pub tab: EditorTab,
     /// Status line text.
@@ -139,6 +157,10 @@ impl EditorState {
             &[(0, 1.0), (96, 0.3), (192, 0.8), (288, 0.45)],
         )
         .expect("demo volume curve");
+        let folder = std::env::current_dir().unwrap_or_default();
+        let browser = SampleBrowser::new(&folder).unwrap_or_default();
+        let folder_input = folder.display().to_string();
+        let project = Project::new("RustDAW samples", 120.0).expect("demo sample project");
         Self {
             view,
             editor,
@@ -147,6 +169,15 @@ impl EditorState {
             steps,
             automation: AutomationEditor::new(automation),
             bank: PatternBank::new(),
+            browser,
+            project,
+            preview_output: None,
+            folder_input,
+            sample_drag: None,
+            selected_sample: None,
+            browser_status:
+                "Choose a folder, click a file to audition it, or drag it to the timeline."
+                    .to_string(),
             tab: EditorTab::PianoRoll,
             status:
                 "Click a note to select it. Drag a note to move, drag its right edge to resize."
@@ -446,6 +477,12 @@ impl EditorState {
             {
                 self.tab = EditorTab::Automation;
             }
+            if ui
+                .selectable_label(self.tab == EditorTab::Samples, "Samples")
+                .clicked()
+            {
+                self.tab = EditorTab::Samples;
+            }
             ui.separator();
             if ui.button("Add").clicked() {
                 self.add_note();
@@ -664,6 +701,168 @@ impl EditorState {
             if let Some(pointer) = response.interact_pointer_pos() {
                 self.cc_input(pointer - origin, width, height);
             }
+        }
+    }
+
+    fn audition(&mut self, index: usize) {
+        let Some(entry) = self.browser.get(index) else {
+            return;
+        };
+        let path = entry.path.clone();
+        let result = match &self.preview_output {
+            Some(output) => output.play_file(&path, 48_000),
+            None => PreviewOutput::open(&path, 48_000).map(|output| {
+                self.preview_output = Some(output);
+            }),
+        };
+        self.browser_status = match result {
+            Ok(()) => format!("Previewing {}", entry.name),
+            Err(error) => format!("Preview failed: {error}"),
+        };
+    }
+
+    fn stop_preview(&mut self) {
+        if let Some(output) = &self.preview_output {
+            output.stop();
+            self.browser_status = "Preview stopped".to_string();
+        }
+    }
+
+    fn add_sample_to_timeline(&mut self, index: usize, tick: Tick) {
+        let Some(entry) = self.browser.get(index) else {
+            return;
+        };
+        let path = entry.path.clone();
+        match self.project.add_audio_clip(0, tick, &path) {
+            Ok(id) => {
+                self.browser_status = format!(
+                    "Added {} to the timeline at tick {tick} (clip {id})",
+                    entry.name
+                )
+            }
+            Err(error) => self.browser_status = format!("Cannot add the clip: {error}"),
+        }
+    }
+
+    fn sample_browser(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Folder");
+            ui.add(egui::TextEdit::singleline(&mut self.folder_input).desired_width(420.0));
+            if ui.button("Scan").clicked() {
+                match SampleBrowser::new(&self.folder_input) {
+                    Ok(browser) => {
+                        let count = browser.entries().len();
+                        self.browser = browser;
+                        self.selected_sample = None;
+                        self.browser_status = format!("{count} audio file(s)");
+                    }
+                    Err(error) => self.browser_status = error.to_string(),
+                }
+            }
+            if ui
+                .add_enabled(self.selected_sample.is_some(), egui::Button::new("Preview"))
+                .clicked()
+            {
+                if let Some(index) = self.selected_sample {
+                    self.audition(index);
+                }
+            }
+            if ui
+                .add_enabled(self.preview_output.is_some(), egui::Button::new("Stop"))
+                .clicked()
+            {
+                self.stop_preview();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(self.browser.folder().map_or_else(
+                || "No folder".to_string(),
+                |path| path.display().to_string(),
+            ));
+            ui.separator();
+            ui.label(&self.browser_status);
+        });
+        let entries = self.browser.entries().to_vec();
+        egui::ScrollArea::vertical()
+            .max_height(180.0)
+            .show(ui, |ui| {
+                if entries.is_empty() {
+                    ui.label("No WAV, FLAC or MP3 files in this folder.");
+                }
+                for (index, entry) in entries.iter().enumerate() {
+                    let selected = self.selected_sample == Some(index);
+                    let response = ui.add(
+                        egui::Button::new(entry.name.clone())
+                            .sense(Sense::click_and_drag())
+                            .selected(selected),
+                    );
+                    if response.clicked() {
+                        self.selected_sample = Some(index);
+                        self.audition(index);
+                    }
+                    if response.drag_started() {
+                        self.selected_sample = Some(index);
+                        self.sample_drag = Some(index);
+                        self.browser_status = format!("Dragging {}", entry.name);
+                    }
+                }
+            });
+
+        ui.separator();
+        ui.label("Timeline - drop a sample here to create an audio clip");
+        let width = ui.available_width().max(720.0);
+        let height = 96.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(20, 23, 29));
+        let song_ticks = 4 * rustdaw_playlist::BAR_TICKS;
+        for step in 0..=16 {
+            let x = rect.left() + step as f32 / 16.0 * rect.width();
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(0.5_f32, Color32::from_rgb(44, 48, 58)),
+            );
+        }
+        for clip in self.project.audio_clips() {
+            let left = rect.left() + (clip.start as f32 / song_ticks as f32) * rect.width();
+            let right = rect.left() + (clip.end() as f32 / song_ticks as f32) * rect.width();
+            let bar = Rect::from_min_max(
+                Pos2::new(left, rect.top() + 28.0),
+                Pos2::new(right.max(left + 4.0), rect.bottom() - 12.0),
+            );
+            painter.rect_filled(bar, 3.0, Color32::from_rgb(70, 150, 210));
+            painter.text(
+                Pos2::new(left + 4.0, rect.top() + 32.0),
+                Align2::LEFT_TOP,
+                clip.path
+                    .file_name()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("audio"),
+                FontId::monospace(9.0),
+                Color32::from_rgb(240, 246, 255),
+            );
+        }
+        if self.sample_drag.is_some() {
+            painter.text(
+                Pos2::new(rect.left() + 6.0, rect.top() + 6.0),
+                Align2::LEFT_TOP,
+                "Release to place the sample",
+                FontId::monospace(10.0),
+                Color32::from_rgb(255, 184, 76),
+            );
+        }
+        let released = ui.input(|input| input.pointer.any_released());
+        if let (Some(index), true) = (self.sample_drag, released) {
+            let pointer = ui.input(|input| input.pointer.interact_pos());
+            if let Some(pointer) = pointer {
+                if rect.contains(pointer) {
+                    let tick = (((pointer.x - rect.left()) / rect.width().max(1.0))
+                        * song_ticks as f32) as Tick;
+                    let snapped = (tick / rustdaw_playlist::PPQ).max(0) * rustdaw_playlist::PPQ;
+                    self.add_sample_to_timeline(index, snapped);
+                }
+            }
+            self.sample_drag = None;
         }
     }
 
@@ -898,6 +1097,7 @@ impl eframe::App for EditorState {
             }
             EditorTab::Steps => self.step_grid(ui),
             EditorTab::Automation => self.automation_curve(ui),
+            EditorTab::Samples => self.sample_browser(ui),
         });
     }
 }

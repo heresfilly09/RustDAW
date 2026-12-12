@@ -16,6 +16,7 @@
 //! See `docs/re-notes/11-transport-project.md`.
 
 pub mod audio_clip;
+pub mod browser;
 pub mod export;
 pub mod history;
 pub mod loop_points;
@@ -44,7 +45,8 @@ pub use project::{
 pub use rustdaw_sequencer::{Tick, PPQ};
 pub use session::{LiveMidiTake, RecordedMidiEvent};
 pub use session::{
-    PlaybackMode, PlaybackSession, SessionHandle, TimelineAudioClip, TrackStripSettings,
+    PlaybackMode, PlaybackSession, SessionHandle, TimelineAudioClip, TimelineClipSpec,
+    TrackStripSettings,
 };
 pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};
 

@@ -187,6 +187,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Mixer view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Piano roll view | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe grid | `rustdaw-ui` draws the piano-roll grid, notes, velocity bars and CC curve from `PianoRollView`; the app `--editor` path opens it, and headless tests cover the view |
 | Playlist view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Sample browser / preview | ![Done](https://img.shields.io/badge/-Done-brightgreen) | folder + preview bus | `SampleBrowser` scans a configurable folder for WAV, FLAC and MP3 files; the editor window lists them, auditions one through a separate CPAL `PreviewOutput` bus (not the master) and drags a row onto a timeline lane to create a real audio clip. `preview` and `drag_to_project` are covered by tests, and a dragged clip renders through the session |
 | Plugin browser / scanner UI | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Keyboard shortcuts | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Theming / skins | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
