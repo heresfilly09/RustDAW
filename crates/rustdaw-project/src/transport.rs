@@ -181,6 +181,11 @@ impl Transport {
         self.position = self.launch_tick as f64;
     }
 
+    /// Stop without moving the playhead. A later play starts from here.
+    pub fn pause(&mut self) {
+        self.state = TransportState::Stopped;
+    }
+
     /// Stop if running, otherwise play.
     pub fn toggle_play(&mut self) {
         if self.is_running() {

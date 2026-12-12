@@ -994,6 +994,7 @@ impl Project {
                 },
             )?;
         }
+        session.set_master_gain_db(self.mixer.master.gain_db)?;
         for clip in &self.audio_clips {
             session.add_audio_clip_source(
                 clip.track,

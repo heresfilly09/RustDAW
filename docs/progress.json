@@ -526,7 +526,7 @@
         {
           "name": "Window framework",
           "status": "done",
-          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the toolbar Play, Stop and Record buttons drive the active project's Engine and PlaybackSession, and cargo run -p rustdaw-app -- --editor launches it"
+          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; Play replaces the active window project with the visible editor project and drives its Engine and PlaybackSession, Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
         },
         {
           "name": "Main layout",
@@ -536,7 +536,7 @@
         {
           "name": "Mixer view",
           "status": "done",
-          "progress": "channel strips show gain, pan, mute, solo, five sends and insert names; the master strip shows gain, limiter and ceiling; peak/RMS meters read the active session's rendered track and master blocks"
+          "progress": "channel strips show gain, pan, mute, solo, five stored send levels and insert names; the master strip shows gain, limiter and ceiling, and its gain reaches the session output; peak/RMS meters read the active session's rendered track and master blocks"
         },
         {
           "name": "Piano roll view",
@@ -546,7 +546,7 @@
         {
           "name": "Playlist view",
           "status": "done",
-          "progress": "one lane per project track shows pattern and audio clips; a pattern clip drags to a new track and tick, a click opens its pattern in the rack, and a red playhead follows the active session position"
+          "progress": "one lane per project track shows pattern and audio clips; both clip types drag to a new track and tick, a pattern click opens its pattern in the rack, and a red playhead follows the active session position"
         },
         {
           "name": "Sample browser / preview",
@@ -556,12 +556,12 @@
         {
           "name": "Plugin browser",
           "status": "done",
-          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path; a click loads the plugin on the selected track's first free insert and records one undo step"
+          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin reference on the selected track's first free insert and records one undo step"
         },
         {
           "name": "Keyboard shortcuts",
           "status": "done",
-          "progress": "Space plays or pauses the active project, Escape stops, R records, Ctrl+S saves the project, F5/F6/F7 switch to playlist, piano roll and mixer, and Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y undo and redo; a focused text field keeps its keys"
+          "progress": "Space plays or pauses the active project without moving the playhead, Escape stops, R records, Ctrl+S saves the project, F5/F6/F7 switch to playlist, piano roll and mixer, and Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y undo and redo; a focused text field keeps its keys"
         },
         {
           "name": "Theming",

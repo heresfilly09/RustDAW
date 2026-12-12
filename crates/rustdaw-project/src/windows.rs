@@ -25,6 +25,8 @@ pub struct ProjectWindowInfo {
     pub playing: bool,
     /// True while the transport records.
     pub recording: bool,
+    /// True while the transport holds its playhead.
+    pub paused: bool,
     /// Current playhead tick.
     pub position_tick: Tick,
     /// Project sample rate.
@@ -80,6 +82,7 @@ impl ProjectWindow {
             name: self.project.name().to_string(),
             playing: self.session.transport().is_running(),
             recording: self.session.transport().is_recording(),
+            paused: self.handle.is_paused(),
             position_tick: self.session.transport().position_tick(),
             sample_rate: self.project.sample_rate(),
             track_count: self.project.tracks().len(),
@@ -94,6 +97,16 @@ impl ProjectWindow {
     /// Start recording in this window only.
     pub fn record(&self) {
         self.handle.record();
+    }
+
+    /// Hold this window's playhead where it is.
+    pub fn pause(&self) {
+        self.handle.pause();
+    }
+
+    /// True while this window holds its playhead.
+    pub fn is_paused(&self) -> bool {
+        self.handle.is_paused()
     }
 
     /// Stop this window at its launch tick.
@@ -133,27 +146,7 @@ impl ProjectWindows {
     /// Build an engine and session for one project and open a window on it.
     /// The new window becomes active.
     pub fn open(&mut self, project: Project) -> Result<u64, ProjectError> {
-        let config = DeviceConfig::new(project.sample_rate(), WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        let mut lanes = LaneSet::new(config.channels, config.block_frames)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        let mut lane = Lane::new("window", config.channels, config.block_frames)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        lane.add(Constant::new(0.0))
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        lanes
-            .add(lane)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        let engine = Engine::new(config, lanes, 1)
-            .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        let mut session = PlaybackSession::new(
-            engine,
-            project.bank().clone(),
-            project.arrangement().clone(),
-            project.tempo().clone(),
-        )?;
-        project.apply_to_session(&mut session)?;
-        let handle = session.handle();
+        let (session, handle) = build_session(&project)?;
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         self.windows.push(ProjectWindow {
@@ -164,6 +157,17 @@ impl ProjectWindows {
         });
         self.active = Some(id);
         Ok(id)
+    }
+
+    /// Replace one window's project and rebuild its engine and session. The
+    /// editor calls this before Play so the visible project is the one heard.
+    pub fn replace_project(&mut self, id: u64, project: Project) -> Result<(), ProjectError> {
+        let (session, handle) = build_session(&project)?;
+        let window = self.window_mut(id).ok_or_else(|| unknown(id))?;
+        window.project = project;
+        window.session = session;
+        window.handle = handle;
+        Ok(())
     }
 
     /// Build an empty project and open it.
@@ -230,6 +234,12 @@ impl ProjectWindows {
         Ok(())
     }
 
+    /// Pause one window without moving its playhead.
+    pub fn pause(&mut self, id: u64) -> Result<(), ProjectError> {
+        self.window(id).ok_or_else(|| unknown(id))?.pause();
+        Ok(())
+    }
+
     /// Record one window.
     pub fn record(&mut self, id: u64) -> Result<(), ProjectError> {
         self.window(id).ok_or_else(|| unknown(id))?.record();
@@ -260,6 +270,31 @@ impl ProjectWindows {
     }
 }
 
+fn build_session(project: &Project) -> Result<(PlaybackSession, SessionHandle), ProjectError> {
+    let config = DeviceConfig::new(project.sample_rate(), WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES)
+        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    let mut lanes = LaneSet::new(config.channels, config.block_frames)
+        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    let mut lane = Lane::new("window", config.channels, config.block_frames)
+        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    lane.add(Constant::new(0.0))
+        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    lanes
+        .add(lane)
+        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    let engine = Engine::new(config, lanes, 1)
+        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    let mut session = PlaybackSession::new(
+        engine,
+        project.bank().clone(),
+        project.arrangement().clone(),
+        project.tempo().clone(),
+    )?;
+    project.apply_to_session(&mut session)?;
+    let handle = session.handle();
+    Ok((session, handle))
+}
+
 fn unknown(id: u64) -> ProjectError {
     ProjectError::InvalidProject(format!("window {id} is not open"))
 }
@@ -270,6 +305,19 @@ mod tests {
 
     fn project(name: &str, bpm: f64) -> Project {
         Project::new(name, bpm).unwrap()
+    }
+
+    #[test]
+    fn replacing_a_window_project_rebuilds_its_session() {
+        let mut windows = ProjectWindows::new();
+        let id = windows.open(project("First", 120.0)).unwrap();
+        let mut edited = project("Edited", 100.0);
+        edited.add_track("extra").unwrap();
+        windows.replace_project(id, edited).unwrap();
+        let window = windows.window(id).unwrap();
+        assert_eq!(window.project().name(), "Edited");
+        assert_eq!(window.info().track_count, window.project().tracks().len());
+        assert_eq!(window.info().sample_rate, 48_000);
     }
 
     #[test]

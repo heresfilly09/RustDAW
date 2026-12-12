@@ -39,6 +39,7 @@ use crate::ProjectError;
 const STATE_STOPPED: u8 = 0;
 const STATE_PLAYING: u8 = 1;
 const STATE_RECORDING: u8 = 2;
+const STATE_PAUSED: u8 = 3;
 
 /// Which timeline the live session plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +77,16 @@ impl SessionHandle {
     pub fn stop(&self) {
         self.stop_epoch.fetch_add(1, Ordering::AcqRel);
         self.state.store(STATE_STOPPED, Ordering::Release);
+    }
+
+    /// Ask the session to hold the playhead where it is.
+    pub fn pause(&self) {
+        self.state.store(STATE_PAUSED, Ordering::Release);
+    }
+
+    /// True when the last request was pause.
+    pub fn is_paused(&self) -> bool {
+        self.state.load(Ordering::Acquire) == STATE_PAUSED
     }
 
     /// True when the last request was play.
@@ -247,6 +258,7 @@ pub struct PlaybackSession {
     track_blocks: Vec<Option<AudioBlock>>,
     track_meters: Vec<(f32, f32)>,
     master_meter: (f32, f32),
+    master_gain_db: f32,
     strip_block: AudioBlock,
 }
 
@@ -347,6 +359,7 @@ impl PlaybackSession {
             track_blocks: Vec::new(),
             track_meters: Vec::new(),
             master_meter: (0.0, 0.0),
+            master_gain_db: 0.0,
             strip_block,
         })
     }
@@ -795,6 +808,22 @@ impl PlaybackSession {
         self.master_meter
     }
 
+    /// Set the output gain in dB, -96..=12.
+    pub fn set_master_gain_db(&mut self, gain_db: f32) -> Result<(), ProjectError> {
+        if !gain_db.is_finite() || !(-96.0..=12.0).contains(&gain_db) {
+            return Err(ProjectError::Transport(format!(
+                "master gain {gain_db} is outside -96..=12 dB"
+            )));
+        }
+        self.master_gain_db = gain_db;
+        Ok(())
+    }
+
+    /// Output gain in dB.
+    pub const fn master_gain_db(&self) -> f32 {
+        self.master_gain_db
+    }
+
     /// Audio takes captured by the session, oldest first.
     pub fn audio_takes(&self) -> &[Take] {
         self.audio.takes()
@@ -826,6 +855,14 @@ impl PlaybackSession {
             }
         }
         let state = self.state.load(Ordering::Acquire);
+        if state == STATE_PAUSED {
+            if self.running {
+                self.stop_recording()?;
+                self.running = false;
+                self.transport.pause();
+            }
+            return Ok(());
+        }
         let wanted = state != STATE_STOPPED;
         if !wanted {
             if self.running {
@@ -857,6 +894,14 @@ impl PlaybackSession {
             self.record_midi_block(block_start, block_start + output.frames() as u64)?;
         }
         self.mix_clicks(output, &block)?;
+        if self.master_gain_db != 0.0 {
+            let gain = 10.0_f32.powf(self.master_gain_db / 20.0);
+            for channel in 0..output.channels() {
+                for sample in output.channel_mut(channel) {
+                    *sample *= gain;
+                }
+            }
+        }
         self.master_meter = block_meter(output);
         if block.loop_wrap.is_some() {
             self.pass = self.pass.saturating_add(1);
@@ -1758,6 +1803,43 @@ mod tests {
             "the fader did not return after the envelope"
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn pause_holds_the_playhead_and_resume_continues() {
+        let mut session = make_session(true);
+        let handle = session.handle();
+        handle.play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+        }
+        let position = session.transport().position_tick();
+        assert!(position > 0);
+        handle.pause();
+        session.render(&mut block).unwrap();
+        assert_eq!(session.transport().position_tick(), position);
+        assert!(!session.transport().is_running());
+        handle.play();
+        session.render(&mut block).unwrap();
+        assert!(session.transport().position_tick() > position);
+    }
+
+    #[test]
+    fn master_gain_scales_the_rendered_output() {
+        let mut session = make_session(true);
+        session.set_master_gain_db(-96.0).unwrap();
+        assert_eq!(session.master_gain_db(), -96.0);
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        assert!(peak(&block) < 0.001, "the master gain did not attenuate");
+        assert_eq!(
+            session.set_master_gain_db(13.0),
+            Err(ProjectError::Transport(
+                "master gain 13 is outside -96..=12 dB".to_string()
+            ))
+        );
     }
 
     #[test]

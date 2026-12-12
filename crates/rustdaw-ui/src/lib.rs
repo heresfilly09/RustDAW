@@ -78,6 +78,13 @@ struct DragState {
     start: Vec2,
 }
 
+/// Clip under a playlist drag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlaylistDrag {
+    Pattern(usize),
+    Audio(u64),
+}
+
 /// A snapshot of every editable editor model.
 #[derive(Clone)]
 struct NoteSnapshot {
@@ -161,7 +168,7 @@ pub struct EditorState {
     drag: Option<DragState>,
     automation_drag: Option<usize>,
     automation_before: Option<NoteSnapshot>,
-    playlist_drag: Option<usize>,
+    playlist_drag: Option<PlaylistDrag>,
 }
 
 impl EditorState {
@@ -216,6 +223,9 @@ impl EditorState {
         let plugin_root = rustdaw_plugins::default_vst3_root()
             .map_or_else(String::new, |path| path.display().to_string());
         let mut project = Project::new("RustDAW samples", 120.0).expect("demo sample project");
+        for name in ["Drums", "Bass", "Audio"] {
+            project.add_track(name).expect("demo track");
+        }
         let rack_pattern = project
             .bank_mut()
             .create("Rack demo", 1)
@@ -429,14 +439,14 @@ impl EditorState {
         }
     }
 
-    /// Play or stop the active project window.
+    /// Play or pause the active project window.
     fn toggle_play(&mut self) {
         let playing = self
             .project_windows
             .active()
-            .is_some_and(|window| window.info().playing);
+            .is_some_and(|window| window.info().playing || window.info().recording);
         if playing {
-            self.stop_active();
+            self.pause_active();
         } else {
             self.play_active();
         }
@@ -776,14 +786,40 @@ impl EditorState {
         }
     }
 
-    /// Start the active project window's session.
+    /// Start the active project window's session. The visible editor project
+    /// replaces the window project first, so Play hears what the panels show.
     fn play_active(&mut self) {
         let Some(id) = self.project_windows.active_id() else {
             self.status = "No project window is open".to_string();
             return;
         };
+        let paused = self
+            .project_windows
+            .active()
+            .is_some_and(|window| window.is_paused());
+        if !paused {
+            if let Err(error) = self
+                .project_windows
+                .replace_project(id, self.project.clone())
+            {
+                self.status = error.to_string();
+                return;
+            }
+        }
         match self.project_windows.play(id) {
             Ok(()) => self.status = "Playing".to_string(),
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    /// Hold the active project window's playhead where it is.
+    fn pause_active(&mut self) {
+        let Some(id) = self.project_windows.active_id() else {
+            self.status = "No project window is open".to_string();
+            return;
+        };
+        match self.project_windows.pause(id) {
+            Ok(()) => self.status = "Paused".to_string(),
             Err(error) => self.status = error.to_string(),
         }
     }
@@ -806,6 +842,13 @@ impl EditorState {
             self.status = "No project window is open".to_string();
             return;
         };
+        if let Err(error) = self
+            .project_windows
+            .replace_project(id, self.project.clone())
+        {
+            self.status = error.to_string();
+            return;
+        }
         match self.project_windows.record(id) {
             Ok(()) => self.status = "Recording".to_string(),
             Err(error) => self.status = error.to_string(),
@@ -1134,6 +1177,9 @@ impl EditorState {
         self.project.mixer_mut().master.gain_db = gain_db;
         if let Some(window) = self.project_windows.active_mut() {
             window.project_mut().mixer_mut().master.gain_db = gain_db;
+            if let Err(error) = window.session_mut().set_master_gain_db(gain_db) {
+                self.status = error.to_string();
+            }
         }
     }
 
@@ -1152,10 +1198,16 @@ impl EditorState {
             self.plugin_status = "Choose a plugin folder first".to_string();
             return;
         }
-        match rustdaw_plugins::scan_dir(
-            std::path::Path::new(&root),
-            rustdaw_plugins::ScanOptions::default(),
-        ) {
+        let path = std::path::Path::new(&root);
+        let cache =
+            rustdaw_plugins::default_cache_path().unwrap_or_else(|| path.join("plugin-cache.json"));
+        let result =
+            rustdaw_plugins::scan_dir_cached(path, rustdaw_plugins::ScanOptions::default(), &cache)
+                .map(|scan| scan.plugins)
+                .or_else(|_| {
+                    rustdaw_plugins::scan_dir(path, rustdaw_plugins::ScanOptions::default())
+                });
+        match result {
             Ok(plugins) => {
                 let count = plugins.len();
                 self.plugins = plugins;
@@ -1870,6 +1922,28 @@ impl EditorState {
         );
     }
 
+    /// Move one audio clip and rebuild the active session schedule.
+    fn move_playlist_audio_clip(&mut self, id: u64, track: u32, start: Tick) {
+        if track as usize >= self.project.tracks().len() {
+            self.status = format!("Track {track} is missing");
+            return;
+        }
+        let before = self.snapshot();
+        let Some(clip) = self.project.audio_clip_mut(id) else {
+            return;
+        };
+        clip.track = track;
+        clip.start = start;
+        self.history.commit("Move audio clip", before);
+        if let Some(window) = self.project_windows.active_mut() {
+            if let Err(error) = self.project.apply_to_session(window.session_mut()) {
+                self.status = error.to_string();
+                return;
+            }
+        }
+        self.status = format!("Moved audio clip {id} to track {track} at tick {start}");
+    }
+
     /// Move one pattern clip and rebuild the active session schedule.
     fn move_playlist_clip(&mut self, index: usize, track: u32, start: Tick) {
         let before = self.snapshot();
@@ -2012,16 +2086,26 @@ impl EditorState {
                 if pointer.x >= lane_left {
                     let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
                     let track = ((pointer.y - rect.top()) / row_height).floor().max(0.0) as u32;
-                    self.playlist_drag = clips.iter().position(|clip| {
+                    let pattern_hit = clips.iter().position(|clip| {
                         clip.track == track && tick >= clip.start && tick < clip.end()
                     });
+                    let audio_hit = self
+                        .project
+                        .audio_clips()
+                        .iter()
+                        .find(|clip| clip.track == track && tick >= clip.start && tick < clip.end())
+                        .map(|clip| clip.id);
+                    self.playlist_drag = pattern_hit
+                        .map(PlaylistDrag::Pattern)
+                        .or_else(|| audio_hit.map(PlaylistDrag::Audio));
                 }
             }
         }
         if response.drag_stopped() {
-            if let (Some(index), Some(pointer)) =
-                (self.playlist_drag.take(), response.interact_pointer_pos())
-            {
+            let pointer = response
+                .interact_pointer_pos()
+                .or_else(|| ui.input(|input| input.pointer.interact_pos()));
+            if let (Some(drag), Some(pointer)) = (self.playlist_drag.take(), pointer) {
                 if pointer.x >= lane_left {
                     let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
                     let track = ((pointer.y - rect.top()) / row_height)
@@ -2029,7 +2113,14 @@ impl EditorState {
                         .clamp(0.0, tracks.saturating_sub(1) as f32)
                         as u32;
                     let snapped = (tick / rustdaw_playlist::PPQ).max(0) * rustdaw_playlist::PPQ;
-                    self.move_playlist_clip(index, track, snapped);
+                    match drag {
+                        PlaylistDrag::Pattern(index) => {
+                            self.move_playlist_clip(index, track, snapped);
+                        }
+                        PlaylistDrag::Audio(id) => {
+                            self.move_playlist_audio_clip(id, track, snapped);
+                        }
+                    }
                 }
             }
         } else if response.clicked() {
@@ -2564,6 +2655,45 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_audio_move_updates_the_clip() {
+        let mut state = EditorState::demo();
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-ui-audio-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = rustdaw_project::RenderedAudio {
+            sample_rate: 44_100,
+            channels: 1,
+            frames: 4_410,
+            samples: vec![0.5; 4_410],
+        };
+        rustdaw_project::write_wav(&path, &audio, rustdaw_project::WavDepth::Float32).unwrap();
+        let id = state.project.add_audio_clip(0, 0, &path).unwrap();
+        state.move_playlist_audio_clip(id, 1, 96);
+        let clip = state
+            .project
+            .audio_clips()
+            .iter()
+            .find(|clip| clip.id == id)
+            .unwrap();
+        assert_eq!(clip.track, 1);
+        assert_eq!(clip.start, 96);
+        assert!(state.undo());
+        let clip = state
+            .project
+            .audio_clips()
+            .iter()
+            .find(|clip| clip.id == id)
+            .unwrap();
+        assert_eq!(clip.start, 0);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn a_playlist_move_updates_the_project_clip() {
         let mut state = EditorState::demo();
         let before = state.project.arrangement().clips()[0].start;
@@ -2623,6 +2753,15 @@ mod tests {
         assert_eq!(channel.sends[2], 0.5);
         state.set_master_gain(-3.0);
         assert_eq!(state.project.mixer().master.gain_db, -3.0);
+        assert_eq!(
+            state
+                .project_windows
+                .active()
+                .unwrap()
+                .session()
+                .master_gain_db(),
+            -3.0
+        );
         state.set_master_limiter(false);
         assert!(!state.project.mixer().master.limiter_enabled);
     }
@@ -2718,9 +2857,16 @@ mod tests {
         press_key(&mut state, egui::Key::Space, egui::Modifiers::NONE);
         state.advance_window_transports();
         assert!(state.project_windows.window(id).unwrap().info().playing);
+        let position = state.active_position();
+        assert!(position > 0);
         press_key(&mut state, egui::Key::Space, egui::Modifiers::NONE);
         state.advance_window_transports();
         assert!(!state.project_windows.window(id).unwrap().info().playing);
+        assert_eq!(state.active_position(), position);
+        press_key(&mut state, egui::Key::Space, egui::Modifiers::NONE);
+        state.advance_window_transports();
+        assert!(state.project_windows.window(id).unwrap().info().playing);
+        assert!(state.active_position() > position);
         press_key(&mut state, egui::Key::F5, egui::Modifiers::NONE);
         assert_eq!(state.tab, EditorTab::Playlist);
         press_key(&mut state, egui::Key::F6, egui::Modifiers::NONE);
@@ -2821,6 +2967,10 @@ mod tests {
         state.play_active();
         state.advance_window_transports();
         assert!(state.project_windows.window(id).unwrap().info().playing);
+        assert_eq!(
+            state.project_windows.window(id).unwrap().project().name(),
+            state.project.name()
+        );
         assert!(state.active_position() > 0);
         state.stop_active();
         state.advance_window_transports();
