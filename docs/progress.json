@@ -472,6 +472,11 @@
           "name": "Undo / redo history",
           "status": "done",
           "progress": "snapshot history covers note add/remove/move, clip add/remove/move, mixer changes and plugin load/unload; the editor binds Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y"
+        },
+        {
+          "name": "Multiple project windows",
+          "status": "done",
+          "progress": "ProjectWindows gives each project its own Engine, session and transport; the Window menu lists, opens, activates and plays them, and two windows render independently"
         }
       ]
     },

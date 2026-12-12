@@ -11,7 +11,7 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use rustdaw_playlist::automation_editor::AutomationEditor;
 use rustdaw_project::browser::{PreviewOutput, SampleBrowser};
 use rustdaw_project::history::SnapshotHistory;
-use rustdaw_project::Project;
+use rustdaw_project::{Project, ProjectWindows};
 use rustdaw_sequencer::lanes::{ControllerLane, VelocityLane};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::piano_roll::{NoteEditor, PianoRollView, Rect as ModelRect};
@@ -91,6 +91,10 @@ pub struct EditorState {
     pub browser: SampleBrowser,
     /// Demo project that receives dragged samples.
     pub project: Project,
+    /// Open project windows, each with its own engine and transport.
+    pub project_windows: ProjectWindows,
+    /// Render target used to advance the project window transports.
+    window_block: rustdaw_engine::AudioBlock,
     /// Native preview output, opened on the first audition.
     preview_output: Option<PreviewOutput>,
     /// Folder text field.
@@ -161,6 +165,14 @@ impl EditorState {
         let browser = SampleBrowser::new(&folder).unwrap_or_default();
         let folder_input = folder.display().to_string();
         let project = Project::new("RustDAW samples", 120.0).expect("demo sample project");
+        let mut project_windows = ProjectWindows::new();
+        project_windows
+            .open(Project::new("Demo", 120.0).expect("demo window project"))
+            .expect("demo project window");
+        project_windows
+            .open_empty("Sketch", 90.0)
+            .expect("sketch project window");
+        let window_block = rustdaw_engine::AudioBlock::new(2, 512).expect("window block");
         Self {
             view,
             editor,
@@ -171,6 +183,8 @@ impl EditorState {
             bank: PatternBank::new(),
             browser,
             project,
+            project_windows,
+            window_block,
             preview_output: None,
             folder_input,
             sample_drag: None,
@@ -444,8 +458,68 @@ impl EditorState {
     }
 
     /// Draw the toolbar.
+    fn advance_window_transports(&mut self) {
+        // A window that was just asked to play reports stopped until its first
+        // block runs, so every window gets one block and the stopped ones stay
+        // still.
+        let ids: Vec<u64> = self
+            .project_windows
+            .list()
+            .into_iter()
+            .map(|info| info.id)
+            .collect();
+        for id in ids {
+            let _ = self.project_windows.render(id, &mut self.window_block);
+        }
+    }
+
+    fn window_menu(&mut self, ui: &mut egui::Ui) {
+        let windows = self.project_windows.list();
+        let active = self.project_windows.active_id();
+        ui.menu_button("Window", |ui| {
+            if windows.is_empty() {
+                ui.label("No open project");
+            }
+            for info in &windows {
+                let suffix = if info.playing { "playing" } else { "stopped" };
+                if ui
+                    .selectable_label(active == Some(info.id), format!("{} ({suffix})", info.name))
+                    .clicked()
+                {
+                    let _ = self.project_windows.activate(info.id);
+                    self.status = format!("Activated window {}", info.name);
+                    ui.close_menu();
+                }
+            }
+            ui.separator();
+            if ui.button("New project window").clicked() {
+                let name = format!("Project {}", self.project_windows.len() + 1);
+                match self.project_windows.open_empty(&name, 120.0) {
+                    Ok(id) => self.status = format!("Opened {name} (window {id})"),
+                    Err(error) => self.status = error.to_string(),
+                }
+                ui.close_menu();
+            }
+        });
+        if let Some(info) = active.and_then(|id| windows.iter().find(|info| info.id == id)) {
+            ui.label(format!("Project: {}", info.name));
+            if ui.button("Play").clicked() {
+                if let Err(error) = self.project_windows.play(info.id) {
+                    self.status = error.to_string();
+                }
+            }
+            if ui.button("Stop").clicked() {
+                if let Err(error) = self.project_windows.stop(info.id) {
+                    self.status = error.to_string();
+                }
+            }
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            self.window_menu(ui);
+            ui.separator();
             if ui
                 .add_enabled(self.can_undo(), egui::Button::new("Undo"))
                 .clicked()
@@ -1085,6 +1159,7 @@ impl EditorState {
 
 impl eframe::App for EditorState {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.advance_window_transports();
         self.apply_shortcuts(ctx);
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             self.toolbar(ui);
@@ -1133,6 +1208,29 @@ mod tests {
         assert!(!visible.is_empty());
         state.select_note(0);
         assert_eq!(state.selected_count(), 1);
+    }
+
+    #[test]
+    fn project_windows_keep_independent_transports() {
+        let mut state = EditorState::demo();
+        assert_eq!(state.project_windows.len(), 2);
+        let ids: Vec<u64> = state
+            .project_windows
+            .list()
+            .iter()
+            .map(|info| info.id)
+            .collect();
+        assert_eq!(state.project_windows.active_id(), Some(ids[1]));
+        state.project_windows.play(ids[0]).unwrap();
+        state.advance_window_transports();
+        let first = state.project_windows.window(ids[0]).unwrap().info();
+        let second = state.project_windows.window(ids[1]).unwrap().info();
+        assert!(first.playing);
+        assert!(first.position_tick > 0);
+        assert!(!second.playing);
+        assert_eq!(second.position_tick, 0);
+        state.project_windows.activate(ids[0]).unwrap();
+        assert_eq!(state.project_windows.active_id(), Some(ids[0]));
     }
 
     #[test]

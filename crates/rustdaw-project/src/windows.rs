@@ -1,0 +1,392 @@
+//! Multiple project windows.
+//!
+//! Each window owns its own [`Project`], [`PlaybackSession`] and transport, so
+//! two open projects can play, stop and record apart from each other. The
+//! engine and mixer are built per window; nothing is shared.
+
+use rustdaw_engine::graph::Constant;
+use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Lane, LaneSet};
+
+use crate::session::{PlaybackSession, SessionHandle};
+use crate::{Project, ProjectError, Tick};
+
+/// Sampling layout used by every project window built in memory.
+const WINDOW_CHANNELS: usize = 2;
+const WINDOW_BLOCK_FRAMES: usize = 512;
+
+/// One row in the window menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectWindowInfo {
+    /// Stable window id, starting at 1.
+    pub id: u64,
+    /// Project display name.
+    pub name: String,
+    /// True while the transport plays or records.
+    pub playing: bool,
+    /// True while the transport records.
+    pub recording: bool,
+    /// Current playhead tick.
+    pub position_tick: Tick,
+    /// Project sample rate.
+    pub sample_rate: u32,
+    /// Number of tracks.
+    pub track_count: usize,
+}
+
+/// One open project, its engine, session and transport.
+pub struct ProjectWindow {
+    id: u64,
+    project: Project,
+    session: PlaybackSession,
+    handle: SessionHandle,
+}
+
+impl ProjectWindow {
+    /// Window id.
+    pub const fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The project document.
+    pub const fn project(&self) -> &Project {
+        &self.project
+    }
+
+    /// The project document, for edits. Stop the window before changing the
+    /// arrangement, then call `Project::apply_to_session` on the session.
+    pub const fn project_mut(&mut self) -> &mut Project {
+        &mut self.project
+    }
+
+    /// The playback session.
+    pub const fn session(&self) -> &PlaybackSession {
+        &self.session
+    }
+
+    /// The playback session, for edits that do not change the arrangement.
+    pub const fn session_mut(&mut self) -> &mut PlaybackSession {
+        &mut self.session
+    }
+
+    /// A lock-free handle for another thread.
+    pub fn handle(&self) -> SessionHandle {
+        self.handle.clone()
+    }
+
+    /// Current menu row.
+    pub fn info(&self) -> ProjectWindowInfo {
+        ProjectWindowInfo {
+            id: self.id,
+            name: self.project.name().to_string(),
+            playing: self.session.transport().is_running(),
+            recording: self.session.transport().is_recording(),
+            position_tick: self.session.transport().position_tick(),
+            sample_rate: self.project.sample_rate(),
+            track_count: self.project.tracks().len(),
+        }
+    }
+
+    /// Start playback in this window only.
+    pub fn play(&self) {
+        self.handle.play();
+    }
+
+    /// Start recording in this window only.
+    pub fn record(&self) {
+        self.handle.record();
+    }
+
+    /// Stop this window at its launch tick.
+    pub fn stop(&self) {
+        self.handle.stop();
+    }
+
+    /// Render one block for this window only.
+    pub fn render(&mut self, output: &mut AudioBlock) -> Result<(), ProjectError> {
+        self.session.render(output)
+    }
+}
+
+/// All open project windows and the active one.
+pub struct ProjectWindows {
+    windows: Vec<ProjectWindow>,
+    active: Option<u64>,
+    next_id: u64,
+}
+
+impl Default for ProjectWindows {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProjectWindows {
+    /// Start with no window.
+    pub const fn new() -> Self {
+        Self {
+            windows: Vec::new(),
+            active: None,
+            next_id: 1,
+        }
+    }
+
+    /// Build an engine and session for one project and open a window on it.
+    /// The new window becomes active.
+    pub fn open(&mut self, project: Project) -> Result<u64, ProjectError> {
+        let config = DeviceConfig::new(project.sample_rate(), WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let mut lanes = LaneSet::new(config.channels, config.block_frames)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let mut lane = Lane::new("window", config.channels, config.block_frames)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        lane.add(Constant::new(0.0))
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        lanes
+            .add(lane)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let engine = Engine::new(config, lanes, 1)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let mut session = PlaybackSession::new(
+            engine,
+            project.bank().clone(),
+            project.arrangement().clone(),
+            project.tempo().clone(),
+        )?;
+        project.apply_to_session(&mut session)?;
+        let handle = session.handle();
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.windows.push(ProjectWindow {
+            id,
+            project,
+            session,
+            handle,
+        });
+        self.active = Some(id);
+        Ok(id)
+    }
+
+    /// Build an empty project and open it.
+    pub fn open_empty(&mut self, name: impl Into<String>, bpm: f64) -> Result<u64, ProjectError> {
+        self.open(Project::new(name, bpm)?)
+    }
+
+    /// Close one window and return it. The next window becomes active.
+    pub fn close(&mut self, id: u64) -> Option<ProjectWindow> {
+        let index = self.windows.iter().position(|window| window.id == id)?;
+        let window = self.windows.remove(index);
+        if self.active == Some(id) {
+            self.active = self
+                .windows
+                .get(index)
+                .or_else(|| self.windows.last())
+                .map(|window| window.id);
+        }
+        Some(window)
+    }
+
+    /// Make one window active.
+    pub fn activate(&mut self, id: u64) -> Result<(), ProjectError> {
+        if !self.windows.iter().any(|window| window.id == id) {
+            return Err(unknown(id));
+        }
+        self.active = Some(id);
+        Ok(())
+    }
+
+    /// Active window id.
+    pub const fn active_id(&self) -> Option<u64> {
+        self.active
+    }
+
+    /// Active window.
+    pub fn active(&self) -> Option<&ProjectWindow> {
+        self.active.and_then(|id| self.window(id))
+    }
+
+    /// Active window, for edits.
+    pub fn active_mut(&mut self) -> Option<&mut ProjectWindow> {
+        self.active.and_then(|id| self.window_mut(id))
+    }
+
+    /// Every open window in open order.
+    pub fn list(&self) -> Vec<ProjectWindowInfo> {
+        self.windows.iter().map(ProjectWindow::info).collect()
+    }
+
+    /// One window.
+    pub fn window(&self, id: u64) -> Option<&ProjectWindow> {
+        self.windows.iter().find(|window| window.id == id)
+    }
+
+    /// One window, for edits.
+    pub fn window_mut(&mut self, id: u64) -> Option<&mut ProjectWindow> {
+        self.windows.iter_mut().find(|window| window.id == id)
+    }
+
+    /// Start one window.
+    pub fn play(&mut self, id: u64) -> Result<(), ProjectError> {
+        self.window(id).ok_or_else(|| unknown(id))?.play();
+        Ok(())
+    }
+
+    /// Record one window.
+    pub fn record(&mut self, id: u64) -> Result<(), ProjectError> {
+        self.window(id).ok_or_else(|| unknown(id))?.record();
+        Ok(())
+    }
+
+    /// Stop one window.
+    pub fn stop(&mut self, id: u64) -> Result<(), ProjectError> {
+        self.window(id).ok_or_else(|| unknown(id))?.stop();
+        Ok(())
+    }
+
+    /// Render one window.
+    pub fn render(&mut self, id: u64, output: &mut AudioBlock) -> Result<(), ProjectError> {
+        self.window_mut(id)
+            .ok_or_else(|| unknown(id))?
+            .render(output)
+    }
+
+    /// Number of open windows.
+    pub fn len(&self) -> usize {
+        self.windows.len()
+    }
+
+    /// True when no window is open.
+    pub fn is_empty(&self) -> bool {
+        self.windows.is_empty()
+    }
+}
+
+fn unknown(id: u64) -> ProjectError {
+    ProjectError::InvalidProject(format!("window {id} is not open"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(name: &str, bpm: f64) -> Project {
+        Project::new(name, bpm).unwrap()
+    }
+
+    #[test]
+    fn windows_open_list_activate_and_close() {
+        let mut windows = ProjectWindows::new();
+        assert!(windows.is_empty());
+        let first = windows.open(project("First", 120.0)).unwrap();
+        let second = windows.open(project("Second", 100.0)).unwrap();
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows.active_id(), Some(second));
+        let list = windows.list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "First");
+        assert_eq!(list[1].name, "Second");
+        assert_eq!(list[0].sample_rate, 48_000);
+        assert_eq!(list[0].track_count, 1);
+        assert!(!list[0].playing);
+        windows.activate(first).unwrap();
+        assert_eq!(windows.active_id(), Some(first));
+        assert_eq!(windows.active().unwrap().project().name(), "First");
+        let closed = windows.close(second).unwrap();
+        assert_eq!(closed.id(), second);
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows.active_id(), Some(first));
+        assert!(windows.close(second).is_none());
+        assert!(windows.activate(second).is_err());
+        assert!(windows.play(second).is_err());
+        assert!(windows.stop(second).is_err());
+    }
+
+    #[test]
+    fn one_window_plays_while_the_other_stays_stopped() {
+        let mut windows = ProjectWindows::new();
+        let first = windows.open(project("First", 120.0)).unwrap();
+        let second = windows.open(project("Second", 120.0)).unwrap();
+        windows.play(first).unwrap();
+        let mut block = AudioBlock::new(WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES).unwrap();
+        windows.render(first, &mut block).unwrap();
+        windows.render(first, &mut block).unwrap();
+        assert!(windows
+            .window(first)
+            .unwrap()
+            .session()
+            .transport()
+            .is_running());
+        assert!(windows.window(first).unwrap().info().playing);
+        assert!(
+            windows
+                .window(first)
+                .unwrap()
+                .session()
+                .transport()
+                .position_tick()
+                > 0
+        );
+        assert!(!windows
+            .window(second)
+            .unwrap()
+            .session()
+            .transport()
+            .is_running());
+        assert_eq!(
+            windows
+                .window(second)
+                .unwrap()
+                .session()
+                .transport()
+                .position_tick(),
+            0
+        );
+        windows.render(second, &mut block).unwrap();
+        assert!(!windows.window(second).unwrap().info().playing);
+
+        windows.play(second).unwrap();
+        windows.render(second, &mut block).unwrap();
+        assert!(windows.window(second).unwrap().info().playing);
+        assert!(windows.window(first).unwrap().info().playing);
+    }
+
+    #[test]
+    fn stopping_one_window_leaves_the_other_playing() {
+        let mut windows = ProjectWindows::new();
+        let first = windows.open(project("First", 120.0)).unwrap();
+        let second = windows.open(project("Second", 120.0)).unwrap();
+        let mut block = AudioBlock::new(WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES).unwrap();
+        windows.play(first).unwrap();
+        windows.play(second).unwrap();
+        windows.render(first, &mut block).unwrap();
+        windows.render(second, &mut block).unwrap();
+        windows.stop(first).unwrap();
+        windows.render(first, &mut block).unwrap();
+        windows.render(second, &mut block).unwrap();
+        assert!(!windows.window(first).unwrap().info().playing);
+        assert!(windows.window(second).unwrap().info().playing);
+        assert_eq!(
+            windows.window(first).unwrap().info().position_tick,
+            0,
+            "stop returns to the launch tick"
+        );
+    }
+
+    #[test]
+    fn empty_projects_open_with_their_own_rate_and_tempo() {
+        let mut windows = ProjectWindows::new();
+        let id = windows.open_empty("Sketch", 90.0).unwrap();
+        let window = windows.window_mut(id).unwrap();
+        assert_eq!(window.project().name(), "Sketch");
+        assert_eq!(
+            window
+                .project()
+                .tempo()
+                .points()
+                .first()
+                .map(|point| point.bpm),
+            Some(90.0)
+        );
+        assert_eq!(window.session().transport().sample_rate(), 48_000);
+        assert!(!window.handle().is_playing());
+    }
+}

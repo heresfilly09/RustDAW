@@ -26,6 +26,7 @@ pub mod midi_input;
 pub mod project;
 pub mod session;
 pub mod transport;
+pub mod windows;
 
 pub use audio_clip::AudioClip;
 pub use export::{
@@ -49,6 +50,7 @@ pub use session::{
     TrackStripSettings,
 };
 pub use transport::{LoopWrap, Transport, TransportBlock, TransportState};
+pub use windows::{ProjectWindow, ProjectWindowInfo, ProjectWindows};
 
 use core::fmt;
 

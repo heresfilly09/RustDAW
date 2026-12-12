@@ -166,6 +166,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | MP3 export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Pure-Rust shine encoder, selectable bitrate, mono or stereo; a Symphonia decode test proves the file |
 | MIDI import / export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Standard MIDI File format 0/1 at 96 PPQ: note, control, tempo and time-signature events, running status, project import/export with note and controller round-trip tests; program changes parse but are not mapped to instruments |
 | Undo / redo history | ![Done](https://img.shields.io/badge/-Done-brightgreen) | project + editor | `ProjectHistory` stores whole-project snapshots, so note add/remove/move, clip add/remove/move, track gain/pan/mute, master gain and plugin load/unload all undo and redo; a failed edit changes nothing. The editor binds Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y and has Undo/Redo buttons; a test adds a note, undoes it and redoes it |
+| Multiple project windows | ![Done](https://img.shields.io/badge/-Done-brightgreen) | per-window engine | `ProjectWindows` opens projects in one set; each window builds its own `Engine`, `PlaybackSession` and transport. The editor Window menu lists, opens, activates and plays them. A test opens two projects, plays the first and proves the second stays stopped at tick zero |
 
 ### End-to-End Audio
 
