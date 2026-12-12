@@ -545,7 +545,8 @@
         },
         {
           "name": "Playlist view",
-          "status": "not_started"
+          "status": "done",
+          "progress": "one lane per project track shows pattern and audio clips; a pattern clip drags to a new track and tick, a click opens its pattern in the rack, and a red playhead follows the active session position"
         },
         {
           "name": "Sample browser / preview",

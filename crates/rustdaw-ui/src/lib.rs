@@ -145,6 +145,7 @@ pub struct EditorState {
     drag: Option<DragState>,
     automation_drag: Option<usize>,
     automation_before: Option<NoteSnapshot>,
+    playlist_drag: Option<usize>,
 }
 
 impl EditorState {
@@ -282,6 +283,7 @@ impl EditorState {
             drag: None,
             automation_drag: None,
             automation_before: None,
+            playlist_drag: None,
         };
         state.load_pattern_into_editor(rack_pattern);
         state
@@ -1603,26 +1605,93 @@ impl EditorState {
         );
     }
 
+    /// Move one pattern clip and rebuild the active session schedule.
+    fn move_playlist_clip(&mut self, index: usize, track: u32, start: Tick) {
+        let before = self.snapshot();
+        match self.project.move_clip(index, track, start) {
+            Ok(()) => {
+                self.history.commit("Move clip", before);
+                if let Some(window) = self.project_windows.active_mut() {
+                    if let Err(error) = self.project.apply_to_session(window.session_mut()) {
+                        self.status = error.to_string();
+                        return;
+                    }
+                }
+                self.status = format!("Moved clip {index} to track {track} at tick {start}");
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
     fn playlist_view(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width().max(720.0);
-        let height = 300.0;
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+        let tracks = self.project.tracks().len().max(1);
+        let row_height = 56.0;
+        let height = (tracks as f32 * row_height + 24.0).max(220.0);
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 2.0, Color32::from_rgb(20, 23, 29));
-        let song_ticks = 4 * rustdaw_playlist::BAR_TICKS;
+        let label_width = 96.0;
+        let lane_left = rect.left() + label_width;
+        let lane_width = (rect.width() - label_width).max(1.0);
+        let song_ticks = self
+            .project
+            .arrangement()
+            .clips()
+            .iter()
+            .map(|clip| clip.end())
+            .chain(
+                self.project
+                    .audio_clips()
+                    .iter()
+                    .map(|clip| clip.start.saturating_add(clip.length)),
+            )
+            .max()
+            .unwrap_or(4 * rustdaw_sequencer::BAR_TICKS)
+            .max(4 * rustdaw_sequencer::BAR_TICKS);
         for step in 0..=16 {
-            let x = rect.left() + step as f32 / 16.0 * rect.width();
+            let x = lane_left + step as f32 / 16.0 * lane_width;
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
                 Stroke::new(0.5_f32, Color32::from_rgb(44, 48, 58)),
             );
         }
+        for (index, track) in self.project.tracks().iter().enumerate() {
+            let top = rect.top() + index as f32 * row_height;
+            let lane = Rect::from_min_max(
+                Pos2::new(rect.left(), top),
+                Pos2::new(rect.right(), top + row_height),
+            );
+            painter.rect_filled(
+                lane,
+                0.0,
+                if index % 2 == 0 {
+                    Color32::from_rgb(24, 27, 34)
+                } else {
+                    Color32::from_rgb(21, 24, 30)
+                },
+            );
+            painter.text(
+                Pos2::new(rect.left() + 6.0, top + 6.0),
+                Align2::LEFT_TOP,
+                &track.name,
+                FontId::monospace(10.0),
+                Color32::from_rgb(190, 198, 212),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left(), top + row_height),
+                    Pos2::new(rect.right(), top + row_height),
+                ],
+                Stroke::new(0.5_f32, Color32::from_rgb(40, 44, 54)),
+            );
+        }
         let clips = self.project.arrangement().clips().to_vec();
-        let row_height = 64.0;
-        for (index, clip) in clips.iter().enumerate() {
-            let left = rect.left() + (clip.start as f32 / song_ticks as f32) * rect.width();
-            let right = rect.left() + (clip.end() as f32 / song_ticks as f32) * rect.width();
-            let top = rect.top() + index as f32 * row_height + 8.0;
+        for clip in &clips {
+            let left = lane_left + (clip.start as f32 / song_ticks as f32) * lane_width;
+            let right = lane_left + (clip.end() as f32 / song_ticks as f32) * lane_width;
+            let top = rect.top() + clip.track as f32 * row_height + 6.0;
             let bar = Rect::from_min_max(
                 Pos2::new(left, top),
                 Pos2::new(right.max(left + 8.0), top + row_height - 12.0),
@@ -1646,28 +1715,74 @@ impl EditorState {
             );
         }
         for clip in self.project.audio_clips() {
-            let left = rect.left() + (clip.start as f32 / song_ticks as f32) * rect.width();
-            let right = rect.left() + (clip.end() as f32 / song_ticks as f32) * rect.width();
+            let left = lane_left + (clip.start as f32 / song_ticks as f32) * lane_width;
+            let right = lane_left + (clip.end() as f32 / song_ticks as f32) * lane_width;
+            let top = rect.top() + clip.track as f32 * row_height + 6.0;
             let bar = Rect::from_min_max(
-                Pos2::new(left, rect.top() + 8.0),
-                Pos2::new(right.max(left + 4.0), rect.top() + 52.0),
+                Pos2::new(left, top),
+                Pos2::new(right.max(left + 4.0), top + row_height - 12.0),
             );
             painter.rect_filled(bar, 3.0, Color32::from_rgb(70, 150, 210));
+            painter.text(
+                Pos2::new(left + 4.0, top + 4.0),
+                Align2::LEFT_TOP,
+                clip.path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("audio"),
+                FontId::monospace(9.0),
+                Color32::from_rgb(240, 246, 255),
+            );
         }
-        if response.clicked() {
+        let position = self.active_position();
+        if position > 0 {
+            let x = lane_left + (position as f32 / song_ticks as f32) * lane_width;
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(1.5_f32, Color32::from_rgb(255, 96, 96)),
+            );
+        }
+        if response.drag_started() {
             if let Some(pointer) = response.interact_pointer_pos() {
-                let tick = (((pointer.x - rect.left()) / rect.width().max(1.0)) * song_ticks as f32)
-                    as Tick;
-                let row = ((pointer.y - rect.top()) / row_height).floor() as usize;
-                if let Some(clip) = clips.get(row) {
-                    if tick >= clip.start && tick < clip.end() {
+                if pointer.x >= lane_left {
+                    let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
+                    let track = ((pointer.y - rect.top()) / row_height).floor().max(0.0) as u32;
+                    self.playlist_drag = clips.iter().position(|clip| {
+                        clip.track == track && tick >= clip.start && tick < clip.end()
+                    });
+                }
+            }
+        }
+        if response.drag_stopped() {
+            if let (Some(index), Some(pointer)) =
+                (self.playlist_drag.take(), response.interact_pointer_pos())
+            {
+                if pointer.x >= lane_left {
+                    let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
+                    let track = ((pointer.y - rect.top()) / row_height)
+                        .floor()
+                        .clamp(0.0, tracks.saturating_sub(1) as f32)
+                        as u32;
+                    let snapped = (tick / rustdaw_playlist::PPQ).max(0) * rustdaw_playlist::PPQ;
+                    self.move_playlist_clip(index, track, snapped);
+                }
+            }
+        } else if response.clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                if pointer.x >= lane_left {
+                    let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
+                    let track = ((pointer.y - rect.top()) / row_height).floor().max(0.0) as u32;
+                    if let Some(clip) = clips
+                        .iter()
+                        .find(|clip| clip.track == track && tick >= clip.start && tick < clip.end())
+                    {
                         self.load_rack_pattern(clip.pattern);
                         self.tab = EditorTab::Rack;
                     }
                 }
             }
         }
-        ui.label("Click a pattern clip to edit it in the channel rack.");
+        ui.label("Drag a pattern clip to move it. Click a clip to edit its pattern.");
     }
 
     fn audition(&mut self, index: usize) {
@@ -2145,6 +2260,16 @@ mod tests {
         });
         assert_eq!(state.rack.len(), 2);
         assert!(!state.project.arrangement().clips().is_empty());
+    }
+
+    #[test]
+    fn a_playlist_move_updates_the_project_clip() {
+        let mut state = EditorState::demo();
+        let before = state.project.arrangement().clips()[0].start;
+        state.move_playlist_clip(0, 0, 48);
+        assert_eq!(state.project.arrangement().clips()[0].start, 48);
+        assert!(state.undo());
+        assert_eq!(state.project.arrangement().clips()[0].start, before);
     }
 
     #[test]
