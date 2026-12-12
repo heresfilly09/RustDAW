@@ -1330,6 +1330,7 @@ mod tests {
     use rustdaw_engine::graph::Constant;
     use rustdaw_engine::{DeviceConfig, Lane, LaneSet, SineInstrument};
     use rustdaw_playlist::automation::{AutomationMode, AutomationPoint, AutomationTarget};
+    use rustdaw_playlist::automation_editor::AutomationEditor;
     use rustdaw_sequencer::note::Note;
     use rustdaw_sequencer::pattern::Clip;
 
@@ -1655,6 +1656,74 @@ mod tests {
         assert!(
             restored > first * 0.9,
             "the fader did not return after the envelope"
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_drawn_automation_curve_moves_the_mixer_gain() {
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-curve-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = crate::RenderedAudio {
+            sample_rate: RATE,
+            channels: 1,
+            frames: 48_000,
+            samples: vec![0.5; 48_000],
+        };
+        crate::write_wav(&path, &audio, crate::WavDepth::Float32).unwrap();
+
+        let mut project = Project::new("curve", 120.0).unwrap();
+        let automation = rustdaw_playlist::automation::AutomationClip::new(
+            1,
+            AutomationTarget::new(0, "Volume").unwrap(),
+            0,
+            96,
+            0,
+            AutomationMode::Envelope,
+        )
+        .unwrap();
+        // The playlist view adds points from clicks. Both clicks snap to the
+        // sixteenth grid before the clip reaches the session.
+        let mut editor = AutomationEditor::new(automation);
+        editor.add_point(0, 1.0).unwrap();
+        editor.add_point(20, 0.0).unwrap();
+        project.add_automation(editor.finish()).unwrap();
+
+        let mut session = make_session(false);
+        project.apply_to_session(&mut session).unwrap();
+        session.add_audio_clip(0, 0, &path).unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        let mut first = 0.0;
+        let mut later = 0.0;
+        let mut restored = 0.0;
+        for index in 0..100 {
+            session.render(&mut block).unwrap();
+            if index == 0 {
+                first = peak(&block);
+            }
+            if index == 8 {
+                later = peak(&block);
+            }
+            if index == 60 {
+                restored = peak(&block);
+            }
+        }
+        println!("drawn curve first {first}, later {later}, restored {restored}");
+        assert!(first > 0.1, "the clip did not sound at the curve start");
+        assert!(
+            later < first * 0.9,
+            "the mixer gain did not follow the drawn curve"
+        );
+        assert!(
+            restored > first * 0.9,
+            "the gain did not return after the curve"
         );
         std::fs::remove_file(path).unwrap();
     }

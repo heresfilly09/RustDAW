@@ -22,6 +22,7 @@
 //! See `docs/re-notes/09-playlist.md`.
 
 pub mod automation;
+pub mod automation_editor;
 pub mod clip;
 pub mod marker;
 pub mod mode;
@@ -60,6 +61,8 @@ pub enum PlaylistError {
     InvalidTick(Tick),
     /// A length is below one tick.
     InvalidLength(Tick),
+    /// An automation editor grid is zero or negative.
+    InvalidGrid(Tick),
     /// A track height is outside its display range.
     InvalidHeight(u16),
     /// A range is empty or runs backwards.
@@ -127,6 +130,7 @@ impl fmt::Display for PlaylistError {
             }
             Self::InvalidTick(tick) => write!(f, "invalid tick {tick}"),
             Self::InvalidLength(length) => write!(f, "invalid length {length}"),
+            Self::InvalidGrid(grid) => write!(f, "invalid grid {grid}"),
             Self::InvalidHeight(height) => write!(f, "invalid track height {height}"),
             Self::InvalidRange { start, end } => {
                 write!(f, "invalid range {start}..{end}")

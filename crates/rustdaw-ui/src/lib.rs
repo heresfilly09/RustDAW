@@ -8,6 +8,7 @@
 
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use rustdaw_playlist::automation_editor::AutomationEditor;
 use rustdaw_project::history::SnapshotHistory;
 use rustdaw_sequencer::lanes::{ControllerLane, VelocityLane};
 use rustdaw_sequencer::note::Note;
@@ -17,6 +18,21 @@ use rustdaw_sequencer::{PatternBank, Tick, TICKS_PER_STEP};
 
 const KEY_ROWS: i32 = 128;
 
+/// Point under a pointer in the automation lane, with an 8 pixel tick radius
+/// and a 0.05 value radius.
+fn automation_hit(editor: &AutomationEditor, local: Vec2, size: Vec2) -> Option<usize> {
+    let length = editor.clip().length.max(1) as f32;
+    let tick = ((local.x / size.x.max(1.0)) * length) as Tick;
+    let value = 1.0 - f64::from((local.y / size.y.max(1.0)).clamp(0.0, 1.0));
+    let tick_tolerance = (length / size.x.max(1.0) * 8.0).ceil().max(1.0) as Tick;
+    editor.hit_test(
+        tick.clamp(0, length as Tick - 1),
+        value,
+        tick_tolerance,
+        0.05,
+    )
+}
+
 /// Which editor page is visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorTab {
@@ -24,6 +40,8 @@ pub enum EditorTab {
     PianoRoll,
     /// Step sequencer grid.
     Steps,
+    /// Automation curve editor.
+    Automation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +63,7 @@ struct NoteSnapshot {
     velocity: VelocityLane,
     cc: ControllerLane,
     steps: StepSequencer,
+    automation: AutomationEditor,
     bank: PatternBank,
 }
 
@@ -60,6 +79,8 @@ pub struct EditorState {
     pub cc: ControllerLane,
     /// Step grid.
     pub steps: StepSequencer,
+    /// Automation curve editor for one volume clip.
+    pub automation: AutomationEditor,
     /// Pattern bank for burn-to-pattern.
     pub bank: PatternBank,
     /// Active page.
@@ -69,6 +90,7 @@ pub struct EditorState {
     /// Undo and redo snapshots of the editable models.
     history: SnapshotHistory<NoteSnapshot>,
     drag: Option<DragState>,
+    automation_drag: Option<usize>,
 }
 
 impl EditorState {
@@ -110,12 +132,20 @@ impl EditorState {
                 let _ = steps.set_step(row, *step, true);
             }
         }
+        let automation = rustdaw_playlist::automation_editor::volume_envelope(
+            1,
+            0,
+            4 * rustdaw_playlist::BAR_TICKS,
+            &[(0, 1.0), (96, 0.3), (192, 0.8), (288, 0.45)],
+        )
+        .expect("demo volume curve");
         Self {
             view,
             editor,
             velocity,
             cc,
             steps,
+            automation: AutomationEditor::new(automation),
             bank: PatternBank::new(),
             tab: EditorTab::PianoRoll,
             status:
@@ -123,6 +153,7 @@ impl EditorState {
                     .to_string(),
             history: SnapshotHistory::new(128),
             drag: None,
+            automation_drag: None,
         }
     }
 
@@ -132,6 +163,7 @@ impl EditorState {
             velocity: self.velocity.clone(),
             cc: self.cc.clone(),
             steps: self.steps.clone(),
+            automation: self.automation.clone(),
             bank: self.bank.clone(),
         }
     }
@@ -146,6 +178,7 @@ impl EditorState {
         self.velocity = snapshot.velocity;
         self.cc = snapshot.cc;
         self.steps = snapshot.steps;
+        self.automation = snapshot.automation;
         self.bank = snapshot.bank;
     }
 
@@ -407,6 +440,12 @@ impl EditorState {
             {
                 self.tab = EditorTab::Steps;
             }
+            if ui
+                .selectable_label(self.tab == EditorTab::Automation, "Automation")
+                .clicked()
+            {
+                self.tab = EditorTab::Automation;
+            }
             ui.separator();
             if ui.button("Add").clicked() {
                 self.add_note();
@@ -628,6 +667,141 @@ impl EditorState {
         }
     }
 
+    /// Convert a pointer position in the curve area to a clip-local tick and a
+    /// normalized value.
+    fn automation_pointer(&self, local: Vec2, size: Vec2) -> (Tick, f64) {
+        let length = self.automation.clip().length.max(1) as f32;
+        let tick = ((local.x / size.x.max(1.0)) * length) as Tick;
+        let value = 1.0 - f64::from((local.y / size.y.max(1.0)).clamp(0.0, 1.0));
+        (tick.clamp(0, length as Tick - 1), value.clamp(0.0, 1.0))
+    }
+
+    fn automation_curve(&mut self, ui: &mut egui::Ui) {
+        let clip = self.automation.clip();
+        let length = clip.length.max(1);
+        let target = clip.target.label.clone();
+        ui.horizontal(|ui| {
+            ui.label(format!("Automation: {target}"));
+            ui.separator();
+            ui.label(format!("{} point(s)", self.automation.points().len()));
+            ui.separator();
+            ui.label(format!("snap {} ticks", self.automation.grid()));
+            if ui.button("Add point").clicked() {
+                self.commit("Add automation point");
+                let tick = self.automation.snap_tick(length / 2);
+                let value = self.automation.value_at_local(tick).clamp(0.0, 1.0);
+                match self.automation.add_point(tick, value) {
+                    Ok(index) => self.status = format!("Added automation point {}", index + 1),
+                    Err(error) => self.status = error.to_string(),
+                }
+            }
+            if ui
+                .add_enabled(
+                    self.automation.selected().is_some(),
+                    egui::Button::new("Delete point"),
+                )
+                .clicked()
+            {
+                self.commit("Delete automation point");
+                match self.automation.delete_selected() {
+                    Ok(point) => self.status = format!("Deleted point at tick {}", point.tick),
+                    Err(error) => self.status = error.to_string(),
+                }
+            }
+        });
+        ui.label("Left-click to add or drag a point. Right-click a point to delete it.");
+        let width = ui.available_width().max(720.0);
+        let height = 260.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(20, 23, 29));
+        for step in 0..=(length / self.automation.grid().max(1)) {
+            let tick = step * self.automation.grid().max(1);
+            let x = rect.left() + (tick as f32 / length as f32) * rect.width();
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(0.5_f32, Color32::from_rgb(43, 47, 58)),
+            );
+        }
+        for line in 0..=4 {
+            let y = rect.top() + line as f32 / 4.0 * rect.height();
+            painter.line_segment(
+                [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+                Stroke::new(0.5_f32, Color32::from_rgb(40, 44, 54)),
+            );
+        }
+        let mut previous: Option<Pos2> = None;
+        let points = self.automation.points().to_vec();
+        for point in &points {
+            let x = rect.left() + (point.tick as f32 / length as f32) * rect.width();
+            let y = rect.bottom() - (point.value.clamp(0.0, 1.0) as f32) * rect.height();
+            let at = Pos2::new(x, y);
+            if let Some(previous) = previous {
+                painter.line_segment(
+                    [previous, at],
+                    Stroke::new(2.0_f32, Color32::from_rgb(93, 200, 255)),
+                );
+            }
+            painter.circle_filled(at, 5.0, Color32::from_rgb(255, 184, 76));
+            previous = Some(at);
+        }
+        if response.drag_started() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let local = pointer - rect.min;
+                if let Some(index) =
+                    automation_hit(&self.automation, local, Vec2::new(width, height))
+                {
+                    self.automation.select(Some(index));
+                    self.automation_drag = Some(index);
+                } else {
+                    self.commit("Add automation point");
+                    let (tick, value) = self.automation_pointer(local, Vec2::new(width, height));
+                    match self.automation.add_point(tick, value) {
+                        Ok(index) => {
+                            self.automation_drag = Some(index);
+                            self.status = format!("Added automation point {}", index + 1);
+                        }
+                        Err(error) => self.status = error.to_string(),
+                    }
+                }
+            }
+        }
+        if response.dragged() {
+            if let Some(index) = self.automation_drag {
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    let local = pointer - rect.min;
+                    let (tick, value) = self.automation_pointer(local, Vec2::new(width, height));
+                    self.commit("Move automation point");
+                    match self.automation.move_point(index, tick, value) {
+                        Ok(new_index) => {
+                            self.automation_drag = Some(new_index);
+                            self.status = format!("Moved automation point {}", new_index + 1);
+                        }
+                        Err(error) => self.status = error.to_string(),
+                    }
+                }
+            }
+        }
+        if response.drag_stopped() {
+            self.automation_drag = None;
+        }
+        if response.secondary_clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let local = pointer - rect.min;
+                if let Some(index) =
+                    automation_hit(&self.automation, local, Vec2::new(width, height))
+                {
+                    self.commit("Delete automation point");
+                    match self.automation.delete_point(index) {
+                        Ok(point) => self.status = format!("Deleted point at tick {}", point.tick),
+                        Err(error) => self.status = error.to_string(),
+                    }
+                }
+            }
+        }
+    }
+
     fn step_grid(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.add(
@@ -723,6 +897,7 @@ impl eframe::App for EditorState {
                 self.cc_lane(ui);
             }
             EditorTab::Steps => self.step_grid(ui),
+            EditorTab::Automation => self.automation_curve(ui),
         });
     }
 }
@@ -772,6 +947,19 @@ mod tests {
         assert!(state.can_redo());
         assert!(state.redo());
         assert_eq!(state.editor.notes().len(), before + 1);
+    }
+
+    #[test]
+    fn undo_also_restores_automation_points() {
+        let mut state = EditorState::demo();
+        let before = state.automation.points().len();
+        state.commit("Add automation point");
+        state.automation.add_point(48, 0.6).unwrap();
+        assert_eq!(state.automation.points().len(), before + 1);
+        assert!(state.undo());
+        assert_eq!(state.automation.points().len(), before);
+        assert!(state.redo());
+        assert_eq!(state.automation.points().len(), before + 1);
     }
 
     #[test]

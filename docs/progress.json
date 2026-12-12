@@ -306,12 +306,12 @@
         {
           "name": "Automation lanes",
           "status": "done",
-          "progress": "gain/pan envelopes drive the live clip strip"
+          "progress": "AutomationEditor draws and snaps breakpoint curves; click adds, drag moves and right-click deletes; gain/pan envelopes drive the live clip strip"
         },
         {
           "name": "Clip operations",
           "status": "done",
-          "progress": "edit model only; not wired to session"
+          "progress": "Project move/split/duplicate/merge rebuild the live schedule"
         },
         {
           "name": "Markers / regions",
