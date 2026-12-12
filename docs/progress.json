@@ -311,7 +311,7 @@
         {
           "name": "Automation lanes",
           "status": "done",
-          "progress": "AutomationEditor draws and snaps breakpoint curves; click adds, drag moves and right-click deletes; gain/pan envelopes drive the live clip strip"
+          "progress": "AutomationEditor draws and snaps breakpoint curves; click adds, drag moves and right-click deletes; every edit writes into the project and the live session applies gain/pan to the clip strip each block, so a drawn volume curve changes the track gain while it plays"
         },
         {
           "name": "Clip operations",
@@ -536,7 +536,7 @@
         {
           "name": "Mixer view",
           "status": "done",
-          "progress": "channel strips show gain, pan, mute, solo, five send levels and insert names; each send feeds a real aux return bus that sums into the master, and timeline audio clips route through the strip and its inserts; the master strip gain and lookahead limiter with its ceiling process the session output; peak/RMS meters read the active session's track, aux and master blocks"
+          "progress": "channel strips show gain, pan, mute, solo, five send levels and insert names; each send feeds a real aux return bus that sums into the master, and timeline audio clips route through the strip, its hosted inserts and its sends; the master strip gain and lookahead limiter with its ceiling process the session output; peak/RMS meters read the active session's track, aux and master blocks"
         },
         {
           "name": "Piano roll view",

@@ -210,7 +210,7 @@ impl EditorState {
                 let _ = steps.set_step(row, *step, true);
             }
         }
-        let automation = rustdaw_playlist::automation_editor::volume_envelope(
+        let mut automation = rustdaw_playlist::automation_editor::volume_envelope(
             1,
             0,
             4 * rustdaw_playlist::BAR_TICKS,
@@ -226,6 +226,10 @@ impl EditorState {
         for name in ["Drums", "Bass", "Audio"] {
             project.add_track(name).expect("demo track");
         }
+        let automation_id = project
+            .add_automation(automation.clone())
+            .expect("demo automation clip");
+        automation.id = automation_id;
         let rack_pattern = project
             .bank_mut()
             .create("Rack demo", 1)
@@ -509,6 +513,24 @@ impl EditorState {
             let _ = pattern.notes.add(note);
         }
         self.sync_editor_project();
+    }
+
+    /// Write the drawn automation curve into the project and live session.
+    pub fn sync_automation(&mut self) {
+        let clip = self.automation.clip().clone();
+        if let Some(existing) = self.project.automation_mut(clip.id) {
+            *existing = clip;
+        } else {
+            let _ = self.project.add_automation(clip);
+        }
+        let track_ids: Vec<u32> = self.project.tracks().iter().map(|track| track.id).collect();
+        let automations = self.project.automation_clips().to_vec();
+        if let Some(window) = self.project_windows.active_mut() {
+            window.set_project(self.project.clone());
+            if let Err(error) = window.session_mut().set_automation(track_ids, automations) {
+                self.status = error.to_string();
+            }
+        }
     }
 
     /// Make the editor project the active window's project and reload the
@@ -2374,6 +2396,7 @@ impl EditorState {
     }
 
     fn automation_curve(&mut self, ui: &mut egui::Ui) {
+        let mut automation_changed = false;
         let clip = self.automation.clip();
         let length = clip.length.max(1);
         let target = clip.target.label.clone();
@@ -2391,6 +2414,7 @@ impl EditorState {
                     Ok(index) => {
                         self.history.commit("Add automation point", before);
                         self.status = format!("Added automation point {}", index + 1);
+                        automation_changed = true;
                     }
                     Err(error) => self.status = error.to_string(),
                 }
@@ -2407,6 +2431,7 @@ impl EditorState {
                     Ok(point) => {
                         self.history.commit("Delete automation point", before);
                         self.status = format!("Deleted point at tick {}", point.tick);
+                        automation_changed = true;
                     }
                     Err(error) => self.status = error.to_string(),
                 }
@@ -2466,6 +2491,7 @@ impl EditorState {
                             self.history.commit("Add automation point", before);
                             self.automation_drag = Some(index);
                             self.status = format!("Added automation point {}", index + 1);
+                            automation_changed = true;
                         }
                         Err(error) => self.status = error.to_string(),
                     }
@@ -2484,6 +2510,7 @@ impl EditorState {
                             }
                             self.automation_drag = Some(new_index);
                             self.status = format!("Moved automation point {}", new_index + 1);
+                            automation_changed = true;
                         }
                         Err(error) => self.status = error.to_string(),
                     }
@@ -2505,11 +2532,15 @@ impl EditorState {
                         Ok(point) => {
                             self.history.commit("Delete automation point", before);
                             self.status = format!("Deleted point at tick {}", point.tick);
+                            automation_changed = true;
                         }
                         Err(error) => self.status = error.to_string(),
                     }
                 }
             }
+        }
+        if automation_changed {
+            self.sync_automation();
         }
     }
 
@@ -2788,6 +2819,31 @@ mod tests {
         let notes = state.project.bank().get(id).unwrap().notes.len();
         assert_eq!(state.pattern_id, Some(id));
         assert_eq!(state.editor.notes().len(), notes);
+    }
+
+    #[test]
+    fn a_drawn_automation_point_moves_the_live_track_gain() {
+        let mut state = EditorState::demo();
+        let index = state
+            .automation
+            .points()
+            .iter()
+            .position(|point| point.tick == 0)
+            .unwrap();
+        state.automation.move_point(index, 0, 0.25).unwrap();
+        state.sync_automation();
+        assert_eq!(state.project.automation_clips()[0].points[0].value, 0.25);
+        state.play_active();
+        state.advance_window_transports();
+        let gain = state
+            .project_windows
+            .active()
+            .unwrap()
+            .session()
+            .track_gain_db(0)
+            .unwrap();
+        assert!((gain + 12.04).abs() < 0.5, "track gain is {gain} dB");
+        state.stop_active();
     }
 
     #[test]

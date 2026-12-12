@@ -699,14 +699,16 @@ impl PlaybackSession {
         track_ids: Vec<u32>,
         automations: Vec<AutomationClip>,
     ) -> Result<(), ProjectError> {
-        self.automation_bases = (0..track_ids.len())
-            .map(|track| {
-                self.channel_strips
-                    .get(track)
-                    .and_then(Option::as_ref)
-                    .map(|strip| (strip.gain_db(), strip.pan()))
-            })
-            .collect();
+        if self.automation_bases.len() != track_ids.len() {
+            self.automation_bases = (0..track_ids.len())
+                .map(|track| {
+                    self.channel_strips
+                        .get(track)
+                        .and_then(Option::as_ref)
+                        .map(|strip| (strip.gain_db(), strip.pan()))
+                })
+                .collect();
+        }
         self.track_ids = track_ids;
         self.automations = automations;
         Ok(())
@@ -1006,6 +1008,14 @@ impl PlaybackSession {
     /// Peak and RMS of one aux return, before it sums into the master.
     pub fn aux_return_meter(&self, bus: usize) -> Option<(f32, f32)> {
         self.aux_meters.get(bus).copied()
+    }
+
+    /// Current fader gain of one track strip, in dB.
+    pub fn track_gain_db(&self, track: u32) -> Option<f32> {
+        self.channel_strips
+            .get(track as usize)?
+            .as_ref()
+            .map(ChannelStrip::gain_db)
     }
 
     fn strip_vst3_mut(
