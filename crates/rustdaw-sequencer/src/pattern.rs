@@ -428,7 +428,7 @@ impl Arrangement {
                     pitch: note.pitch,
                     slide: note.slide,
                     porta: note.porta,
-                    track: clip.track,
+                    track: note.track,
                     pattern: clip.pattern,
                 });
             }

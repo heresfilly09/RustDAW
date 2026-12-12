@@ -15,6 +15,7 @@ use rustdaw_project::{Project, ProjectWindows};
 use rustdaw_sequencer::lanes::{ControllerLane, VelocityLane};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::piano_roll::{NoteEditor, PianoRollView, Rect as ModelRect};
+use rustdaw_sequencer::rack::ChannelRack;
 use rustdaw_sequencer::step::StepSequencer;
 use rustdaw_sequencer::{PatternBank, Tick, TICKS_PER_STEP};
 
@@ -46,6 +47,10 @@ pub enum EditorTab {
     Automation,
     /// Sample browser with audition and a drop timeline.
     Samples,
+    /// Channel rack and its step grid.
+    Rack,
+    /// Playlist clips; a click opens the pattern in the rack.
+    Playlist,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +73,7 @@ struct NoteSnapshot {
     cc: ControllerLane,
     steps: StepSequencer,
     automation: AutomationEditor,
+    rack: ChannelRack,
     bank: PatternBank,
 }
 
@@ -85,6 +91,8 @@ pub struct EditorState {
     pub steps: StepSequencer,
     /// Automation curve editor for one volume clip.
     pub automation: AutomationEditor,
+    /// Per-channel step grid for the selected pattern.
+    pub rack: ChannelRack,
     /// Pattern bank for burn-to-pattern.
     pub bank: PatternBank,
     /// Folder of WAV, FLAC and MP3 files.
@@ -164,7 +172,49 @@ impl EditorState {
         let folder = std::env::current_dir().unwrap_or_default();
         let browser = SampleBrowser::new(&folder).unwrap_or_default();
         let folder_input = folder.display().to_string();
-        let project = Project::new("RustDAW samples", 120.0).expect("demo sample project");
+        let mut project = Project::new("RustDAW samples", 120.0).expect("demo sample project");
+        let rack_pattern = project
+            .bank_mut()
+            .create("Rack demo", 1)
+            .expect("demo rack pattern");
+        project
+            .arrangement_mut()
+            .add_clip(
+                rustdaw_sequencer::pattern::Clip::new(
+                    rack_pattern,
+                    0,
+                    0,
+                    rustdaw_sequencer::BAR_TICKS,
+                    0,
+                )
+                .expect("demo rack clip"),
+            )
+            .expect("demo rack placement");
+        let mut rack = ChannelRack::new(16).expect("demo rack");
+        rack.add_channel(0, "Lead", "synth", 60)
+            .expect("lead channel");
+        rack.add_channel(1, "Drums", "drums", 36)
+            .expect("drum channel");
+        for (channel, step) in [
+            (0_usize, 0_usize),
+            (0, 4),
+            (0, 8),
+            (1, 0),
+            (1, 4),
+            (1, 8),
+            (1, 12),
+        ] {
+            rack.set_step(channel, step, true).expect("demo rack step");
+        }
+        rack.write_to_pattern(
+            project
+                .bank_mut()
+                .get_mut(rack_pattern)
+                .expect("demo rack pattern exists"),
+        )
+        .expect("demo rack notes");
+        rack.select_pattern(project.bank(), rack_pattern)
+            .expect("demo rack pattern load");
         let mut project_windows = ProjectWindows::new();
         project_windows
             .open(Project::new("Demo", 120.0).expect("demo window project"))
@@ -180,6 +230,7 @@ impl EditorState {
             cc,
             steps,
             automation: AutomationEditor::new(automation),
+            rack,
             bank: PatternBank::new(),
             browser,
             project,
@@ -209,6 +260,7 @@ impl EditorState {
             cc: self.cc.clone(),
             steps: self.steps.clone(),
             automation: self.automation.clone(),
+            rack: self.rack.clone(),
             bank: self.bank.clone(),
         }
     }
@@ -224,6 +276,7 @@ impl EditorState {
         self.cc = snapshot.cc;
         self.steps = snapshot.steps;
         self.automation = snapshot.automation;
+        self.rack = snapshot.rack;
         self.bank = snapshot.bank;
     }
 
@@ -557,6 +610,18 @@ impl EditorState {
             {
                 self.tab = EditorTab::Samples;
             }
+            if ui
+                .selectable_label(self.tab == EditorTab::Rack, "Channel rack")
+                .clicked()
+            {
+                self.tab = EditorTab::Rack;
+            }
+            if ui
+                .selectable_label(self.tab == EditorTab::Playlist, "Playlist")
+                .clicked()
+            {
+                self.tab = EditorTab::Playlist;
+            }
             ui.separator();
             if ui.button("Add").clicked() {
                 self.add_note();
@@ -776,6 +841,211 @@ impl EditorState {
                 self.cc_input(pointer - origin, width, height);
             }
         }
+    }
+
+    fn load_rack_pattern(&mut self, pattern: u32) {
+        let Some(loaded) = self.project.bank().get(pattern).cloned() else {
+            self.status = format!("Pattern {pattern} is missing");
+            return;
+        };
+        let steps = loaded.length / TICKS_PER_STEP;
+        self.rack.load_pattern(&loaded);
+        self.status = format!(
+            "Editing pattern {pattern} ({} steps, {} channels)",
+            steps,
+            self.rack.len()
+        );
+    }
+
+    fn channel_rack(&mut self, ui: &mut egui::Ui) {
+        let patterns: Vec<(u32, String)> = self
+            .project
+            .bank()
+            .patterns()
+            .iter()
+            .map(|pattern| (pattern.id, pattern.name.clone()))
+            .collect();
+        let clips: Vec<(u32, Tick)> = self
+            .project
+            .arrangement()
+            .clips()
+            .iter()
+            .map(|clip| (clip.pattern, clip.start))
+            .collect();
+        ui.horizontal(|ui| {
+            ui.label("Pattern");
+            let current = self
+                .rack
+                .pattern()
+                .map_or_else(|| "None".to_string(), |id| format!("Pattern {id}"));
+            egui::ComboBox::from_id_source("rack-pattern-picker")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (id, name) in &patterns {
+                        if ui
+                            .selectable_label(
+                                self.rack.pattern() == Some(*id),
+                                format!("{id}: {name}"),
+                            )
+                            .clicked()
+                        {
+                            self.load_rack_pattern(*id);
+                        }
+                    }
+                });
+            if ui.button("Burn grid to new pattern").clicked() {
+                self.commit("Burn rack pattern");
+                let name = format!("Rack {}", self.project.bank().len() + 1);
+                match self.rack.burn_into(self.project.bank_mut(), &name) {
+                    Ok(id) => {
+                        let clip = rustdaw_sequencer::pattern::Clip::new(
+                            id,
+                            0,
+                            0,
+                            rustdaw_sequencer::BAR_TICKS,
+                            0,
+                        );
+                        match clip.and_then(|clip| self.project.arrangement_mut().add_clip(clip)) {
+                            Ok(_) => self.status = format!("Burned the rack into pattern {id}"),
+                            Err(error) => self.status = error.to_string(),
+                        }
+                    }
+                    Err(error) => self.status = error.to_string(),
+                }
+            }
+            if ui.button("Add channel").clicked() {
+                self.commit("Add rack channel");
+                let track = self.rack.len() as u32;
+                match self
+                    .rack
+                    .add_channel(track, format!("Channel {}", track + 1), "sine", 60)
+                {
+                    Ok(_) => self.status = format!("Added channel {}", track + 1),
+                    Err(error) => self.status = error.to_string(),
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Playlist clips:");
+            for (pattern, start) in &clips {
+                if ui.button(format!("Pattern {pattern} @ {start}")).clicked() {
+                    self.load_rack_pattern(*pattern);
+                }
+            }
+        });
+        let rows = self.rack.channels().to_vec();
+        if rows.is_empty() {
+            ui.label("No channel. Burn a pattern or add one.");
+            return;
+        }
+        for (channel, row) in rows.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(format!("{:<12}", row.name));
+                ui.label(format!("{:<6}", row.instrument));
+                for step in 0..self.rack.step_count() {
+                    let on = row.steps.get(step).copied().unwrap_or(false);
+                    let label = if step % 4 == 0 {
+                        if on {
+                            "[x]"
+                        } else {
+                            "[ ]"
+                        }
+                    } else if on {
+                        "x"
+                    } else {
+                        "."
+                    };
+                    if ui
+                        .add(egui::Button::new(label).min_size(Vec2::new(24.0, 22.0)))
+                        .clicked()
+                    {
+                        self.commit("Toggle rack step");
+                        match self.rack.toggle(channel, step) {
+                            Ok(value) => {
+                                self.status = format!(
+                                    "{} step {} is {}",
+                                    row.name,
+                                    step + 1,
+                                    if value { "on" } else { "off" }
+                                )
+                            }
+                            Err(error) => self.status = error.to_string(),
+                        }
+                    }
+                }
+            });
+        }
+        ui.separator();
+        ui.label(
+            "Each row sends its own instrument channel; burn the grid to hear it in the playlist.",
+        );
+    }
+
+    fn playlist_view(&mut self, ui: &mut egui::Ui) {
+        let width = ui.available_width().max(720.0);
+        let height = 300.0;
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(20, 23, 29));
+        let song_ticks = 4 * rustdaw_playlist::BAR_TICKS;
+        for step in 0..=16 {
+            let x = rect.left() + step as f32 / 16.0 * rect.width();
+            painter.line_segment(
+                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                Stroke::new(0.5_f32, Color32::from_rgb(44, 48, 58)),
+            );
+        }
+        let clips = self.project.arrangement().clips().to_vec();
+        let row_height = 64.0;
+        for (index, clip) in clips.iter().enumerate() {
+            let left = rect.left() + (clip.start as f32 / song_ticks as f32) * rect.width();
+            let right = rect.left() + (clip.end() as f32 / song_ticks as f32) * rect.width();
+            let top = rect.top() + index as f32 * row_height + 8.0;
+            let bar = Rect::from_min_max(
+                Pos2::new(left, top),
+                Pos2::new(right.max(left + 8.0), top + row_height - 12.0),
+            );
+            let selected = self.rack.pattern() == Some(clip.pattern);
+            painter.rect_filled(
+                bar,
+                3.0,
+                if selected {
+                    Color32::from_rgb(255, 184, 76)
+                } else {
+                    Color32::from_rgb(76, 160, 255)
+                },
+            );
+            painter.text(
+                Pos2::new(left + 4.0, top + 4.0),
+                Align2::LEFT_TOP,
+                format!("Pattern {}", clip.pattern),
+                FontId::monospace(10.0),
+                Color32::from_rgb(12, 16, 24),
+            );
+        }
+        for clip in self.project.audio_clips() {
+            let left = rect.left() + (clip.start as f32 / song_ticks as f32) * rect.width();
+            let right = rect.left() + (clip.end() as f32 / song_ticks as f32) * rect.width();
+            let bar = Rect::from_min_max(
+                Pos2::new(left, rect.top() + 8.0),
+                Pos2::new(right.max(left + 4.0), rect.top() + 52.0),
+            );
+            painter.rect_filled(bar, 3.0, Color32::from_rgb(70, 150, 210));
+        }
+        if response.clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let tick = (((pointer.x - rect.left()) / rect.width().max(1.0)) * song_ticks as f32)
+                    as Tick;
+                let row = ((pointer.y - rect.top()) / row_height).floor() as usize;
+                if let Some(clip) = clips.get(row) {
+                    if tick >= clip.start && tick < clip.end() {
+                        self.load_rack_pattern(clip.pattern);
+                        self.tab = EditorTab::Rack;
+                    }
+                }
+            }
+        }
+        ui.label("Click a pattern clip to edit it in the channel rack.");
     }
 
     fn audition(&mut self, index: usize) {
@@ -1173,6 +1443,8 @@ impl eframe::App for EditorState {
             EditorTab::Steps => self.step_grid(ui),
             EditorTab::Automation => self.automation_curve(ui),
             EditorTab::Samples => self.sample_browser(ui),
+            EditorTab::Rack => self.channel_rack(ui),
+            EditorTab::Playlist => self.playlist_view(ui),
         });
     }
 }
@@ -1208,6 +1480,20 @@ mod tests {
         assert!(!visible.is_empty());
         state.select_note(0);
         assert_eq!(state.selected_count(), 1);
+    }
+
+    #[test]
+    fn the_rack_lists_two_channels_and_undoes_a_step() {
+        let mut state = EditorState::demo();
+        assert_eq!(state.rack.len(), 2);
+        assert_eq!(state.rack.pattern(), Some(1));
+        assert!(state.rack.step(0, 0).unwrap());
+        let before = state.rack.step(0, 1).unwrap();
+        state.commit("Toggle rack step");
+        state.rack.toggle(0, 1).unwrap();
+        assert_ne!(state.rack.step(0, 1).unwrap(), before);
+        assert!(state.undo());
+        assert_eq!(state.rack.step(0, 1).unwrap(), before);
     }
 
     #[test]

@@ -268,6 +268,11 @@
           "progress": "the eframe grid toggles steps, advances and burns a pattern; headless tests pass"
         },
         {
+          "name": "Channel rack",
+          "status": "done",
+          "progress": "ChannelRack gives every channel its own step row for one pattern; the pattern picker and playlist clip click load it, burn writes note.track, and a two-channel playback test hears key 60 on channel 0 and key 36 on channel 1"
+        },
+        {
           "name": "MIDI recording",
           "status": "done",
           "progress": "live notes + CC + bend take"

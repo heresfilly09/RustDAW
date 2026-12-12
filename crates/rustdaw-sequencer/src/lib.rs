@@ -30,6 +30,7 @@ pub mod pattern;
 pub mod piano_roll;
 pub mod playback;
 pub mod quantize;
+pub mod rack;
 pub mod record;
 pub mod step;
 pub mod tempo;

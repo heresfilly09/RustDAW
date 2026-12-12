@@ -107,6 +107,9 @@ pub struct NoteData {
     pub start: Tick,
     /// Length in ticks.
     pub length: Tick,
+    /// Engine instrument channel.
+    #[serde(default)]
+    pub track: u32,
     /// Velocity 0..=127.
     pub velocity: u8,
     /// Pan -64..=64.
@@ -132,6 +135,7 @@ impl From<&Note> for NoteData {
             key: note.key,
             start: note.start,
             length: note.length,
+            track: note.track,
             velocity: note.velocity,
             pan: note.pan,
             pitch: note.pitch,
@@ -155,6 +159,7 @@ impl NoteData {
         }
         let mut note = Note::new(self.key, self.start, self.length)
             .map_err(|error| invalid(error.to_string()))?;
+        note.track = self.track;
         note.velocity = self.velocity;
         note.pan = self.pan;
         note.pitch = self.pitch;

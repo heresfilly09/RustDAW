@@ -22,6 +22,8 @@ pub struct Note {
     pub start: Tick,
     /// Length in ticks, at least one.
     pub length: Tick,
+    /// Engine instrument channel. Zero is the first channel.
+    pub track: u32,
     /// Attack velocity 0..=127.
     pub velocity: u8,
     /// Pan -64..=64.
@@ -55,6 +57,7 @@ impl Note {
             key,
             start,
             length,
+            track: 0,
             velocity: 100,
             pan: 0,
             pitch: 0.0,
@@ -63,6 +66,12 @@ impl Note {
             slide: false,
             porta: false,
         })
+    }
+
+    /// Put the note on one instrument channel.
+    pub fn with_track(mut self, track: u32) -> Self {
+        self.track = track;
+        self
     }
 
     /// Set the attack velocity.
