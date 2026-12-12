@@ -702,6 +702,11 @@ impl Project {
         self.tracks.get_mut(index)
     }
 
+    /// Every track, for bulk edits such as muting all but one stem.
+    pub fn tracks_mut(&mut self) -> &mut [ProjectTrack] {
+        &mut self.tracks
+    }
+
     /// Add a track. The arrangement grows with it.
     pub fn add_track(&mut self, name: impl Into<String>) -> Result<usize, ProjectError> {
         let name = name.into();

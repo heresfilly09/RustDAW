@@ -479,6 +479,11 @@
           "progress": "shine-rs 192k"
         },
         {
+          "name": "Stem export",
+          "status": "done",
+          "progress": "File > Export Stems writes one 24-bit WAV per track, named by track, through that track's strip with the other tracks muted, plus Master.wav; a 3-track test checks 3 stems + master and gain-ordered peaks"
+        },
+        {
           "name": "MIDI import / export",
           "status": "done",
           "progress": "SMF 0/1"

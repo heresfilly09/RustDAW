@@ -99,6 +99,17 @@ pub struct RenderedAudio {
     pub samples: Vec<f32>,
 }
 
+/// One stem render: a soloed track plus the master bus.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderedStem {
+    /// Track name, or `Master` for the full mix.
+    pub name: String,
+    /// Track id, or zero for the master.
+    pub track: u32,
+    /// Rendered audio.
+    pub audio: RenderedAudio,
+}
+
 impl RenderedAudio {
     /// One channel plane.
     pub fn channel(&self, channel: usize) -> &[f32] {
@@ -540,6 +551,53 @@ impl WavDepth {
     }
 }
 
+/// Render every track alone through its channel strip, then the full master.
+/// Each track render mutes the other tracks and clears solos, so only that
+/// track, its inserts, sends and master processing reach the file.
+pub fn render_stems(
+    project: &Project,
+    options: ExportOptions,
+) -> Result<Vec<RenderedStem>, ProjectError> {
+    render_stems_with_progress(project, options, |_, _| {})
+}
+
+/// Render stems and report `(finished, total)` after each file.
+pub fn render_stems_with_progress(
+    project: &Project,
+    options: ExportOptions,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Vec<RenderedStem>, ProjectError> {
+    let tracks: Vec<(usize, u32, String)> = project
+        .tracks()
+        .iter()
+        .enumerate()
+        .map(|(index, track)| (index, track.id, track.name.clone()))
+        .collect();
+    let total = tracks.len() + 1;
+    let mut stems = Vec::with_capacity(total);
+    for (target, id, name) in &tracks {
+        let mut solo = project.clone();
+        for (index, track) in solo.tracks_mut().iter_mut().enumerate() {
+            track.mute = index != *target;
+            track.solo = false;
+        }
+        let audio = render_project(&solo, options, Vec::new())?;
+        stems.push(RenderedStem {
+            name: name.clone(),
+            track: *id,
+            audio,
+        });
+        progress(stems.len(), total);
+    }
+    stems.push(RenderedStem {
+        name: "Master".to_string(),
+        track: 0,
+        audio: render_project(project, options, Vec::new())?,
+    });
+    progress(total, total);
+    Ok(stems)
+}
+
 /// Write a rendered result as a WAV file.
 pub fn write_wav(
     path: impl AsRef<Path>,
@@ -676,6 +734,89 @@ mod tests {
                 .as_nanos(),
             extension
         ))
+    }
+
+    fn three_track_project() -> Project {
+        let mut project = Project::new("stems", 120.0).unwrap();
+        project.track_mut(0).unwrap().name = "Drums".to_string();
+        project.add_track("Bass").unwrap();
+        project.add_track("Lead").unwrap();
+        assert_eq!(project.tracks().len(), 3);
+        project.bank_mut().create("all", 1).unwrap();
+        let pattern = project.bank_mut().get_mut(1).unwrap();
+        for (index, key) in [60_u8, 64, 67].into_iter().enumerate() {
+            let mut note = Note::new(key, 0, 48).unwrap();
+            note.track = Some(index as u32);
+            pattern.notes.add(note).unwrap();
+        }
+        project
+            .arrangement_mut()
+            .add_clip(Clip::new(1, 0, 0, 96, 0).unwrap())
+            .unwrap();
+        for (index, gain) in [0.0_f32, -12.0, -24.0].into_iter().enumerate() {
+            project.track_mut(index).unwrap().gain_db = gain;
+        }
+        project
+    }
+
+    #[test]
+    fn stems_render_each_track_and_the_master() {
+        let project = three_track_project();
+        let options = ExportOptions {
+            channels: 2,
+            end_tick: 96,
+            ..ExportOptions::default()
+        };
+        let mut progress = Vec::new();
+        let stems = render_stems_with_progress(&project, options, |done, total| {
+            progress.push((done, total));
+        })
+        .unwrap();
+        assert_eq!(stems.len(), 4);
+        assert_eq!(
+            stems
+                .iter()
+                .map(|stem| stem.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Drums", "Bass", "Lead", "Master"]
+        );
+        assert_eq!(progress.first().copied(), Some((1, 4)));
+        assert_eq!(progress.last().copied(), Some((4, 4)));
+        for stem in &stems {
+            assert!(stem.audio.peak() > 1e-4, "{} is silent", stem.name);
+            assert_eq!(stem.audio.channels, 2);
+        }
+        assert!(stems[0].audio.peak() > stems[1].audio.peak());
+        assert!(stems[1].audio.peak() > stems[2].audio.peak());
+        assert!(stems[3].audio.peak() > 1e-4);
+    }
+
+    #[test]
+    fn stem_files_are_named_and_non_empty() {
+        let project = three_track_project();
+        let options = ExportOptions {
+            channels: 1,
+            end_tick: 96,
+            ..ExportOptions::default()
+        };
+        let stems = render_stems(&project, options).unwrap();
+        let directory = std::env::temp_dir().join(format!(
+            "rustdaw-stems-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        for stem in &stems {
+            let path = directory.join(format!("{}.wav", stem.name));
+            write_wav(&path, &stem.audio, WavDepth::Int24).unwrap();
+            assert!(path.is_file());
+            assert!(std::fs::metadata(&path).unwrap().len() > 44);
+        }
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 4);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

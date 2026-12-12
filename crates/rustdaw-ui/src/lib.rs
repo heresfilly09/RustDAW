@@ -119,6 +119,38 @@ impl ExportFormat {
     }
 }
 
+/// A safe, unique WAV base name for one stem.
+fn stem_file_name(
+    name: &str,
+    index: usize,
+    used: &mut std::collections::HashSet<String>,
+) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|character| {
+            if character.is_alphanumeric() || " -_()[]".contains(character) {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let base = cleaned.trim_matches([' ', '.']);
+    let base = if base.is_empty() {
+        format!("Track {}", index + 1)
+    } else {
+        base.to_string()
+    };
+    let mut candidate = base.clone();
+    let mut suffix = 2;
+    while used.contains(&candidate.to_ascii_lowercase()) {
+        candidate = format!("{base} ({suffix})");
+        suffix += 1;
+    }
+    used.insert(candidate.to_ascii_lowercase());
+    candidate
+}
+
 /// The fallback editor for a plugin without an embeddable vendor view.
 struct PluginParamEditor {
     title: String,
@@ -223,6 +255,12 @@ pub struct EditorState {
     export_dialog: bool,
     /// Running offline render, when one exists.
     export_job: Option<ExportJob>,
+    /// Directory typed in the stem export dialog.
+    stems_path: String,
+    /// True while the stem export dialog is open.
+    stems_dialog: bool,
+    /// Running stem render, when one exists.
+    stem_job: Option<ExportJob>,
     /// Owned native vendor editor window, when open.
     #[cfg(windows)]
     plugin_editor: Option<rustdaw_plugins::Vst3EditorHost>,
@@ -398,6 +436,9 @@ impl EditorState {
             export_format: ExportFormat::Wav24,
             export_dialog: false,
             export_job: None,
+            stems_path: "rustdaw-stems".to_string(),
+            stems_dialog: false,
+            stem_job: None,
             #[cfg(windows)]
             plugin_editor: None,
             plugin_params: None,
@@ -765,6 +806,95 @@ impl EditorState {
         }
     }
 
+    /// Render each track alone, plus the master, into one directory.
+    fn start_stem_export(&mut self) {
+        if self.stem_job.is_some() {
+            return;
+        }
+        let text = self.stems_path.trim();
+        if text.is_empty() {
+            self.status = "Type an output folder".to_string();
+            return;
+        }
+        let directory = std::path::PathBuf::from(text);
+        let project = self.project.clone();
+        let sample_rate = project.sample_rate();
+        let track_count = project.tracks().len();
+        let progress = Arc::new(AtomicU32::new(0));
+        let worker_progress = Arc::clone(&progress);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let status_path = directory.clone();
+        std::thread::spawn(move || {
+            let outcome = (|| -> Result<String, String> {
+                let options = rustdaw_project::ExportOptions {
+                    sample_rate,
+                    channels: 2,
+                    ..rustdaw_project::ExportOptions::default()
+                };
+                let stems = rustdaw_project::render_stems_with_progress(
+                    &project,
+                    options,
+                    |done, total| {
+                        let ratio =
+                            (done.min(total) * 1_000).checked_div(total).unwrap_or(0) as u32;
+                        worker_progress.store(ratio, Ordering::Relaxed);
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+                std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+                let mut used = std::collections::HashSet::new();
+                for (index, stem) in stems.iter().enumerate() {
+                    let name = stem_file_name(&stem.name, index, &mut used);
+                    let path = directory.join(format!("{name}.wav"));
+                    rustdaw_project::write_wav(
+                        &path,
+                        &stem.audio,
+                        rustdaw_project::WavDepth::Int24,
+                    )
+                    .map_err(|error| error.to_string())?;
+                }
+                worker_progress.store(1_000, Ordering::Relaxed);
+                Ok(format!(
+                    "Exported {} stem(s) + master to {}",
+                    stems.len().saturating_sub(1),
+                    directory.display()
+                ))
+            })();
+            let _ = sender.send(outcome);
+        });
+        self.stem_job = Some(ExportJob {
+            progress,
+            result: receiver,
+            label: format!("Rendering {track_count} stem(s) + master"),
+        });
+        self.status = format!("Rendering stems to {}...", status_path.display());
+    }
+
+    /// Finish a stem export when its worker sends a result.
+    fn poll_stem_export(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.stem_job else {
+            return;
+        };
+        match job.result.try_recv() {
+            Ok(Ok(message)) => {
+                self.status = message;
+                self.stem_job = None;
+                self.stems_dialog = false;
+            }
+            Ok(Err(error)) => {
+                self.status = format!("Stem export failed: {error}");
+                self.stem_job = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.status = "Stem worker stopped without a result".to_string();
+                self.stem_job = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+        }
+    }
+
     /// Render the visible project on a worker thread and write one file.
     fn start_export(&mut self) {
         if self.export_job.is_some() {
@@ -938,6 +1068,49 @@ impl EditorState {
                 });
             if !open {
                 self.export_dialog = false;
+            }
+        }
+        if self.stems_dialog {
+            let mut open = true;
+            let job_progress = self.stem_job.as_ref().map_or(0.0, |job| {
+                f32::from(job.progress.load(Ordering::Relaxed) as u16) / 1_000.0
+            });
+            let job_label = self
+                .stem_job
+                .as_ref()
+                .map_or(String::new(), |job| job.label.clone());
+            egui::Window::new("Export Stems")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.label("Output folder");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.stems_path)
+                            .desired_width(460.0)
+                            .hint_text("stems"),
+                    );
+                    ui.label("One 24-bit WAV per track, plus Master.wav.");
+                    if self.stem_job.is_some() {
+                        ui.add(
+                            egui::ProgressBar::new(job_progress.clamp(0.0, 1.0))
+                                .show_percentage()
+                                .animate(true),
+                        );
+                        ui.label(&job_label);
+                    } else {
+                        ui.horizontal(|ui| {
+                            if ui.button("Render").clicked() {
+                                self.start_stem_export();
+                            }
+                            if ui.button("Close").clicked() {
+                                self.stems_dialog = false;
+                            }
+                        });
+                    }
+                });
+            if !open {
+                self.stems_dialog = false;
             }
         }
     }
@@ -1560,6 +1733,10 @@ impl EditorState {
                 }
                 if ui.button("Export Audio...").clicked() {
                     self.export_dialog = true;
+                    ui.close_menu();
+                }
+                if ui.button("Export Stems...").clicked() {
+                    self.stems_dialog = true;
                     ui.close_menu();
                 }
                 if ui.button("Save project").clicked() {
@@ -2401,6 +2578,7 @@ impl EditorState {
     fn show(&mut self, ctx: &egui::Context) {
         self.apply_theme(ctx);
         self.poll_export(ctx);
+        self.poll_stem_export(ctx);
         #[cfg(windows)]
         self.pump_plugin_editor(ctx);
         self.advance_window_transports();
@@ -3551,6 +3729,15 @@ mod tests {
         }
         assert!(EditorState::is_vst3_instrument(instrument));
         assert!(!EditorState::is_vst3_instrument(effect));
+    }
+
+    #[test]
+    fn stem_file_names_keep_track_names_and_are_unique() {
+        let mut used = std::collections::HashSet::new();
+        assert_eq!(stem_file_name("Drums", 0, &mut used), "Drums");
+        assert_eq!(stem_file_name("Drums", 1, &mut used), "Drums (2)");
+        assert_eq!(stem_file_name("A/B:C*", 2, &mut used), "A_B_C_");
+        assert_eq!(stem_file_name("  ", 3, &mut used), "Track 4");
     }
 
     #[test]
