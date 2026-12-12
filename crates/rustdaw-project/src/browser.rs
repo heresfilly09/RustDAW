@@ -242,6 +242,30 @@ impl PreviewBus {
         self.clip.frames()
     }
 
+    /// Peak amplitude per horizontal bucket for a browser waveform.
+    pub fn peaks(&self, buckets: usize) -> Vec<f32> {
+        let frames = self.clip.frames();
+        let buckets = buckets.max(1);
+        if frames == 0 {
+            return vec![0.0; buckets];
+        }
+        let channels = self.clip.channels().max(1);
+        (0..buckets)
+            .map(|bucket| {
+                let start = bucket * frames / buckets;
+                let end = ((bucket + 1) * frames / buckets).max(start + 1).min(frames);
+                let stride = ((end - start) / 256).max(1);
+                let mut peak = 0.0_f32;
+                for frame in (start..end).step_by(stride) {
+                    for channel in 0..channels {
+                        peak = peak.max(self.clip.channel_sample(channel, channels, frame).abs());
+                    }
+                }
+                peak
+            })
+            .collect()
+    }
+
     /// Bus gain, 0..=2.
     pub const fn gain(&self) -> f32 {
         self.gain
@@ -457,6 +481,10 @@ mod tests {
         assert_eq!(preview.render_into(&mut block), FRAMES);
         assert!(preview.is_playing());
         assert!(peak(&block) > 0.1, "the preview was silent");
+        let peaks = preview.peaks(48);
+        assert_eq!(peaks.len(), 48);
+        assert!(peaks.iter().any(|peak| *peak > 0.1));
+        assert!(peaks.iter().all(|peak| (0.0..=1.0).contains(peak)));
         block.clear();
         preview.render_into(&mut block);
         assert!(!preview.is_playing());

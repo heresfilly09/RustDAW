@@ -551,27 +551,32 @@
         {
           "name": "Main layout",
           "status": "done",
-          "progress": "a top toolbar holds Play, Stop, Record, BPM and the transport tick; a resizable left browser lists audio files and scanned plugins, a right inspector lists tracks, and F5/F6/F7 or the toolbar switch between piano roll, playlist, mixer, steps, automation, samples, rack and plugin views"
+          "progress": "the FL Studio layout opens on the Playlist with the Browser at the left, the channel rack beside the timeline, a persistent mixer at the bottom and the status bar below it; the top bar has painted Play, Stop and Record buttons, PAT/SONG, tempo and bars:beats:ticks displays, a snap selector, CPU and memory meters, a master knob, menus, undo/redo and eight view tabs; the right inspector is hidden by default and opens from the View menu"
+        },
+        {
+          "name": "FL Studio skin",
+          "status": "done",
+          "progress": "a fixed palette uses #2A2A2A background, #333333 panels, #FF6600 orange, #CCCCCC text and #1A1A1A borders; knobs, faders, meters, transport buttons, step cells, channel LEDs, piano keys, clip previews, waveforms and the master limiter are drawn with egui painter calls; the main workspace no longer uses default egui sliders, and the palette plus painted-control tests cover every custom control"
         },
         {
           "name": "Mixer view",
           "status": "done",
-          "progress": "channel strips show gain, pan, mute, solo, five send levels and insert names; each send feeds a real aux return bus that sums into the master, and pattern notes plus timeline audio clips route through the same strip, hosted inserts and sends; the master strip gain and lookahead limiter with its ceiling process the session output; peak/RMS meters read the active session's track, aux and master blocks"
+          "progress": "the wide master strip comes first with its own fader, meter, limiter switch and ceiling knob, followed by numbered FL track strips with a painted pan knob, vertical dB fader with an `-inf` scale, green-to-red peak/RMS meter, circular M/S buttons, a send-bus menu, a scrollable insert list that opens every vendor editor and an orange routing arrow to the next channel; each send still feeds a real aux return that sums into the master, and pattern notes plus timeline audio clips route through the same live strip, hosted inserts and sends; peak/RMS meters read the active session's track, aux and master blocks"
         },
         {
           "name": "Piano roll view",
           "status": "done",
-          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; a click on empty grid space adds a snapped note at that key and tick, a right-click on a note deletes it, and drag moves or resizes; every edit writes back into the selected project pattern; while playing, an edit reschedules from the current playhead so it is audible in the current loop"
+          "progress": "eframe draws an FL piano roll with a painted keyboard column, FL grid colours, orange selected notes, a header with pattern and note counts, plus velocity and CC lanes; a click on empty grid space adds a snapped note at that key and tick, a right-click on a note deletes it, and drag moves or resizes; every edit writes back into the selected project pattern; while playing, an edit reschedules from the current playhead so it is audible in the current loop"
         },
         {
           "name": "Playlist view",
           "status": "done",
-          "progress": "one lane per project track shows pattern and audio clips; both clip types drag to a new track and tick, a pattern click opens its pattern in the rack, and a red playhead follows the active session position"
+          "progress": "FL timeline lanes show TRACK labels, a bar ruler, alternating rows, coloured pattern clips with note previews, audio clips with waveform previews, NOTE/CHAN/PAT tabs, zoom buttons, wheel scroll and a draggable scrollbar; a vertical scroll keeps every track lane reachable, both clip types drag to a new track and a snapped tick, the selected snap grid sets the move grid, a pattern click loads it in the rack, a double-click opens the rack page, and an orange playhead follows the active session position"
         },
         {
           "name": "Sample browser / preview",
           "status": "done",
-          "progress": "scans a folder for WAV/FLAC/MP3, decodes a preview at the device rate on a separate CPAL bus, and drags a file onto the timeline as an audio clip that reloads into the playing session without a stop"
+          "progress": "scans a folder for WAV/FLAC/MP3, decodes a preview at the device rate on a separate CPAL bus, and drags a file onto the timeline as an audio clip that reloads into the playing session without a stop; the Browser previews the selected file as an orange waveform on a dark panel, and the Samples page has a painted timeline drop area"
         },
         {
           "name": "Plugin browser",
@@ -586,12 +591,12 @@
         {
           "name": "Theming",
           "status": "done",
-          "progress": "the editor starts on a dark egui Visuals theme with an FL-style amber accent; the Theme menu changes the accent with a color picker or resets it, and the choice is saved to the user profile and loaded on the next start"
+          "progress": "the editor applies one fixed FL Studio theme on every start: #2A2A2A background, #333333 panels, #FF6600 selected items and active controls, #CCCCCC text, #1A1A1A borders and compact sans-serif type; the Theme menu resets the panel layout, and a test checks the fixed palette, selection colour and text colour"
         },
         {
           "name": "Dockable panels",
           "status": "done",
-          "progress": "the left browser and right inspector are resizable egui SidePanels; their widths and the browser, inspector and status bar visibility are saved in ui.json and restored on the next start, and the View menu toggles each panel"
+          "progress": "the left Browser, bottom Mixer and hidden-by-default right Inspector are resizable egui panels; the channel rack has FL minimize and close buttons and the Browser has six folder tabs and collapsible sections; Browser, inspector and status visibility and the side widths are saved in ui.json and restored, and the View menu toggles each panel"
         }
       ]
     }

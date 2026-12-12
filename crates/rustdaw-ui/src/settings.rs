@@ -1,7 +1,7 @@
 //! Editor preferences that survive a restart.
 //!
-//! The theme accent and the panel sizes live in one small JSON file under the
-//! user profile. A missing or broken file falls back to the dark defaults, so
+//! Panel sizes and visibility live in one small JSON file under the user
+//! profile. A missing or broken file falls back to the FL Studio defaults, so
 //! the editor always opens.
 
 use std::path::{Path, PathBuf};
@@ -12,8 +12,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
-    /// Accent color as red, green and blue bytes.
-    pub accent: [u8; 3],
     /// Width of the left browser panel.
     pub left_width: f32,
     /// Width of the right inspector panel.
@@ -29,11 +27,10 @@ pub struct UiSettings {
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
-            accent: [255, 184, 76],
             left_width: 240.0,
             right_width: 220.0,
             show_browser: true,
-            show_inspector: true,
+            show_inspector: false,
             show_status: true,
         }
     }
@@ -100,7 +97,6 @@ mod tests {
                 .as_nanos()
         ));
         let settings = UiSettings {
-            accent: [12, 34, 56],
             left_width: 300.0,
             right_width: 180.0,
             show_browser: false,

@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, Color32, FontId, Layout, Pos2, Rect, Sense, Stroke, Vec2};
+use fl_theme as fl;
 use rustdaw_playlist::automation_editor::AutomationEditor;
 use rustdaw_project::browser::{PreviewOutput, SampleBrowser};
 use rustdaw_project::history::SnapshotHistory;
@@ -24,6 +25,7 @@ use rustdaw_sequencer::step::StepSequencer;
 use rustdaw_sequencer::{PatternBank, Tick, TICKS_PER_STEP};
 
 mod audio;
+mod fl_theme;
 mod settings;
 
 use audio::LiveAudio;
@@ -33,6 +35,80 @@ const KEY_ROWS: i32 = 128;
 
 /// One mixer strip's project values, copied before the UI borrows `self`.
 type MixerTrackRow = (usize, u32, String, String, f32, i8, bool, bool);
+
+/// Browser tab in the FL-style tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserTab {
+    /// Every folder.
+    All,
+    /// Project tracks and patterns.
+    Project,
+    /// Scanned plugins.
+    Plugins,
+    /// Instruments on the project tracks.
+    Presets,
+    /// Audio files.
+    Sounds,
+    /// Starred selection.
+    Starred,
+}
+
+impl BrowserTab {
+    const ALL: [Self; 6] = [
+        Self::All,
+        Self::Project,
+        Self::Plugins,
+        Self::Presets,
+        Self::Sounds,
+        Self::Starred,
+    ];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::All => "ALL",
+            Self::Project => "PROJECT",
+            Self::Plugins => "PLUGINS",
+            Self::Presets => "PRESETS",
+            Self::Sounds => "SOUNDS",
+            Self::Starred => "STARRED",
+        }
+    }
+}
+
+/// Playlist snap grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapGrid {
+    /// No snapping.
+    Off,
+    /// One bar.
+    Bar,
+    /// One beat.
+    Beat,
+    /// One sixteenth.
+    Sixteenth,
+}
+
+impl SnapGrid {
+    const ALL: [Self; 4] = [Self::Off, Self::Bar, Self::Beat, Self::Sixteenth];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Bar => "1 Bar",
+            Self::Beat => "1/4 Beat",
+            Self::Sixteenth => "1/16 Step",
+        }
+    }
+
+    const fn ticks(self) -> Tick {
+        match self {
+            Self::Off => 1,
+            Self::Bar => rustdaw_sequencer::BAR_TICKS,
+            Self::Beat => rustdaw_sequencer::PPQ as Tick,
+            Self::Sixteenth => TICKS_PER_STEP as Tick,
+        }
+    }
+}
 
 /// Point under a pointer in the automation lane, with an 8 pixel tick radius
 /// and a 0.05 value radius.
@@ -301,6 +377,28 @@ pub struct EditorState {
     pub master_rms: f32,
     /// Status line text.
     pub status: String,
+    /// Browser tab, retained while the window stays open.
+    browser_tab: BrowserTab,
+    /// Playlist snap selector.
+    snap: SnapGrid,
+    /// Playlist horizontal zoom, 1 is the whole song.
+    playlist_zoom: f32,
+    /// First visible playlist tick at zoom above one.
+    playlist_scroll: Tick,
+    /// Show the channel rack beside the playlist.
+    show_channel_rack: bool,
+    /// Header-only channel rack.
+    rack_minimized: bool,
+    /// Channel rack swing knob.
+    rack_swing: f32,
+    /// Channel rack note length knob, as a percent of one step.
+    rack_step_length: f32,
+    /// Decoded peaks for the browser preview.
+    browser_waveform: Vec<f32>,
+    /// Active browser filter chip.
+    browser_filter: u8,
+    /// Smoothed editor frame load for the CPU readout.
+    frame_cpu: f32,
     /// Undo and redo snapshots of the editable models.
     history: SnapshotHistory<NoteSnapshot>,
     drag: Option<DragState>,
@@ -457,15 +555,26 @@ impl EditorState {
             browser_status:
                 "Choose a folder, click a file to audition it, or drag it to the timeline."
                     .to_string(),
-            tab: EditorTab::PianoRoll,
+            tab: EditorTab::Playlist,
             show_browser: true,
-            show_inspector: true,
+            show_inspector: false,
             show_status: true,
             selected_track: 0,
             master_peak: 0.0,
             master_rms: 0.0,
-            status: "Click empty grid to add a note. Drag a note to move, drag its right edge to resize, right-click to delete."
+            status: "Double-click an insert to open its editor. Drag clips in the playlist. Space plays."
                 .to_string(),
+            browser_tab: BrowserTab::All,
+            snap: SnapGrid::Sixteenth,
+            playlist_zoom: 1.0,
+            playlist_scroll: 0,
+            show_channel_rack: true,
+            rack_minimized: false,
+            rack_swing: 0.0,
+            rack_step_length: 50.0,
+            browser_waveform: Vec::new(),
+            browser_filter: 0,
+            frame_cpu: 0.0,
             history: SnapshotHistory::new(128),
             drag: None,
             automation_drag: None,
@@ -1711,17 +1820,49 @@ impl EditorState {
             .map_or(0, |window| window.info().position_tick)
     }
 
-    /// Apply the dark theme and the saved accent color.
+    /// Apply the fixed FL Studio palette and compact control metrics.
     fn apply_theme(&self, ctx: &egui::Context) {
-        let mut visuals = egui::Visuals::dark();
-        let [red, green, blue] = self.settings.accent;
-        let accent = Color32::from_rgb(red, green, blue);
-        visuals.selection.bg_fill = accent;
-        visuals.selection.stroke = Stroke::new(1.0_f32, accent);
-        visuals.hyperlink_color = accent;
-        visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(red, green, blue, 90);
-        visuals.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(red, green, blue, 128);
-        ctx.set_visuals(visuals);
+        fl::apply(ctx);
+    }
+
+    /// Bars, beats and ticks from the live playhead.
+    fn time_position(&self) -> String {
+        let tick = self.active_position().max(0);
+        let bar_ticks = rustdaw_sequencer::BAR_TICKS;
+        let bar = tick / bar_ticks + 1;
+        let beat = (tick % bar_ticks) / rustdaw_sequencer::PPQ + 1;
+        let sub = tick % rustdaw_sequencer::PPQ;
+        format!("{bar}:{beat}:{sub:03}")
+    }
+
+    /// Approximate memory held by project samples, notes and plugin state.
+    fn memory_mb(&self) -> f32 {
+        let audio = self
+            .project
+            .audio_clips()
+            .iter()
+            .map(|clip| {
+                clip.source
+                    .frames()
+                    .saturating_mul(clip.source.channels())
+                    .saturating_mul(4)
+            })
+            .sum::<usize>();
+        let notes = self
+            .project
+            .bank()
+            .patterns()
+            .iter()
+            .map(|pattern| pattern.notes.len().saturating_mul(48))
+            .sum::<usize>();
+        let state = self
+            .project
+            .plugins()
+            .iter()
+            .map(|plugin| plugin.state.len())
+            .sum::<usize>();
+        (audio.saturating_add(notes).saturating_add(state) + 64 * 1024 * 1024) as f32
+            / (1024.0 * 1024.0)
     }
 
     /// Copy the live panel flags into the saved settings.
@@ -1739,29 +1880,113 @@ impl EditorState {
         }
     }
 
+    /// Dark display cell used for tempo and time readouts.
+    fn fl_display(ui: &mut egui::Ui, label: &str, value: &str, width: f32, big: bool) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(rect, 2.0, fl::DEEP);
+        painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, fl::BORDER));
+        painter.text(
+            Pos2::new(rect.left() + 5.0, rect.top() + 3.0),
+            Align2::LEFT_TOP,
+            label,
+            FontId::proportional(7.5),
+            fl::MUTED,
+        );
+        painter.text(
+            Pos2::new(rect.left() + 5.0, rect.bottom() - 4.0),
+            Align2::LEFT_BOTTOM,
+            value,
+            FontId::monospace(if big { 18.0 } else { 13.0 }),
+            fl::ORANGE_LIGHT,
+        );
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let playing = self
+            .project_windows
+            .active()
+            .is_some_and(|window| window.info().playing);
+        let recording = self
+            .project_windows
+            .active()
+            .is_some_and(|window| window.info().recording);
         ui.horizontal(|ui| {
-            if ui.button("Play").clicked() {
-                self.play_active();
+            let (logo, _) = ui.allocate_exact_size(Vec2::new(78.0, 36.0), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(logo, 2.0, Color32::from_rgb(0x20, 0x20, 0x20));
+            painter.rect_stroke(logo, 2.0, Stroke::new(1.0_f32, fl::BORDER));
+            painter.text(
+                Pos2::new(logo.left() + 7.0, logo.top() + 6.0),
+                Align2::LEFT_TOP,
+                "RUST",
+                FontId::monospace(13.0),
+                fl::WHITE,
+            );
+            painter.text(
+                Pos2::new(logo.left() + 7.0, logo.top() + 19.0),
+                Align2::LEFT_TOP,
+                "DAW",
+                FontId::monospace(11.0),
+                fl::ORANGE,
+            );
+            painter.text(
+                Pos2::new(logo.right() - 5.0, logo.bottom() - 3.0),
+                Align2::RIGHT_BOTTOM,
+                "FL SKIN",
+                FontId::proportional(6.5),
+                fl::MUTED,
+            );
+            ui.add_space(2.0);
+            if fl::transport_button(ui, fl::TransportIcon::Play, playing).clicked() {
+                self.toggle_play();
             }
-            if ui.button("Stop").clicked() {
+            if fl::transport_button(ui, fl::TransportIcon::Stop, false).clicked() {
                 self.stop_active();
             }
-            if ui.button("Record").clicked() {
+            if fl::transport_button(ui, fl::TransportIcon::Record, recording).clicked() {
                 self.record_active();
             }
-            ui.separator();
+            ui.add_space(4.0);
+            if fl::chip(ui, "PAT", self.tab == EditorTab::Rack).clicked() {
+                self.tab = EditorTab::Rack;
+                self.show_channel_rack = true;
+                self.rack_minimized = false;
+            }
+            if fl::chip(ui, "SONG", self.tab == EditorTab::Playlist).clicked() {
+                self.tab = EditorTab::Playlist;
+                self.show_channel_rack = true;
+                self.rack_minimized = false;
+            }
             let bpm = self
                 .project
                 .tempo()
                 .points()
                 .first()
                 .map_or(120.0, |point| point.bpm);
-            ui.label(format!("{bpm:.1} BPM"));
-            ui.separator();
-            ui.label(format!("Tick {}", self.active_position()));
-            ui.separator();
-            ui.label(format!("{} track(s)", self.project.tracks().len()));
+            Self::fl_display(ui, "TEMPO", &format!("{bpm:.2}"), 74.0, true);
+            Self::fl_display(ui, "BAR : BEAT : TICK", &self.time_position(), 102.0, false);
+            ui.label(egui::RichText::new("SNAP").size(8.0).color(fl::MUTED));
+            egui::ComboBox::from_id_source("fl-snap")
+                .width(80.0)
+                .selected_text(self.snap.label())
+                .show_ui(ui, |ui| {
+                    for snap in SnapGrid::ALL {
+                        ui.selectable_value(&mut self.snap, snap, snap.label());
+                    }
+                });
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut master = self.project.mixer().master.gain_db;
+                let response = fl::knob(ui, &mut master, -60.0..=12.0, "MASTER", 34.0, 0.0);
+                if response.drag_started() {
+                    self.commit("Master gain");
+                }
+                if response.changed() {
+                    self.set_master_gain(master);
+                }
+                fl::bar_meter(ui, "MEM", self.memory_mb() / 2048.0, 68.0, fl::BLUE);
+                fl::bar_meter(ui, "CPU", self.frame_cpu, 68.0, fl::GREEN);
+            });
         });
         ui.horizontal(|ui| {
             ui.menu_button("File", |ui| {
@@ -1783,6 +2008,28 @@ impl EditorState {
                 }
             });
             self.window_menu(ui);
+            ui.menu_button("Edit", |ui| {
+                for (label, action) in [
+                    ("Add note", 0_u8),
+                    ("Delete selected", 1),
+                    ("Duplicate", 2),
+                    ("Move +1/16", 3),
+                    ("Resize +1/16", 4),
+                    ("Transpose +12", 5),
+                ] {
+                    if ui.button(label).clicked() {
+                        match action {
+                            0 => self.add_note(),
+                            1 => self.delete_selected(),
+                            2 => self.duplicate_selected(),
+                            3 => self.move_selected(),
+                            4 => self.resize_selected(),
+                            _ => self.transpose_selected(),
+                        }
+                        ui.close_menu();
+                    }
+                }
+            });
             ui.menu_button("View", |ui| {
                 let mut changed = false;
                 if ui.checkbox(&mut self.show_browser, "Browser").changed() {
@@ -1799,188 +2046,389 @@ impl EditorState {
                 }
             });
             ui.menu_button("Theme", |ui| {
-                ui.label("Accent color");
-                let mut accent = self.settings.accent;
-                if ui.color_edit_button_srgb(&mut accent).changed() {
-                    self.settings.accent = accent;
-                    self.save_settings();
-                }
-                if ui.button("Reset dark theme").clicked() {
-                    self.settings.accent = UiSettings::default().accent;
+                ui.label("FL Studio orange skin");
+                if ui.button("Reset panel layout").clicked() {
+                    self.settings = UiSettings::default();
+                    self.show_browser = true;
+                    self.show_inspector = false;
+                    self.show_status = true;
                     self.save_settings();
                     ui.close_menu();
                 }
             });
             ui.separator();
             if ui
-                .add_enabled(self.can_undo(), egui::Button::new("Undo"))
+                .add_enabled(self.can_undo(), egui::Button::new("UNDO"))
                 .clicked()
             {
                 self.undo();
             }
             if ui
-                .add_enabled(self.can_redo(), egui::Button::new("Redo"))
+                .add_enabled(self.can_redo(), egui::Button::new("REDO"))
                 .clicked()
             {
                 self.redo();
             }
             ui.separator();
-            if ui
-                .selectable_label(self.tab == EditorTab::PianoRoll, "Piano roll")
-                .clicked()
-            {
-                self.tab = EditorTab::PianoRoll;
-            }
-            if ui
-                .selectable_label(self.tab == EditorTab::Steps, "Step sequencer")
-                .clicked()
-            {
-                self.tab = EditorTab::Steps;
-            }
-            if ui
-                .selectable_label(self.tab == EditorTab::Automation, "Automation")
-                .clicked()
-            {
-                self.tab = EditorTab::Automation;
-            }
-            if ui
-                .selectable_label(self.tab == EditorTab::Samples, "Samples")
-                .clicked()
-            {
-                self.tab = EditorTab::Samples;
-            }
-            if ui
-                .selectable_label(self.tab == EditorTab::Rack, "Channel rack")
-                .clicked()
-            {
-                self.tab = EditorTab::Rack;
-            }
-            if ui
-                .selectable_label(self.tab == EditorTab::Playlist, "Playlist")
-                .clicked()
-            {
-                self.tab = EditorTab::Playlist;
-            }
-            if ui
-                .selectable_label(self.tab == EditorTab::Mixer, "Mixer")
-                .clicked()
-            {
-                self.tab = EditorTab::Mixer;
-            }
-            if ui
-                .selectable_label(self.tab == EditorTab::Plugins, "Plugins")
-                .clicked()
-            {
-                self.tab = EditorTab::Plugins;
-            }
-            ui.separator();
-            if ui.button("Add").clicked() {
-                self.add_note();
-            }
-            if ui.button("Delete").clicked() {
-                self.delete_selected();
-            }
-            if ui.button("Duplicate").clicked() {
-                self.duplicate_selected();
-            }
-            if ui.button("Move +1/16").clicked() {
-                self.move_selected();
-            }
-            if ui.button("Resize +1/16").clicked() {
-                self.resize_selected();
-            }
-            if ui.button("Transpose +12").clicked() {
-                self.transpose_selected();
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label(format!(
-                "{} note(s), {} selected",
-                self.editor.notes().len(),
-                self.selected_count()
-            ));
-            ui.separator();
-            ui.label(&self.status);
+            egui::ScrollArea::horizontal()
+                .id_source("fl-view-tabs")
+                .max_width(610.0)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (tab, label) in [
+                            (EditorTab::Playlist, "PLAYLIST"),
+                            (EditorTab::Rack, "CHANNEL RACK"),
+                            (EditorTab::PianoRoll, "PIANO ROLL"),
+                            (EditorTab::Steps, "STEP SEQ"),
+                            (EditorTab::Mixer, "MIXER"),
+                            (EditorTab::Plugins, "PLUGINS"),
+                            (EditorTab::Automation, "AUTOMATION"),
+                            (EditorTab::Samples, "SAMPLES"),
+                        ] {
+                            if fl::view_tab(ui, label, self.tab == tab).clicked() {
+                                self.tab = tab;
+                                if tab == EditorTab::Rack || tab == EditorTab::Playlist {
+                                    self.show_channel_rack = true;
+                                    self.rack_minimized = false;
+                                }
+                            }
+                        }
+                    });
+                });
         });
     }
 
-    /// Left panel: audio files and the plugin list.
+    /// Re-decode a short preview and cache its waveform peaks.
+    fn refresh_browser_waveform(&mut self, index: usize) {
+        self.browser_waveform = self
+            .browser
+            .preview(index, 8_000)
+            .map_or_else(|_| Vec::new(), |preview| preview.peaks(96));
+    }
+
+    /// Left panel: FL browser tabs, collapsible folders and sound preview.
     fn browser_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Browser");
-        ui.label("Audio files");
+        fl::header_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("BROWSER")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} FILES", self.browser.entries().len()))
+                            .size(7.5)
+                            .color(fl::MUTED),
+                    );
+                });
+            });
+        });
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            for tab in BrowserTab::ALL {
+                let width = (tab.label().len() as f32 * 5.1 + 7.0).max(31.0);
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::click());
+                let painter = ui.painter();
+                let active = self.browser_tab == tab;
+                painter.rect_filled(
+                    rect,
+                    1.0,
+                    if active {
+                        fl::ORANGE
+                    } else if response.hovered() {
+                        fl::PANEL_LIGHT
+                    } else {
+                        fl::HEADER
+                    },
+                );
+                painter.rect_stroke(rect, 1.0, Stroke::new(1.0_f32, fl::BORDER));
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    tab.label(),
+                    FontId::proportional(7.5),
+                    if active { Color32::BLACK } else { fl::MUTED },
+                );
+                if response.clicked() {
+                    self.browser_tab = tab;
+                }
+            }
+        });
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.folder_input).desired_width(150.0));
-            if ui.button("Scan").clicked() {
+            let width = (ui.available_width() - 44.0).max(80.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.folder_input)
+                    .desired_width(width)
+                    .font(FontId::proportional(9.0)),
+            );
+            if fl::chip(ui, "SCAN", false).clicked() {
                 match SampleBrowser::new(&self.folder_input) {
                     Ok(browser) => {
                         let count = browser.entries().len();
                         self.browser = browser;
                         self.selected_sample = None;
+                        self.browser_waveform.clear();
                         self.browser_status = format!("{count} audio file(s)");
                     }
                     Err(error) => self.browser_status = error.to_string(),
                 }
             }
         });
-        let entries = self.browser.entries().to_vec();
-        egui::ScrollArea::vertical()
-            .id_source("browser-files")
-            .max_height(220.0)
-            .show(ui, |ui| {
-                if entries.is_empty() {
-                    ui.label("No WAV, FLAC or MP3 files.");
+        ui.horizontal_wrapped(|ui| {
+            for (index, label) in ["GENRE", "INSTRUMENT", "ONE-SHOT", "LOOP"]
+                .into_iter()
+                .enumerate()
+            {
+                if fl::chip(ui, label, self.browser_filter == index as u8 + 1).clicked() {
+                    self.browser_filter = if self.browser_filter == index as u8 + 1 {
+                        0
+                    } else {
+                        index as u8 + 1
+                    };
                 }
-                for (index, entry) in entries.iter().enumerate() {
-                    if ui
-                        .selectable_label(self.selected_sample == Some(index), &entry.name)
-                        .clicked()
-                    {
-                        self.selected_sample = Some(index);
-                        self.audition(index);
-                    }
-                }
-            });
-        ui.separator();
-        ui.label("Plugins");
-        let plugin_count = self.plugins.len();
-        ui.horizontal(|ui| {
-            ui.label(format!("{plugin_count} scanned"));
-            if ui.button("Scan").clicked() {
-                self.scan_plugins();
             }
         });
+        fl::separator(ui);
+        let entries = self.browser.entries().to_vec();
         let plugins = self.plugins.clone();
-        if plugins.is_empty() {
-            ui.label("None scanned yet.");
-        } else {
-            egui::ScrollArea::vertical()
-                .id_source("browser-plugins")
-                .max_height(150.0)
-                .show(ui, |ui| {
-                    for (index, plugin) in plugins.iter().enumerate() {
-                        if ui
-                            .selectable_label(false, format!("{} ({:?})", plugin.name, plugin.kind))
-                            .clicked()
-                        {
-                            self.load_plugin(index);
+        let patterns: Vec<(u32, String)> = self
+            .project
+            .bank()
+            .patterns()
+            .iter()
+            .map(|pattern| (pattern.id, pattern.name.clone()))
+            .collect();
+        let tracks: Vec<(usize, String, String)> = self
+            .project
+            .tracks()
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (index, track.name.clone(), track.instrument.clone()))
+            .collect();
+        let show_project = matches!(self.browser_tab, BrowserTab::All | BrowserTab::Project);
+        let show_sounds = matches!(self.browser_tab, BrowserTab::All | BrowserTab::Sounds);
+        let show_plugins = matches!(self.browser_tab, BrowserTab::All | BrowserTab::Plugins);
+        let show_presets = matches!(self.browser_tab, BrowserTab::All | BrowserTab::Presets);
+        let preview_height = 118.0;
+        let scroll_height = (ui.available_height() - preview_height).max(120.0);
+        egui::ScrollArea::vertical()
+            .id_source("fl-browser-tree")
+            .max_height(scroll_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.browser_tab == BrowserTab::Starred {
+                    if let Some(index) = self.selected_sample {
+                        if let Some(entry) = entries.get(index) {
+                            let _ = ui.selectable_label(true, format!("* {}", entry.name));
                         }
+                    } else {
+                        ui.label(
+                            egui::RichText::new("No starred sample.")
+                                .size(9.0)
+                                .color(fl::MUTED),
+                        );
                     }
-                });
+                    return;
+                }
+                if show_project {
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new("Project").size(9.5).color(fl::WHITE),
+                    )
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for (id, name) in &patterns {
+                            let selected = self.rack.pattern() == Some(*id);
+                            if ui
+                                .selectable_label(selected, format!("PAT  {id}: {name}"))
+                                .clicked()
+                            {
+                                self.load_rack_pattern(*id);
+                            }
+                        }
+                        for (index, name, instrument) in &tracks {
+                            let selected = self.selected_track == *index;
+                            if ui
+                                .selectable_label(selected, format!("CH   {name} - {instrument}"))
+                                .clicked()
+                            {
+                                self.selected_track = *index;
+                            }
+                        }
+                    });
+                }
+                if show_sounds {
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new("Packs / Audio clips")
+                            .size(9.5)
+                            .color(fl::WHITE),
+                    )
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        if entries.is_empty() {
+                            ui.label(
+                                egui::RichText::new("No WAV, FLAC or MP3 files.")
+                                    .size(9.0)
+                                    .color(fl::MUTED),
+                            );
+                        }
+                        for (index, entry) in entries.iter().enumerate() {
+                            let label = format!("~  {}", entry.name);
+                            if ui
+                                .selectable_label(self.selected_sample == Some(index), label)
+                                .clicked()
+                            {
+                                self.selected_sample = Some(index);
+                                self.refresh_browser_waveform(index);
+                                self.audition(index);
+                            }
+                        }
+                    });
+                }
+                if show_presets {
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new("Presets / Instruments")
+                            .size(9.5)
+                            .color(fl::WHITE),
+                    )
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for (index, name, instrument) in &tracks {
+                            if ui
+                                .selectable_label(false, format!("[] {name} / {instrument}"))
+                                .clicked()
+                            {
+                                self.selected_track = *index;
+                            }
+                        }
+                    });
+                }
+                if show_plugins {
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new(format!("Plugins ({})", plugins.len()))
+                            .size(9.5)
+                            .color(fl::WHITE),
+                    )
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if fl::chip(ui, "SCAN VST3", false).clicked() {
+                                self.scan_plugins();
+                            }
+                            if fl::chip(ui, "OPEN", false).clicked() {
+                                self.tab = EditorTab::Plugins;
+                            }
+                        });
+                        if plugins.is_empty() {
+                            ui.label(
+                                egui::RichText::new("None scanned yet.")
+                                    .size(9.0)
+                                    .color(fl::MUTED),
+                            );
+                        }
+                        for (index, plugin) in plugins.iter().enumerate() {
+                            let label = format!("FX  {}  {:?}", plugin.name, plugin.kind);
+                            if ui.selectable_label(false, label).clicked() {
+                                self.load_plugin(index);
+                            }
+                        }
+                    });
+                }
+            });
+        fl::separator(ui);
+        ui.label(egui::RichText::new("PREVIEW").size(8.0).color(fl::MUTED));
+        let (wave_rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(wave_rect, 2.0, fl::DEEP);
+        painter.rect_stroke(wave_rect, 2.0, Stroke::new(1.0_f32, fl::BORDER));
+        let middle = wave_rect.center().y;
+        painter.line_segment(
+            [
+                Pos2::new(wave_rect.left() + 2.0, middle),
+                Pos2::new(wave_rect.right() - 2.0, middle),
+            ],
+            Stroke::new(1.0_f32, fl::GRID),
+        );
+        if self.browser_waveform.is_empty() {
+            painter.text(
+                wave_rect.center(),
+                Align2::CENTER_CENTER,
+                "SELECT A SAMPLE",
+                FontId::proportional(8.0),
+                fl::MUTED,
+            );
+        } else {
+            let width = wave_rect.width() - 4.0;
+            let count = self.browser_waveform.len().max(1);
+            for (index, peak) in self.browser_waveform.iter().enumerate() {
+                let x = wave_rect.left() + 2.0 + index as f32 / count as f32 * width;
+                let height =
+                    (peak * wave_rect.height() * 0.46).clamp(0.5, wave_rect.height() * 0.46);
+                painter.line_segment(
+                    [Pos2::new(x, middle - height), Pos2::new(x, middle + height)],
+                    Stroke::new(1.0_f32, fl::ORANGE_LIGHT),
+                );
+            }
         }
-        if ui.button("Open plugin browser").clicked() {
-            self.tab = EditorTab::Plugins;
-        }
-        ui.separator();
-        ui.label(&self.browser_status);
+        ui.horizontal(|ui| {
+            let selected = self.selected_sample;
+            if fl::chip(ui, "PLAY", selected.is_some()).clicked() {
+                if let Some(index) = selected {
+                    self.refresh_browser_waveform(index);
+                    self.audition(index);
+                }
+            }
+            if fl::chip(ui, "STOP", false).clicked() {
+                self.stop_preview();
+            }
+            ui.label(
+                egui::RichText::new(&self.browser_status)
+                    .size(7.5)
+                    .color(fl::MUTED),
+            );
+        });
     }
 
     /// Right panel: the selected track and the project summary.
     fn inspector_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Inspector");
-        ui.label(format!("Project: {}", self.project.name()));
-        ui.label(format!("{} track(s)", self.project.tracks().len()));
-        ui.separator();
-        ui.label("Tracks");
+        fl::header_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("INSPECTOR")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    if fl::mini_button(ui, "x", true).clicked() {
+                        self.show_inspector = false;
+                        self.save_settings();
+                    }
+                });
+            });
+        });
+        ui.add_space(3.0);
+        ui.label(
+            egui::RichText::new(self.project.name())
+                .size(11.0)
+                .color(fl::ORANGE_LIGHT),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{} TRACKS   {} PATTERNS",
+                self.project.tracks().len(),
+                self.project.bank().patterns().len()
+            ))
+            .size(8.0)
+            .color(fl::MUTED),
+        );
+        fl::separator(ui);
+        fl::section(ui, "TRACKS");
         let tracks: Vec<(usize, String)> = self
             .project
             .tracks()
@@ -1996,18 +2444,31 @@ impl EditorState {
                 self.selected_track = index;
             }
         }
-        ui.separator();
+        fl::separator(ui);
+        fl::section(ui, "SELECTED CHANNEL");
         if let Some(track) = self.project.tracks().get(self.selected_track) {
-            ui.label(format!("Gain {:.1} dB", track.gain_db));
-            ui.label(format!("Pan {}", track.pan));
-            ui.label(if track.mute {
-                "Muted"
-            } else if track.solo {
-                "Solo"
-            } else {
-                "Audible"
-            });
-            ui.label(format!("Instrument: {}", track.instrument));
+            ui.label(egui::RichText::new(&track.name).size(11.0).color(fl::WHITE));
+            ui.label(
+                egui::RichText::new(format!("{:.1} dB   PAN {:+}", track.gain_db, track.pan))
+                    .size(9.0)
+                    .color(fl::TEXT),
+            );
+            ui.label(
+                egui::RichText::new(if track.mute {
+                    "MUTED"
+                } else if track.solo {
+                    "SOLO"
+                } else {
+                    "AUDIBLE"
+                })
+                .size(8.5)
+                .color(if track.mute { fl::RED } else { fl::GREEN }),
+            );
+            ui.label(
+                egui::RichText::new(format!("INSTRUMENT  {}", track.instrument))
+                    .size(8.5)
+                    .color(fl::MUTED),
+            );
         }
     }
 
@@ -2376,82 +2837,105 @@ impl EditorState {
 
     /// Plugin scanner page.
     fn plugin_browser(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Plugins");
+        fl::header_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("PLUGIN DATABASE")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{} SCANNED", self.plugins.len()))
+                        .size(8.0)
+                        .color(fl::ORANGE_LIGHT),
+                );
+            });
+        });
         ui.horizontal(|ui| {
             ui.label("Scan folder");
-            ui.add(egui::TextEdit::singleline(&mut self.plugin_root).desired_width(420.0));
-            if ui.button("Scan").clicked() {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.plugin_root)
+                    .desired_width((ui.available_width() - 90.0).max(180.0)),
+            );
+            if fl::chip(ui, "SCAN", false).clicked() {
                 self.scan_plugins();
             }
         });
-        ui.label(&self.plugin_status);
+        ui.label(
+            egui::RichText::new(&self.plugin_status)
+                .size(8.0)
+                .color(fl::MUTED),
+        );
         ui.horizontal(|ui| {
-            ui.label(format!(
-                "Load target: track {} ({})",
-                self.selected_track + 1,
-                self.project
-                    .tracks()
-                    .get(self.selected_track)
-                    .map_or("none", |track| track.name.as_str())
-            ));
-            if ui.button("Remove last insert").clicked() {
+            ui.label(
+                egui::RichText::new(format!(
+                    "LOAD TARGET  TRACK {}  {}",
+                    self.selected_track + 1,
+                    self.project
+                        .tracks()
+                        .get(self.selected_track)
+                        .map_or("none", |track| track.name.as_str())
+                ))
+                .size(8.0)
+                .color(fl::MUTED),
+            );
+            if fl::chip(ui, "REMOVE LAST", false).clicked() {
                 self.remove_last_insert();
             }
-            if ui.button("Remove track inserts").clicked() {
+            if fl::chip(ui, "REMOVE TRACK", false).clicked() {
                 self.remove_track_plugins();
             }
         });
-        ui.separator();
+        fl::separator(ui);
         let plugins = self.plugins.clone();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            if plugins.is_empty() {
-                ui.label("No plugin scanned yet.");
-            }
-            for (index, plugin) in plugins.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    if ui.selectable_label(false, &plugin.name).clicked() {
+        egui::ScrollArea::vertical()
+            .id_source("fl-plugin-list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if plugins.is_empty() {
+                    ui.label(
+                        egui::RichText::new("No plugin scanned yet.")
+                            .size(9.0)
+                            .color(fl::MUTED),
+                    );
+                }
+                for (index, plugin) in plugins.iter().enumerate() {
+                    let (row, response) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+                    let painter = ui.painter();
+                    painter.rect_filled(
+                        row,
+                        1.0,
+                        if response.hovered() {
+                            fl::PANEL_LIGHT
+                        } else {
+                            fl::ROW
+                        },
+                    );
+                    painter.text(
+                        Pos2::new(row.left() + 6.0, row.center().y),
+                        Align2::LEFT_CENTER,
+                        &plugin.name,
+                        FontId::proportional(9.5),
+                        fl::WHITE,
+                    );
+                    painter.text(
+                        Pos2::new(row.right() - 6.0, row.center().y),
+                        Align2::RIGHT_CENTER,
+                        format!("{:?}", plugin.kind),
+                        FontId::proportional(7.5),
+                        fl::MUTED,
+                    );
+                    if response.clicked() {
                         self.load_plugin(index);
                     }
-                    ui.label(format!("{:?}", plugin.kind));
-                    ui.label(plugin.path.display().to_string());
-                });
-            }
-        });
+                    response.on_hover_text(plugin.path.display().to_string());
+                }
+            });
     }
 
-    /// Draw one peak and RMS meter.
-    fn meter_bar(ui: &mut egui::Ui, peak: f32, rms: f32) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 92.0), Sense::hover());
-        let painter = ui.painter();
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(24, 28, 36));
-        let peak_height = rect.height() * peak.clamp(0.0, 1.0);
-        painter.rect_filled(
-            Rect::from_min_max(
-                Pos2::new(rect.left(), rect.bottom() - peak_height),
-                Pos2::new(rect.right(), rect.bottom()),
-            ),
-            2.0,
-            Color32::from_rgb(89, 205, 144),
-        );
-        let rms_height = rect.height() * rms.clamp(0.0, 1.0);
-        painter.rect_filled(
-            Rect::from_min_max(
-                Pos2::new(rect.left() + 6.0, rect.bottom() - rms_height),
-                Pos2::new(rect.right() - 6.0, rect.bottom()),
-            ),
-            1.0,
-            Color32::from_rgb(255, 184, 76),
-        );
-        painter.text(
-            Pos2::new(rect.left(), rect.top() - 12.0),
-            Align2::LEFT_TOP,
-            format!("{:.0}%", peak * 100.0),
-            FontId::monospace(8.0),
-            Color32::from_rgb(170, 180, 195),
-        );
-    }
-
-    /// Channel strips, sends and the master bus.
+    /// Painted FL mixer: numbered strips, send menus and a wide master strip.
     fn mixer_view(&mut self, ui: &mut egui::Ui) {
         let tracks: Vec<MixerTrackRow> = self
             .project
@@ -2472,143 +2956,299 @@ impl EditorState {
             })
             .collect();
         let master = self.project.mixer().master;
-        egui::ScrollArea::horizontal().show(ui, |ui| {
+        fl::header_frame().show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (index, track_id, name, instrument, gain_db, pan, mute, solo) in tracks {
-                    let (peak, rms) = self
-                        .project_windows
-                        .active()
-                        .and_then(|window| window.session().track_meter(index as u32))
-                        .unwrap_or((0.0, 0.0));
-                    let sends = self
-                        .project
-                        .mixer()
-                        .channels
-                        .iter()
-                        .find(|channel| channel.track == track_id)
-                        .map_or([0.0_f32; 5], |channel| channel.sends);
-                    let inserts: Vec<(String, Option<u8>, String)> = self
-                        .project
-                        .plugins()
-                        .iter()
-                        .filter(|plugin| plugin.track == Some(track_id))
-                        .map(|plugin| {
-                            let label = plugin.insert.map_or_else(
-                                || format!("Instrument: {}", plugin.name),
-                                |slot| format!("Insert {}: {}", slot + 1, plugin.name),
-                            );
-                            (plugin.name.clone(), plugin.insert, label)
-                        })
-                        .collect();
-                    ui.vertical(|ui| {
-                        ui.set_width(136.0);
-                        ui.label(egui::RichText::new(&name).strong());
-                        ui.label(instrument);
-                        ui.horizontal(|ui| {
-                            Self::meter_bar(ui, peak, rms);
-                            ui.vertical(|ui| {
-                                let mut gain = gain_db;
-                                let gain_response = ui.add(
-                                    egui::Slider::new(&mut gain, -60.0..=12.0)
-                                        .text("Gain")
-                                        .fixed_decimals(1),
-                                );
-                                if gain_response.drag_started() {
-                                    self.commit("Mixer gain");
-                                }
-                                if gain_response.changed() {
-                                    self.set_track_mixer(index, gain, pan, mute, solo);
-                                }
-                                let mut pan_value = i32::from(pan);
-                                let pan_response =
-                                    ui.add(egui::Slider::new(&mut pan_value, -64..=64).text("Pan"));
-                                if pan_response.drag_started() {
-                                    self.commit("Mixer pan");
-                                }
-                                if pan_response.changed() {
-                                    self.set_track_mixer(index, gain, pan_value as i8, mute, solo);
-                                }
-                                ui.horizontal(|ui| {
-                                    if ui.selectable_label(mute, "Mute").clicked() {
-                                        self.commit("Mixer mute");
-                                        self.set_track_mixer(index, gain, pan, !mute, solo);
-                                    }
-                                    if ui.selectable_label(solo, "Solo").clicked() {
-                                        self.commit("Mixer solo");
-                                        self.set_track_mixer(index, gain, pan, mute, !solo);
-                                    }
-                                });
-                            });
-                        });
-                        ui.label("Sends");
-                        for (bus, value) in sends.iter().enumerate() {
-                            let mut level = *value;
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut level, 0.0..=1.0)
-                                        .text(format!("A{}", bus + 1))
-                                        .fixed_decimals(2),
-                                )
-                                .changed()
-                            {
-                                self.set_send(index, bus, level);
-                            }
-                        }
-                        ui.label("Inserts");
-                        if inserts.is_empty() {
-                            ui.label("empty");
-                        }
-                        for (plugin_name, slot, label) in inserts {
-                            let response = ui
-                                .selectable_label(false, label)
-                                .on_hover_text("Double-click for the plugin editor");
-                            if response.double_clicked() {
-                                self.open_plugin_editor(&plugin_name, index as u32, slot);
-                            }
-                        }
-                    });
-                    ui.separator();
+                ui.label(
+                    egui::RichText::new("MIXER")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.label(egui::RichText::new("MASTER").size(8.0).color(fl::ORANGE));
+                ui.label(egui::RichText::new("CURRENT").size(8.0).color(fl::MUTED));
+                if let Some((_, _, name, _, _, _, _, _)) = tracks.get(self.selected_track) {
+                    ui.label(egui::RichText::new(name).size(8.5).color(fl::ORANGE_LIGHT));
                 }
-                ui.vertical(|ui| {
-                    ui.set_width(150.0);
-                    ui.label(egui::RichText::new("Master").strong());
-                    Self::meter_bar(ui, self.master_peak, self.master_rms);
-                    let mut gain = master.gain_db;
-                    let response = ui.add(
-                        egui::Slider::new(&mut gain, -60.0..=12.0)
-                            .text("Gain")
-                            .fixed_decimals(1),
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new("ROUTING  1 > 2 > 3 > MASTER")
+                            .size(7.5)
+                            .color(fl::MUTED),
                     );
-                    if response.drag_started() {
-                        self.commit("Master gain");
-                    }
-                    if response.changed() {
-                        self.set_master_gain(gain);
-                    }
-                    let mut limiter = master.limiter_enabled;
-                    if ui.checkbox(&mut limiter, "Limiter").changed() {
-                        self.commit("Master limiter");
-                        self.set_master_limiter(limiter);
-                    }
-                    let mut ceiling = master.limiter_ceiling_db;
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut ceiling, -30.0..=0.0)
-                                .text("Ceiling")
-                                .fixed_decimals(1),
-                        )
-                        .changed()
-                    {
-                        self.set_master_limiter_ceiling(ceiling);
-                    }
-                    ui.label("Returns A1-A5 are the five send buses.");
                 });
             });
         });
+        let track_count = tracks.len();
+        let fader_height = (ui.available_height() - 128.0).clamp(66.0, 132.0);
+        egui::ScrollArea::horizontal()
+            .id_source("fl-mixer-strips")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(52.0);
+                        ui.add_space(18.0);
+                        ui.label(egui::RichText::new("MASTER").size(7.5).color(fl::ORANGE));
+                        ui.label(egui::RichText::new("CURRENT").size(7.5).color(fl::MUTED));
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(format!("{}/10", self.selected_track + 1))
+                                .size(7.0)
+                                .color(fl::MUTED),
+                        );
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_width(142.0);
+                        let (header, _) =
+                            ui.allocate_exact_size(Vec2::new(142.0, 17.0), Sense::hover());
+                        let painter = ui.painter();
+                        painter.rect_filled(header, 1.0, fl::ORANGE);
+                        painter.text(
+                            Pos2::new(header.left() + 5.0, header.center().y),
+                            Align2::LEFT_CENTER,
+                            "MASTER",
+                            FontId::monospace(9.0),
+                            Color32::BLACK,
+                        );
+                        painter.text(
+                            Pos2::new(header.right() - 4.0, header.center().y),
+                            Align2::RIGHT_CENTER,
+                            "OUT",
+                            FontId::proportional(7.0),
+                            Color32::BLACK,
+                        );
+                        ui.label(egui::RichText::new("Master bus").size(7.5).color(fl::WHITE));
+                        let mut gain = master.gain_db;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            let response = fl::fader(ui, &mut gain, fader_height);
+                            if response.drag_started() {
+                                self.commit("Master gain");
+                            }
+                            if response.changed() {
+                                self.set_master_gain(gain);
+                            }
+                            fl::meter(ui, self.master_peak, self.master_rms, fader_height);
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new("LIMITER").size(7.0).color(fl::MUTED));
+                                let mut limiter = master.limiter_enabled;
+                                if fl::round_toggle(ui, "L", limiter, fl::GREEN).clicked() {
+                                    limiter = !limiter;
+                                    self.commit("Master limiter");
+                                    self.set_master_limiter(limiter);
+                                }
+                                let mut ceiling = master.limiter_ceiling_db;
+                                let response =
+                                    fl::knob(ui, &mut ceiling, -30.0..=0.0, "CEIL", 26.0, 0.0);
+                                if response.drag_started() {
+                                    self.commit("Master ceiling");
+                                }
+                                if response.changed() {
+                                    self.set_master_limiter_ceiling(ceiling);
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{track_count} TRACKS"))
+                                    .size(7.0)
+                                    .color(fl::MUTED),
+                            );
+                            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    egui::RichText::new("A1-A5 RETURNS")
+                                        .size(6.5)
+                                        .color(fl::MUTED),
+                                );
+                            });
+                        });
+                    });
+                    for (index, track_id, name, instrument, gain_db, pan, mute, solo) in tracks {
+                        let (peak, rms) = self
+                            .project_windows
+                            .active()
+                            .and_then(|window| window.session().track_meter(index as u32))
+                            .unwrap_or((0.0, 0.0));
+                        let sends = self
+                            .project
+                            .mixer()
+                            .channels
+                            .iter()
+                            .find(|channel| channel.track == track_id)
+                            .map_or([0.0_f32; 5], |channel| channel.sends);
+                        let inserts: Vec<(String, Option<u8>, String)> = self
+                            .project
+                            .plugins()
+                            .iter()
+                            .filter(|plugin| plugin.track == Some(track_id))
+                            .map(|plugin| {
+                                let label = plugin.insert.map_or_else(
+                                    || format!("IN: {}", plugin.name),
+                                    |slot| format!("{}: {}", slot + 1, plugin.name),
+                                );
+                                (plugin.name.clone(), plugin.insert, label)
+                            })
+                            .collect();
+                        ui.vertical(|ui| {
+                            ui.set_width(76.0);
+                            let (header, header_response) =
+                                ui.allocate_exact_size(Vec2::new(76.0, 17.0), Sense::click());
+                            let painter = ui.painter();
+                            painter.rect_filled(
+                                header,
+                                1.0,
+                                if self.selected_track == index {
+                                    fl::ORANGE
+                                } else {
+                                    Color32::from_rgb(0x26, 0x26, 0x26)
+                                },
+                            );
+                            painter.rect_stroke(header, 1.0, Stroke::new(1.0_f32, fl::BORDER));
+                            painter.text(
+                                Pos2::new(header.left() + 4.0, header.center().y),
+                                Align2::LEFT_CENTER,
+                                format!("{:02}", index + 1),
+                                FontId::monospace(9.0),
+                                if self.selected_track == index {
+                                    Color32::BLACK
+                                } else {
+                                    fl::ORANGE_LIGHT
+                                },
+                            );
+                            painter.text(
+                                Pos2::new(header.right() - 3.0, header.center().y),
+                                Align2::RIGHT_CENTER,
+                                instrument,
+                                FontId::proportional(6.5),
+                                if self.selected_track == index {
+                                    Color32::BLACK
+                                } else {
+                                    fl::MUTED
+                                },
+                            );
+                            if header_response.clicked() {
+                                self.selected_track = index;
+                            }
+                            ui.label(egui::RichText::new(&name).size(7.5).color(
+                                if self.selected_track == index {
+                                    fl::WHITE
+                                } else {
+                                    fl::TEXT
+                                },
+                            ));
+                            let mut pan_value = f32::from(pan);
+                            let response = ui.allocate_ui_with_layout(
+                                Vec2::new(76.0, 35.0),
+                                Layout::top_down(egui::Align::Center),
+                                |ui| fl::knob(ui, &mut pan_value, -64.0..=64.0, "PAN", 24.0, 0.0),
+                            );
+                            let response = response.inner;
+                            if response.drag_started() {
+                                self.commit("Mixer pan");
+                            }
+                            if response.changed() {
+                                self.set_track_mixer(
+                                    index,
+                                    gain_db,
+                                    pan_value.round() as i8,
+                                    mute,
+                                    solo,
+                                );
+                            }
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                let mut gain = gain_db;
+                                let fader = fl::fader(ui, &mut gain, fader_height);
+                                if fader.drag_started() {
+                                    self.commit("Mixer gain");
+                                }
+                                if fader.changed() {
+                                    self.set_track_mixer(index, gain, pan, mute, solo);
+                                }
+                                fl::meter(ui, peak, rms, fader_height);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if fl::round_toggle(ui, "M", mute, fl::YELLOW).clicked() {
+                                    self.commit("Mixer mute");
+                                    self.set_track_mixer(index, gain_db, pan, !mute, solo);
+                                }
+                                if fl::round_toggle(ui, "S", solo, fl::GREEN).clicked() {
+                                    self.commit("Mixer solo");
+                                    self.set_track_mixer(index, gain_db, pan, mute, !solo);
+                                }
+                                ui.menu_button("SND", |ui| {
+                                    ui.label(
+                                        egui::RichText::new("SEND BUSES")
+                                            .size(8.5)
+                                            .color(fl::ORANGE),
+                                    );
+                                    for (bus, value) in sends.iter().enumerate() {
+                                        let mut level = *value;
+                                        if fl::mini_slider(
+                                            ui,
+                                            &mut level,
+                                            &format!("A{}", bus + 1),
+                                            96.0,
+                                        )
+                                        .changed()
+                                        {
+                                            self.set_send(index, bus, level);
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(1.0);
+                            egui::ScrollArea::vertical()
+                                .id_source(("mixer-inserts", index))
+                                .max_height(32.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    if inserts.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new("EMPTY").size(6.5).color(fl::MUTED),
+                                        );
+                                    }
+                                    for (plugin_name, slot, label) in &inserts {
+                                        let short: String = label.chars().take(11).collect();
+                                        let response = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(short)
+                                                        .size(6.5)
+                                                        .color(fl::TEXT),
+                                                )
+                                                .sense(Sense::click()),
+                                            )
+                                            .on_hover_text("Double-click for the plugin editor");
+                                        if response.double_clicked() {
+                                            self.open_plugin_editor(
+                                                plugin_name,
+                                                index as u32,
+                                                *slot,
+                                            );
+                                        }
+                                    }
+                                });
+                            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new("v").size(7.0).color(fl::ORANGE));
+                            });
+                        });
+                        ui.vertical(|ui| {
+                            ui.add_space(fader_height * 0.35);
+                            ui.label(egui::RichText::new(">").size(12.0).color(fl::ORANGE))
+                                .on_hover_text("Route to the next channel");
+                        });
+                        ui.separator();
+                    }
+                });
+            });
     }
 
     /// Draw the whole window. Tests call this without an eframe backend.
     fn show(&mut self, ctx: &egui::Context) {
+        let frame_start = std::time::Instant::now();
         self.apply_theme(ctx);
         self.poll_export(ctx);
         self.poll_stem_export(ctx);
@@ -2616,14 +3256,22 @@ impl EditorState {
         self.pump_plugin_editor(ctx);
         self.advance_window_transports();
         self.apply_shortcuts(ctx);
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            self.toolbar(ui);
-        });
+        egui::TopBottomPanel::top("toolbar")
+            .frame(
+                egui::Frame::none()
+                    .fill(fl::HEADER)
+                    .inner_margin(egui::Margin::symmetric(6.0, 3.0)),
+            )
+            .show(ctx, |ui| {
+                self.toolbar(ui);
+            });
         let mut width_changed = false;
         if self.show_browser {
             let response = egui::SidePanel::left("browser")
                 .resizable(true)
                 .default_width(self.settings.left_width)
+                .width_range(190.0..=380.0)
+                .frame(egui::Frame::none().fill(fl::PANEL))
                 .show(ctx, |ui| self.browser_panel(ui));
             let width = response.response.rect.width();
             if (width - self.settings.left_width).abs() > 0.5 {
@@ -2635,6 +3283,7 @@ impl EditorState {
             let response = egui::SidePanel::right("inspector")
                 .resizable(true)
                 .default_width(self.settings.right_width)
+                .frame(egui::Frame::none().fill(fl::PANEL))
                 .show(ctx, |ui| self.inspector_panel(ui));
             let width = response.response.rect.width();
             if (width - self.settings.right_width).abs() > 0.5 {
@@ -2646,40 +3295,147 @@ impl EditorState {
             self.save_settings();
         }
         if self.show_status {
-            egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(&self.status);
+            egui::TopBottomPanel::bottom("status")
+                .exact_height(22.0)
+                .frame(
+                    egui::Frame::none()
+                        .fill(fl::HEADER)
+                        .inner_margin(egui::Margin::symmetric(7.0, 2.0)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(&self.status)
+                                .size(9.5)
+                                .color(fl::ORANGE_LIGHT),
+                        );
+                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} TRACKS   {} PATS   {} PLUGINS",
+                                    self.project.tracks().len(),
+                                    self.project.bank().patterns().len(),
+                                    self.project.plugins().len()
+                                ))
+                                .size(8.5)
+                                .color(fl::MUTED),
+                            );
+                        });
+                    });
                 });
-            });
         }
-        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
-            EditorTab::PianoRoll => {
-                self.piano_roll(ui);
-                self.velocity_lane(ui);
-                self.cc_lane(ui);
-            }
-            EditorTab::Steps => self.step_grid(ui),
-            EditorTab::Automation => self.automation_curve(ui),
-            EditorTab::Samples => self.sample_browser(ui),
-            EditorTab::Rack => self.channel_rack(ui),
-            EditorTab::Playlist => self.playlist_view(ui),
-            EditorTab::Mixer => self.mixer_view(ui),
-            EditorTab::Plugins => self.plugin_browser(ui),
-        });
+        if self.tab != EditorTab::Mixer {
+            egui::TopBottomPanel::bottom("fl-mixer")
+                .resizable(true)
+                .default_height(302.0)
+                .height_range(238.0..=460.0)
+                .frame(
+                    egui::Frame::none()
+                        .fill(fl::BG)
+                        .inner_margin(egui::Margin::same(2.0)),
+                )
+                .show(ctx, |ui| self.mixer_view(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::none()
+                    .fill(fl::BG)
+                    .inner_margin(egui::Margin::same(2.0)),
+            )
+            .show(ctx, |ui| match self.tab {
+                EditorTab::PianoRoll => {
+                    self.piano_roll(ui);
+                    self.velocity_lane(ui);
+                    self.cc_lane(ui);
+                }
+                EditorTab::Steps => self.step_grid(ui),
+                EditorTab::Automation => self.automation_curve(ui),
+                EditorTab::Samples => self.sample_browser(ui),
+                EditorTab::Rack => self.channel_rack(ui),
+                EditorTab::Playlist => {
+                    if self.show_channel_rack && ui.available_width() > 820.0 {
+                        let size = ui.available_size();
+                        let rack_width = if self.rack_minimized {
+                            220.0
+                        } else {
+                            (size.x * 0.48).clamp(380.0, 620.0)
+                        };
+                        ui.horizontal_top(|ui| {
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(rack_width, size.y),
+                                Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(rack_width);
+                                    self.channel_rack(ui);
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                Vec2::new((size.x - rack_width - 8.0).max(280.0), size.y),
+                                Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    self.playlist_view(ui);
+                                },
+                            );
+                        });
+                    } else {
+                        self.playlist_view(ui);
+                    }
+                }
+                EditorTab::Mixer => self.mixer_view(ui),
+                EditorTab::Plugins => self.plugin_browser(ui),
+            });
         self.file_dialogs(ctx);
         self.plugin_param_dialog(ctx);
+        let used = frame_start.elapsed().as_secs_f32();
+        let target = (used / 0.016_667).clamp(0.0, 1.0);
+        self.frame_cpu = self.frame_cpu.mul_add(0.86, target * 0.14);
     }
 
     fn piano_roll(&mut self, ui: &mut egui::Ui) {
-        let width = ui.available_width().max(720.0);
-        let height = 340.0;
-        self.view.width = width;
+        fl::header_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("PIANO ROLL")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "PAT {}",
+                        self.pattern_id.unwrap_or(self.rack.pattern().unwrap_or(0))
+                    ))
+                    .size(8.0)
+                    .color(fl::ORANGE_LIGHT),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} NOTES   {} SELECTED",
+                        self.editor.notes().len(),
+                        self.selected_count()
+                    ))
+                    .size(8.0)
+                    .color(fl::MUTED),
+                );
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new("SCROLL: WHEEL   NOTE: CLICK   DELETE: RIGHT CLICK")
+                            .size(7.0)
+                            .color(fl::MUTED),
+                    );
+                });
+            });
+        });
+        let keyboard_width = 42.0;
+        let width = ui.available_width().max(320.0);
+        let height = (ui.available_height() - 150.0).clamp(100.0, 340.0);
+        self.view.width = (width - keyboard_width).max(120.0);
         self.view.height = height;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
-        let origin = rect.min;
+        let origin = Pos2::new(rect.left() + keyboard_width, rect.top());
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(22, 24, 30));
+        painter.rect_filled(rect, 2.0, fl::DEEP);
 
         let scroll = ui.input(|input| input.raw_scroll_delta);
         if response.hovered() && scroll != Vec2::ZERO {
@@ -2694,29 +3450,55 @@ impl EditorState {
                 continue;
             }
             let black = rustdaw_sequencer::note::is_black_key(key as u8);
-            let fill = if black {
-                Color32::from_rgb(28, 30, 38)
-            } else {
-                Color32::from_rgb(35, 38, 47)
-            };
             painter.rect_filled(
-                Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(width, row - 1.0)),
+                Rect::from_min_size(
+                    Pos2::new(origin.x, y),
+                    Vec2::new(width - keyboard_width, row - 1.0),
+                ),
                 0.0,
-                fill,
+                if black { fl::ROW } else { fl::PANEL },
             );
             if key % 12 == 0 {
+                painter.rect_filled(
+                    Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(width, 1.0)),
+                    0.0,
+                    fl::BORDER,
+                );
+            }
+            let key_rect = Rect::from_min_size(
+                Pos2::new(rect.left(), y),
+                Vec2::new(keyboard_width - 1.0, row - 1.0),
+            );
+            painter.rect_filled(
+                key_rect,
+                0.0,
+                if black {
+                    Color32::from_rgb(0x18, 0x18, 0x18)
+                } else {
+                    Color32::from_rgb(0xd8, 0xd8, 0xd8)
+                },
+            );
+            painter.rect_stroke(key_rect, 0.0, Stroke::new(1.0_f32, fl::BORDER));
+            if key % 12 == 0 {
                 painter.text(
-                    Pos2::new(origin.x + 4.0, y + 1.0),
+                    Pos2::new(rect.left() + 4.0, y + 1.0),
                     Align2::LEFT_TOP,
                     format!("C{}", key / 12 - 1),
-                    FontId::monospace(9.0),
-                    Color32::from_rgb(150, 155, 170),
+                    FontId::monospace(8.0),
+                    Color32::BLACK,
                 );
             }
         }
+        painter.line_segment(
+            [
+                Pos2::new(rect.left() + keyboard_width, rect.top()),
+                Pos2::new(rect.left() + keyboard_width, rect.bottom()),
+            ],
+            Stroke::new(1.0_f32, fl::BORDER),
+        );
 
         let first_tick = self.view.tick_at(0.0);
-        let last_tick = self.view.tick_at(width);
+        let last_tick = self.view.tick_at(self.view.width);
         let mut tick = first_tick.div_euclid(TICKS_PER_STEP) * TICKS_PER_STEP;
         while tick <= last_tick {
             if tick >= 0 {
@@ -2727,9 +3509,9 @@ impl EditorState {
                     Stroke::new(
                         if strong { 1.0_f32 } else { 0.5_f32 },
                         if strong {
-                            Color32::from_rgb(65, 70, 86)
+                            Color32::from_rgb(0x4a, 0x4a, 0x4a)
                         } else {
-                            Color32::from_rgb(44, 47, 57)
+                            fl::GRID
                         },
                     ),
                 );
@@ -2753,21 +3535,20 @@ impl EditorState {
                 continue;
             }
             let color = if selected.get(index).copied().unwrap_or(false) {
-                Color32::from_rgb(255, 184, 76)
+                fl::ORANGE_LIGHT
             } else {
-                Color32::from_rgb(76, 160, 255)
+                fl::BLUE
             };
             painter.rect_filled(screen, 2.0, color);
-            painter.rect_stroke(
-                screen,
-                2.0,
-                Stroke::new(1.0_f32, Color32::from_rgb(12, 16, 24)),
-            );
+            painter.rect_stroke(screen, 2.0, Stroke::new(1.0_f32, fl::DEEP));
         }
 
         if response.secondary_clicked() {
             if let Some(pointer) = response.interact_pointer_pos() {
                 let local = pointer - origin;
+                if local.x < 0.0 {
+                    return;
+                }
                 if let Some(index) = self.editor.hit_test(&self.view, local.x, local.y) {
                     self.select_note(index);
                     self.commit("Delete note");
@@ -2780,15 +3561,22 @@ impl EditorState {
         }
         if response.drag_started() {
             if let Some(pointer) = response.interact_pointer_pos() {
-                self.begin_drag(pointer, origin);
+                if pointer.x >= origin.x {
+                    self.begin_drag(pointer, origin);
+                }
             }
         }
         if response.drag_stopped() {
             let pointer = ui.input(|input| input.pointer.interact_pos());
-            self.finish_drag(pointer, origin);
+            if pointer.is_some_and(|pointer| pointer.x >= origin.x) {
+                self.finish_drag(pointer, origin);
+            }
         } else if response.clicked() {
             if let Some(pointer) = response.interact_pointer_pos() {
                 let local = pointer - origin;
+                if local.x < 0.0 {
+                    return;
+                }
                 if let Some(index) = self.editor.hit_test(&self.view, local.x, local.y) {
                     self.select_note(index);
                     self.status = format!("Selected note {}", index + 1);
@@ -2802,12 +3590,12 @@ impl EditorState {
 
     fn velocity_lane(&mut self, ui: &mut egui::Ui) {
         self.refresh_velocity();
-        let width = ui.available_width().max(720.0);
+        let width = ui.available_width().max(320.0);
         let height = 64.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(18, 20, 26));
+        painter.rect_filled(rect, 2.0, fl::DEEP);
         let origin = rect.min;
         let values = self.velocity.values().to_vec();
         for (index, note) in self.editor.notes().iter().enumerate() {
@@ -2823,7 +3611,7 @@ impl EditorState {
                     Pos2::new(x + 5.0, rect.bottom() - 1.0),
                 ),
                 1.0,
-                Color32::from_rgb(89, 205, 144),
+                fl::GREEN,
             );
         }
         painter.text(
@@ -2831,7 +3619,7 @@ impl EditorState {
             Align2::LEFT_TOP,
             "Velocity",
             FontId::monospace(9.0),
-            Color32::from_rgb(160, 170, 185),
+            fl::TEXT,
         );
         if response.drag_started() || response.clicked() {
             self.commit("Change velocity");
@@ -2844,12 +3632,12 @@ impl EditorState {
     }
 
     fn cc_lane(&mut self, ui: &mut egui::Ui) {
-        let width = ui.available_width().max(720.0);
+        let width = ui.available_width().max(320.0);
         let height = 72.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(18, 20, 26));
+        painter.rect_filled(rect, 2.0, fl::DEEP);
         let origin = rect.min;
         let mut previous: Option<Pos2> = None;
         for (tick, value) in self.cc.points() {
@@ -2857,12 +3645,9 @@ impl EditorState {
             let y = rect.bottom() - height * f32::from(*value) / 127.0;
             let point = Pos2::new(x, y);
             if let Some(previous) = previous {
-                painter.line_segment(
-                    [previous, point],
-                    Stroke::new(1.0_f32, Color32::from_rgb(232, 128, 90)),
-                );
+                painter.line_segment([previous, point], Stroke::new(1.0_f32, fl::ORANGE));
             }
-            painter.circle_filled(point, 2.5, Color32::from_rgb(255, 170, 120));
+            painter.circle_filled(point, 2.5, fl::ORANGE_LIGHT);
             previous = Some(point);
         }
         painter.text(
@@ -2870,7 +3655,7 @@ impl EditorState {
             Align2::LEFT_TOP,
             format!("CC {}", self.cc.controller()),
             FontId::monospace(9.0),
-            Color32::from_rgb(160, 170, 185),
+            fl::TEXT,
         );
         if response.drag_started() || response.clicked() {
             self.commit("Add CC point");
@@ -2965,90 +3750,173 @@ impl EditorState {
     }
 
     fn channel_rack(&mut self, ui: &mut egui::Ui) {
-        let patterns: Vec<(u32, String)> = self
-            .project
-            .bank()
-            .patterns()
-            .iter()
-            .map(|pattern| (pattern.id, pattern.name.clone()))
-            .collect();
-        let clips: Vec<(u32, Tick)> = self
-            .project
-            .arrangement()
-            .clips()
-            .iter()
-            .map(|clip| (clip.pattern, clip.start))
-            .collect();
-        ui.horizontal(|ui| {
-            ui.label("Pattern");
-            let current = self
-                .rack
-                .pattern()
-                .map_or_else(|| "None".to_string(), |id| format!("Pattern {id}"));
-            egui::ComboBox::from_id_source("rack-pattern-picker")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for (id, name) in &patterns {
-                        if ui
-                            .selectable_label(
-                                self.rack.pattern() == Some(*id),
-                                format!("{id}: {name}"),
-                            )
-                            .clicked()
-                        {
-                            self.load_rack_pattern(*id);
-                        }
-                    }
-                });
-            if ui.button("Write rack to pattern").clicked() {
-                self.write_rack();
-            }
-            if ui.button("Add channel").clicked() {
-                self.commit("Add rack channel");
-                let track = self.rack.len() as u32;
-                match self
-                    .rack
-                    .add_channel(track, format!("Channel {}", track + 1), "sine", 60)
-                {
-                    Ok(_) => self.status = format!("Added channel {}", track + 1),
-                    Err(error) => self.status = error.to_string(),
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Playlist clips:");
-            for (pattern, start) in &clips {
-                if ui.button(format!("Pattern {pattern} @ {start}")).clicked() {
-                    self.load_rack_pattern(*pattern);
-                }
-            }
-        });
-        let rows = self.rack.channels().to_vec();
-        if rows.is_empty() {
-            ui.label("No channel. Burn a pattern or add one.");
-            return;
-        }
-        for (channel, row) in rows.iter().enumerate() {
+        fl::panel_frame().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.set_min_height(ui.available_height());
             ui.horizontal(|ui| {
-                ui.label(format!("{:<12}", row.name));
-                ui.label(format!("{:<6}", row.instrument));
-                for step in 0..self.rack.step_count() {
-                    let on = row.steps.get(step).copied().unwrap_or(false);
-                    let label = if step % 4 == 0 {
-                        if on {
-                            "[x]"
-                        } else {
-                            "[ ]"
+                ui.label(
+                    egui::RichText::new("CHANNEL RACK")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    if fl::mini_button(ui, "x", true).clicked() {
+                        self.show_channel_rack = false;
+                        self.tab = EditorTab::Playlist;
+                    }
+                    if fl::mini_button(ui, "-", false).clicked() {
+                        self.rack_minimized = !self.rack_minimized;
+                    }
+                    ui.label(
+                        egui::RichText::new(format!("PAT {}", self.rack.pattern().unwrap_or(0)))
+                            .size(8.0)
+                            .color(fl::ORANGE_LIGHT),
+                    );
+                });
+            });
+            fl::separator(ui);
+            if self.rack_minimized {
+                ui.label(
+                    egui::RichText::new("Channel rack minimized")
+                        .size(9.0)
+                        .color(fl::MUTED),
+                );
+                return;
+            }
+            let patterns: Vec<(u32, String)> = self
+                .project
+                .bank()
+                .patterns()
+                .iter()
+                .map(|pattern| (pattern.id, pattern.name.clone()))
+                .collect();
+            ui.horizontal(|ui| {
+                let current = self
+                    .rack
+                    .pattern()
+                    .map_or_else(|| "No pattern".to_string(), |id| format!("Pattern {id}"));
+                egui::ComboBox::from_id_source("rack-pattern-picker")
+                    .width(118.0)
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (id, name) in &patterns {
+                            if ui
+                                .selectable_label(
+                                    self.rack.pattern() == Some(*id),
+                                    format!("{id}: {name}"),
+                                )
+                                .clicked()
+                            {
+                                self.load_rack_pattern(*id);
+                            }
                         }
-                    } else if on {
-                        "x"
-                    } else {
-                        "."
-                    };
-                    if ui
-                        .add(egui::Button::new(label).min_size(Vec2::new(24.0, 22.0)))
-                        .clicked()
-                    {
+                    });
+                let mut swing = self.rack_swing;
+                let response = fl::knob(ui, &mut swing, 0.0..=1.0, "SWING", 27.0, 0.0);
+                if response.drag_started() {
+                    self.commit("Rack swing");
+                }
+                if response.changed() {
+                    self.rack_swing = swing;
+                    let _ = self.steps.set_shuffle(swing);
+                }
+                let mut length = self.rack_step_length;
+                let response = fl::knob(ui, &mut length, 8.0..=100.0, "STEP", 27.0, 50.0);
+                if response.changed() {
+                    self.rack_step_length = length;
+                    let gate = length.clamp(1.0, 100.0).round() as u8;
+                    for row in 0..self.steps.rows.len() {
+                        let _ = self.steps.set_gate(row, gate);
+                    }
+                }
+                if fl::chip(ui, "WRITE", false).clicked() {
+                    self.write_rack();
+                }
+            });
+            ui.add_space(2.0);
+            let rows = self.rack.channels().to_vec();
+            if rows.is_empty() {
+                ui.label(
+                    egui::RichText::new("No channel. Add one or burn a pattern.")
+                        .size(9.0)
+                        .color(fl::MUTED),
+                );
+            }
+            for (channel, row) in rows.iter().enumerate() {
+                let color = fl::CLIP_COLORS[channel % fl::CLIP_COLORS.len()];
+                let (row_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 27.0), Sense::hover());
+                let painter = ui.painter();
+                painter.rect_filled(
+                    row_rect,
+                    1.0,
+                    if channel % 2 == 0 { fl::ROW } else { fl::PANEL },
+                );
+                painter.rect_filled(
+                    Rect::from_min_size(row_rect.min, Vec2::new(3.0, row_rect.height())),
+                    0.0,
+                    if row.muted { fl::MUTED } else { color },
+                );
+                let led_center = Pos2::new(row_rect.left() + 12.0, row_rect.center().y);
+                fl::led(painter, led_center, color, !row.muted);
+                let keyboard = Rect::from_min_size(
+                    Pos2::new(row_rect.left() + 66.0, row_rect.center().y - 8.0),
+                    Vec2::new(30.0, 16.0),
+                );
+                fl::piano_icon(painter, keyboard);
+                painter.text(
+                    Pos2::new(row_rect.left() + 22.0, row_rect.top() + 4.0),
+                    Align2::LEFT_TOP,
+                    &row.name,
+                    FontId::proportional(9.5),
+                    if row.muted { fl::MUTED } else { fl::WHITE },
+                );
+                painter.text(
+                    Pos2::new(row_rect.left() + 22.0, row_rect.top() + 15.0),
+                    Align2::LEFT_TOP,
+                    &row.instrument,
+                    FontId::proportional(7.0),
+                    fl::MUTED,
+                );
+                let mut x = row_rect.left() + 102.0;
+                for step in 0..self.rack.step_count() {
+                    let cell = Rect::from_min_size(
+                        Pos2::new(x, row_rect.center().y - 8.0),
+                        Vec2::splat(16.0),
+                    );
+                    let id = ui.id().with(("rack-step", channel, step));
+                    let response = ui.interact(cell, id, Sense::click());
+                    let on = row.steps.get(step).copied().unwrap_or(false);
+                    let current = !self.rack_minimized
+                        && step == self.steps.current % self.rack.step_count().max(1);
+                    let painter = ui.painter();
+                    painter.rect_filled(
+                        cell,
+                        2.0,
+                        if on {
+                            color
+                        } else if response.hovered() {
+                            Color32::from_rgb(0x48, 0x48, 0x48)
+                        } else {
+                            Color32::from_rgb(0x23, 0x23, 0x23)
+                        },
+                    );
+                    painter.rect_stroke(
+                        cell,
+                        2.0,
+                        Stroke::new(1.0_f32, if current { fl::WHITE } else { fl::BORDER }),
+                    );
+                    if step % 4 == 0 {
+                        painter.line_segment(
+                            [
+                                Pos2::new(cell.left() + 2.0, cell.top() + 2.0),
+                                Pos2::new(cell.left() + 2.0, cell.bottom() - 2.0),
+                            ],
+                            Stroke::new(1.0_f32, if on { fl::WHITE } else { fl::GRID }),
+                        );
+                    }
+                    if response.clicked() {
                         self.commit("Toggle rack step");
                         match self.rack.toggle(channel, step) {
                             Ok(value) => {
@@ -3057,18 +3925,56 @@ impl EditorState {
                                     row.name,
                                     step + 1,
                                     if value { "on" } else { "off" }
-                                )
+                                );
                             }
                             Err(error) => self.status = error.to_string(),
                         }
                     }
+                    x += 18.0;
                 }
+                if ui
+                    .interact(
+                        Rect::from_min_size(
+                            Pos2::new(row_rect.right() - 22.0, row_rect.center().y - 7.0),
+                            Vec2::splat(14.0),
+                        ),
+                        ui.id().with(("rack-mute", channel)),
+                        Sense::click(),
+                    )
+                    .on_hover_text("Mute channel")
+                    .clicked()
+                {
+                    self.commit("Mute rack channel");
+                    if let Some(channel) = self.rack.channel_mut(channel) {
+                        channel.muted = !channel.muted;
+                    }
+                }
+            }
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                if fl::chip(ui, "+", false)
+                    .on_hover_text("Add channel")
+                    .clicked()
+                {
+                    self.commit("Add rack channel");
+                    let track = self.rack.len() as u32;
+                    match self
+                        .rack
+                        .add_channel(track, format!("Channel {}", track + 1), "sine", 60)
+                    {
+                        Ok(_) => self.status = format!("Added channel {}", track + 1),
+                        Err(error) => self.status = error.to_string(),
+                    }
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "Click steps to build the pattern. WRITE stores the rack in the pattern.",
+                    )
+                    .size(7.5)
+                    .color(fl::MUTED),
+                );
             });
-        }
-        ui.separator();
-        ui.label(
-            "Each row sends its own instrument channel; burn the grid to hear it in the playlist.",
-        );
+        });
     }
 
     /// Move one audio clip and rebuild the active session schedule.
@@ -3103,182 +4009,456 @@ impl EditorState {
     }
 
     fn playlist_view(&mut self, ui: &mut egui::Ui) {
-        let width = ui.available_width().max(720.0);
-        let tracks = self.project.tracks().len().max(1);
-        let row_height = 56.0;
-        let height = (tracks as f32 * row_height + 24.0).max(220.0);
-        let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
-        let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(20, 23, 29));
-        let label_width = 96.0;
-        let lane_left = rect.left() + label_width;
-        let lane_width = (rect.width() - label_width).max(1.0);
-        let song_ticks = self
-            .project
-            .arrangement()
-            .clips()
-            .iter()
-            .map(|clip| clip.end())
-            .chain(
-                self.project
-                    .audio_clips()
-                    .iter()
-                    .map(|clip| clip.start.saturating_add(clip.length)),
-            )
-            .max()
-            .unwrap_or(4 * rustdaw_sequencer::BAR_TICKS)
-            .max(4 * rustdaw_sequencer::BAR_TICKS);
-        for step in 0..=16 {
-            let x = lane_left + step as f32 / 16.0 * lane_width;
-            painter.line_segment(
-                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(0.5_f32, Color32::from_rgb(44, 48, 58)),
-            );
-        }
-        for (index, track) in self.project.tracks().iter().enumerate() {
-            let top = rect.top() + index as f32 * row_height;
-            let lane = Rect::from_min_max(
-                Pos2::new(rect.left(), top),
-                Pos2::new(rect.right(), top + row_height),
-            );
-            painter.rect_filled(
-                lane,
-                0.0,
-                if index % 2 == 0 {
-                    Color32::from_rgb(24, 27, 34)
-                } else {
-                    Color32::from_rgb(21, 24, 30)
-                },
-            );
-            painter.text(
-                Pos2::new(rect.left() + 6.0, top + 6.0),
-                Align2::LEFT_TOP,
-                &track.name,
-                FontId::monospace(10.0),
-                Color32::from_rgb(190, 198, 212),
-            );
-            painter.line_segment(
-                [
-                    Pos2::new(rect.left(), top + row_height),
-                    Pos2::new(rect.right(), top + row_height),
-                ],
-                Stroke::new(0.5_f32, Color32::from_rgb(40, 44, 54)),
-            );
-        }
-        let clips = self.project.arrangement().clips().to_vec();
-        for clip in &clips {
-            let left = lane_left + (clip.start as f32 / song_ticks as f32) * lane_width;
-            let right = lane_left + (clip.end() as f32 / song_ticks as f32) * lane_width;
-            let top = rect.top() + clip.track as f32 * row_height + 6.0;
-            let bar = Rect::from_min_max(
-                Pos2::new(left, top),
-                Pos2::new(right.max(left + 8.0), top + row_height - 12.0),
-            );
-            let selected = self.rack.pattern() == Some(clip.pattern);
-            painter.rect_filled(
-                bar,
-                3.0,
-                if selected {
-                    Color32::from_rgb(255, 184, 76)
-                } else {
-                    Color32::from_rgb(76, 160, 255)
-                },
-            );
-            painter.text(
-                Pos2::new(left + 4.0, top + 4.0),
-                Align2::LEFT_TOP,
-                format!("Pattern {}", clip.pattern),
-                FontId::monospace(10.0),
-                Color32::from_rgb(12, 16, 24),
-            );
-        }
-        for clip in self.project.audio_clips() {
-            let left = lane_left + (clip.start as f32 / song_ticks as f32) * lane_width;
-            let right = lane_left + (clip.end() as f32 / song_ticks as f32) * lane_width;
-            let top = rect.top() + clip.track as f32 * row_height + 6.0;
-            let bar = Rect::from_min_max(
-                Pos2::new(left, top),
-                Pos2::new(right.max(left + 4.0), top + row_height - 12.0),
-            );
-            painter.rect_filled(bar, 3.0, Color32::from_rgb(70, 150, 210));
-            painter.text(
-                Pos2::new(left + 4.0, top + 4.0),
-                Align2::LEFT_TOP,
-                clip.path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("audio"),
-                FontId::monospace(9.0),
-                Color32::from_rgb(240, 246, 255),
-            );
-        }
-        let position = self.active_position();
-        if position > 0 {
-            let x = lane_left + (position as f32 / song_ticks as f32) * lane_width;
-            painter.line_segment(
-                [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(1.5_f32, Color32::from_rgb(255, 96, 96)),
-            );
-        }
-        if response.drag_started() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                if pointer.x >= lane_left {
-                    let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
-                    let track = ((pointer.y - rect.top()) / row_height).floor().max(0.0) as u32;
-                    let pattern_hit = clips.iter().position(|clip| {
-                        clip.track == track && tick >= clip.start && tick < clip.end()
+        fl::panel_frame()
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(ui.available_height());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("PLAYLIST")
+                            .size(10.0)
+                            .strong()
+                            .color(fl::WHITE),
+                    );
+                    for (tab, label) in [
+                        (EditorTab::PianoRoll, "NOTE"),
+                        (EditorTab::Rack, "CHAN"),
+                        (EditorTab::Playlist, "PAT"),
+                    ] {
+                        if fl::chip(ui, label, self.tab == tab).clicked() {
+                            self.tab = tab;
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                        if fl::mini_button(ui, "+", false).clicked()
+                            && self.playlist_zoom > 1.0
+                        {
+                            self.playlist_zoom = (self.playlist_zoom / 1.5).max(1.0);
+                        }
+                        if fl::mini_button(ui, "-", false).clicked()
+                            && self.playlist_zoom < 8.0
+                        {
+                            self.playlist_zoom = (self.playlist_zoom * 1.5).min(8.0);
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("ZOOM {:.2}x", self.playlist_zoom))
+                                .size(8.0)
+                                .color(fl::MUTED),
+                        );
                     });
-                    let audio_hit = self
+                });
+                fl::separator(ui);
+                let page_height = ui.available_height();
+                egui::ScrollArea::vertical()
+                    .id_source("fl-playlist-vertical")
+                    .max_height(page_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                let tracks = self.project.tracks().len().max(1);
+                let available = ui.available_size();
+                let label_width = 86.0;
+                let ruler_height = 20.0;
+                let scroll_height = 8.0;
+                let row_height = 30.0;
+                let canvas_height =
+                    (tracks as f32 * row_height + ruler_height + scroll_height)
+                        .max(page_height - 2.0);
+                let width = available.x.max(280.0);
+                let (rect, response) = ui.allocate_exact_size(
+                    Vec2::new(width, canvas_height),
+                    Sense::click_and_drag(),
+                );
+                let painter = ui.painter().with_clip_rect(rect);
+                painter.rect_filled(rect, 2.0, fl::DEEP);
+                let lane_left = rect.left() + label_width;
+                let lane_width = (rect.width() - label_width).max(1.0);
+                let song_ticks = self
+                    .project
+                    .arrangement()
+                    .clips()
+                    .iter()
+                    .map(|clip| clip.end())
+                    .chain(
+                        self.project
+                            .audio_clips()
+                            .iter()
+                            .map(|clip| clip.start.saturating_add(clip.length)),
+                    )
+                    .max()
+                    .unwrap_or(16 * rustdaw_sequencer::BAR_TICKS)
+                    .max(16 * rustdaw_sequencer::BAR_TICKS);
+                let visible_ticks = (song_ticks as f32 / self.playlist_zoom).max(1.0);
+                let max_scroll = (song_ticks as f32 - visible_ticks).max(0.0);
+                self.playlist_scroll = self.playlist_scroll.clamp(0, max_scroll as Tick);
+                let first_tick = self.playlist_scroll as f32;
+                let bar_ticks = rustdaw_sequencer::BAR_TICKS as f32;
+                let lines_at = rect.top() + ruler_height;
+                painter.rect_filled(
+                    Rect::from_min_size(rect.min, Vec2::new(rect.width(), ruler_height)),
+                    0.0,
+                    fl::HEADER,
+                );
+                painter.text(
+                    Pos2::new(rect.left() + 6.0, rect.top() + 5.0),
+                    Align2::LEFT_TOP,
+                    "BAR",
+                    FontId::proportional(7.5),
+                    fl::MUTED,
+                );
+                let bar_pixels = lane_width * bar_ticks / visible_ticks;
+                let bar_stride = if bar_pixels < 28.0 {
+                    (28.0 / bar_pixels.max(1.0)).ceil() as usize
+                } else {
+                    1
+                };
+                let first_bar = (first_tick / bar_ticks).floor().max(0.0) as usize;
+                let last_bar = ((first_tick + visible_ticks) / bar_ticks).ceil() as usize + 1;
+                for bar in first_bar..last_bar {
+                    let x = lane_left + (bar as f32 * bar_ticks - first_tick) / visible_ticks * lane_width;
+                    if x < lane_left - 1.0 || x > rect.right() {
+                        continue;
+                    }
+                    let strong = (bar + 1) % bar_stride == 0;
+                    painter.line_segment(
+                        [Pos2::new(x, lines_at), Pos2::new(x, rect.bottom() - scroll_height)],
+                        Stroke::new(
+                            if strong { 1.0_f32 } else { 0.5_f32 },
+                            if strong { fl::GRID } else { Color32::from_rgb(0x2b, 0x2b, 0x2b) },
+                        ),
+                    );
+                    if strong && x + 8.0 < rect.right() {
+                        painter.text(
+                            Pos2::new(x + 4.0, rect.top() + 4.0),
+                            Align2::LEFT_TOP,
+                            format!("{}", bar + 1),
+                            FontId::monospace(8.0),
+                            fl::TEXT,
+                        );
+                    }
+                }
+                for (index, track) in self.project.tracks().iter().enumerate() {
+                    let top = lines_at + index as f32 * row_height;
+                    let lane = Rect::from_min_max(
+                        Pos2::new(rect.left(), top),
+                        Pos2::new(rect.right(), top + row_height),
+                    );
+                    painter.rect_filled(
+                        lane,
+                        0.0,
+                        if index % 2 == 0 { fl::ROW } else { fl::PANEL },
+                    );
+                    painter.rect_filled(
+                        Rect::from_min_size(lane.min, Vec2::new(3.0, lane.height())),
+                        0.0,
+                        if self.selected_track == index {
+                            fl::ORANGE
+                        } else {
+                            fl::CLIP_COLORS[index % fl::CLIP_COLORS.len()]
+                        },
+                    );
+                    painter.text(
+                        Pos2::new(rect.left() + 8.0, top + 4.0),
+                        Align2::LEFT_TOP,
+                        format!("TRACK {}", index + 1),
+                        FontId::proportional(7.5),
+                        fl::MUTED,
+                    );
+                    painter.text(
+                        Pos2::new(rect.left() + 8.0, top + 14.0),
+                        Align2::LEFT_TOP,
+                        &track.name,
+                        FontId::proportional(9.0),
+                        if self.selected_track == index { fl::WHITE } else { fl::TEXT },
+                    );
+                    painter.line_segment(
+                        [
+                            Pos2::new(rect.left(), top + row_height),
+                            Pos2::new(rect.right(), top + row_height),
+                        ],
+                        Stroke::new(1.0_f32, fl::BORDER),
+                    );
+                }
+                let clips = self.project.arrangement().clips().to_vec();
+                for clip in &clips {
+                    let left =
+                        lane_left + (clip.start as f32 - first_tick) / visible_ticks * lane_width;
+                    let right =
+                        lane_left + (clip.end() as f32 - first_tick) / visible_ticks * lane_width;
+                    if right < lane_left || left > rect.right() {
+                        continue;
+                    }
+                    let top = lines_at + clip.track as f32 * row_height + 3.0;
+                    let bar = Rect::from_min_max(
+                        Pos2::new(left, top),
+                        Pos2::new(
+                            right.max(left + 6.0),
+                            (top + row_height - 5.0).min(rect.bottom() - scroll_height),
+                        ),
+                    );
+                    let color = fl::CLIP_COLORS[clip.pattern as usize % fl::CLIP_COLORS.len()];
+                    painter.rect_filled(bar, 2.0, color);
+                    painter.rect_stroke(
+                        bar,
+                        2.0,
+                        Stroke::new(
+                            if self.rack.pattern() == Some(clip.pattern) {
+                                 1.5_f32
+                            } else {
+                                 1.0_f32
+                            },
+                            if self.rack.pattern() == Some(clip.pattern) {
+                                fl::ORANGE_LIGHT
+                            } else {
+                                fl::BORDER
+                            },
+                        ),
+                    );
+                    painter.rect_filled(
+                        Rect::from_min_size(bar.min, Vec2::new(bar.width(), 11.0)),
+                        2.0,
+                        color.gamma_multiply(0.72),
+                    );
+                    let name = self
                         .project
-                        .audio_clips()
-                        .iter()
-                        .find(|clip| clip.track == track && tick >= clip.start && tick < clip.end())
-                        .map(|clip| clip.id);
-                    self.playlist_drag = pattern_hit
-                        .map(PlaylistDrag::Pattern)
-                        .or_else(|| audio_hit.map(PlaylistDrag::Audio));
-                }
-            }
-        }
-        if response.drag_stopped() {
-            let pointer = response
-                .interact_pointer_pos()
-                .or_else(|| ui.input(|input| input.pointer.interact_pos()));
-            if let (Some(drag), Some(pointer)) = (self.playlist_drag.take(), pointer) {
-                if pointer.x >= lane_left {
-                    let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
-                    let track = ((pointer.y - rect.top()) / row_height)
-                        .floor()
-                        .clamp(0.0, tracks.saturating_sub(1) as f32)
-                        as u32;
-                    let snapped = (tick / rustdaw_playlist::PPQ).max(0) * rustdaw_playlist::PPQ;
-                    match drag {
-                        PlaylistDrag::Pattern(index) => {
-                            self.move_playlist_clip(index, track, snapped);
-                        }
-                        PlaylistDrag::Audio(id) => {
-                            self.move_playlist_audio_clip(id, track, snapped);
+                        .bank()
+                        .get(clip.pattern)
+                        .map_or("Pattern", |pattern| pattern.name.as_str());
+                    painter.text(
+                        Pos2::new(bar.left() + 3.0, bar.top() + 1.0),
+                        Align2::LEFT_TOP,
+                        name,
+                        FontId::proportional(7.5),
+                        fl::WHITE,
+                    );
+                    if let Some(pattern) = self.project.bank().get(clip.pattern) {
+                        let length = clip.length.max(1) as f32;
+                        let preview = Rect::from_min_max(
+                            Pos2::new(bar.left() + 1.0, bar.top() + 12.0),
+                            Pos2::new(bar.right() - 1.0, bar.bottom() - 1.0),
+                        );
+                        for note in pattern.notes.iter() {
+                            let relative = note.start - clip.offset;
+                            if relative < 0 || relative >= clip.length {
+                                continue;
+                            }
+                            let x = preview.left() + relative as f32 / length * preview.width();
+                            let key = (note.key.max(24) as f32 - 24.0) / 72.0;
+                            let y = preview.bottom() - key.clamp(0.0, 1.0) * preview.height();
+                            painter.line_segment(
+                                [
+                                    Pos2::new(x, y),
+                                    Pos2::new((x + 3.0).min(preview.right()), y),
+                                ],
+                                Stroke::new(1.0_f32, fl::WHITE.gamma_multiply(0.7)),
+                            );
                         }
                     }
                 }
-            }
-        } else if response.clicked() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                if pointer.x >= lane_left {
-                    let tick = (((pointer.x - lane_left) / lane_width) * song_ticks as f32) as Tick;
-                    let track = ((pointer.y - rect.top()) / row_height).floor().max(0.0) as u32;
-                    if let Some(clip) = clips
-                        .iter()
-                        .find(|clip| clip.track == track && tick >= clip.start && tick < clip.end())
-                    {
-                        self.load_rack_pattern(clip.pattern);
-                        self.tab = EditorTab::Rack;
+                for clip in self.project.audio_clips() {
+                    let left =
+                        lane_left + (clip.start as f32 - first_tick) / visible_ticks * lane_width;
+                    let right =
+                        lane_left + (clip.end() as f32 - first_tick) / visible_ticks * lane_width;
+                    if right < lane_left || left > rect.right() {
+                        continue;
+                    }
+                    let top = lines_at + clip.track as f32 * row_height + 3.0;
+                    let bar = Rect::from_min_max(
+                        Pos2::new(left, top),
+                        Pos2::new(
+                            right.max(left + 4.0),
+                            (top + row_height - 5.0).min(rect.bottom() - scroll_height),
+                        ),
+                    );
+                    painter.rect_filled(bar, 2.0, Color32::from_rgb(0x2d, 0x55, 0x68));
+                    painter.rect_stroke(bar, 2.0, Stroke::new(1.0_f32, fl::BORDER));
+                    painter.rect_filled(
+                        Rect::from_min_size(bar.min, Vec2::new(bar.width(), 11.0)),
+                        2.0,
+                        Color32::from_rgb(0x22, 0x43, 0x52),
+                    );
+                    painter.text(
+                        Pos2::new(bar.left() + 3.0, bar.top() + 1.0),
+                        Align2::LEFT_TOP,
+                        clip.path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("audio"),
+                        FontId::proportional(7.5),
+                        fl::WHITE,
+                    );
+                    let preview = Rect::from_min_max(
+                        Pos2::new(bar.left() + 2.0, bar.top() + 13.0),
+                        Pos2::new(bar.right() - 2.0, bar.bottom() - 1.0),
+                    );
+                    let middle = preview.center().y;
+                    let columns = (preview.width() / 3.0).clamp(4.0, 64.0) as usize;
+                    for column in 0..columns {
+                        let frame = clip.offset_frames
+                            + column * clip.source.frames().saturating_sub(clip.offset_frames).max(1)
+                                / columns;
+                        let sample = clip.source.channel_sample(0, 2, frame).abs();
+                        let x = preview.left() + preview.width() * column as f32 / columns as f32;
+                        let height = (sample * preview.height() * 0.45).max(0.5);
+                        painter.line_segment(
+                            [Pos2::new(x, middle - height), Pos2::new(x, middle + height)],
+                            Stroke::new(1.0_f32, Color32::from_rgb(0x8a, 0xc6, 0xd8)),
+                        );
                     }
                 }
-            }
-        }
-        ui.label("Drag a pattern clip to move it. Click a clip to edit its pattern.");
+                let position = self.active_position();
+                if position >= self.playlist_scroll
+                    && position < self.playlist_scroll + visible_ticks as Tick
+                {
+                    let x = lane_left
+                        + (position as f32 - first_tick) / visible_ticks * lane_width;
+                    painter.line_segment(
+                        [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+                        Stroke::new(1.5_f32, fl::ORANGE_LIGHT),
+                    );
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(x - 4.0, rect.top()),
+                            Pos2::new(x + 4.0, rect.top()),
+                            Pos2::new(x, rect.top() + 6.0),
+                        ],
+                        fl::ORANGE,
+                        Stroke::NONE,
+                    ));
+                }
+                let scroll_rect = Rect::from_min_max(
+                    Pos2::new(lane_left, rect.bottom() - scroll_height + 1.0),
+                    Pos2::new(rect.right(), rect.bottom() - 1.0),
+                );
+                painter.rect_filled(scroll_rect, 1.0, fl::DEEP);
+                if self.playlist_zoom > 1.0 {
+                    let thumb_width = (scroll_rect.width() / self.playlist_zoom).max(24.0);
+                    let travel = (scroll_rect.width() - thumb_width).max(1.0);
+                    let thumb_x = scroll_rect.left()
+                        + if max_scroll > 0.0 {
+                            self.playlist_scroll as f32 / max_scroll * travel
+                        } else {
+                            0.0
+                        };
+                    let thumb = Rect::from_min_size(
+                        Pos2::new(thumb_x, scroll_rect.top()),
+                        Vec2::new(thumb_width, scroll_rect.height()),
+                    );
+                    painter.rect_filled(thumb, 1.0, fl::MUTED);
+                }
+                let scroll_response = ui.interact(
+                    scroll_rect,
+                    ui.id().with("playlist-scrollbar"),
+                    Sense::click_and_drag(),
+                );
+                let scrolled = ui.input(|input| input.raw_scroll_delta);
+                if response.hovered() && scrolled != Vec2::ZERO && self.playlist_zoom > 1.0 {
+                    self.playlist_scroll = (self.playlist_scroll
+                        - (scrolled.x + scrolled.y) as Tick * 2)
+                        .clamp(0, max_scroll as Tick);
+                }
+                if scroll_response.dragged() {
+                    let delta = ui.input(|input| input.pointer.delta().x);
+                    self.playlist_scroll = (self.playlist_scroll
+                        + (delta / lane_width * visible_ticks) as Tick)
+                        .clamp(0, max_scroll as Tick);
+                }
+                let pointer_tick = |local_x: f32| -> Tick {
+                    ((local_x / lane_width) * visible_ticks) as Tick + self.playlist_scroll
+                };
+                if response.drag_started() {
+                    if let Some(pointer) = response.interact_pointer_pos() {
+                        if pointer.x >= lane_left {
+                            let tick = pointer_tick(pointer.x - lane_left);
+                            let track = ((pointer.y - lines_at) / row_height)
+                                .floor()
+                                .clamp(0.0, tracks.saturating_sub(1) as f32)
+                                as u32;
+                            let pattern_hit = clips.iter().position(|clip| {
+                                clip.track == track && tick >= clip.start && tick < clip.end()
+                            });
+                            let audio_hit = self
+                                .project
+                                .audio_clips()
+                                .iter()
+                                .find(|clip| {
+                                    clip.track == track && tick >= clip.start && tick < clip.end()
+                                })
+                                .map(|clip| clip.id);
+                            self.playlist_drag = pattern_hit
+                                .map(PlaylistDrag::Pattern)
+                                .or_else(|| audio_hit.map(PlaylistDrag::Audio));
+                        }
+                    }
+                }
+                if response.drag_stopped() {
+                    let pointer = response
+                        .interact_pointer_pos()
+                        .or_else(|| ui.input(|input| input.pointer.interact_pos()));
+                    if let (Some(drag), Some(pointer)) = (self.playlist_drag.take(), pointer) {
+                        if pointer.x >= lane_left {
+                            let tick = pointer_tick(pointer.x - lane_left);
+                            let track = ((pointer.y - lines_at) / row_height)
+                                .floor()
+                                .clamp(0.0, tracks.saturating_sub(1) as f32)
+                                as u32;
+                            let grid = self.snap.ticks().max(1);
+                            let snapped = if self.snap == SnapGrid::Off {
+                                tick.max(0)
+                            } else {
+                                tick.max(0) / grid * grid
+                            };
+                            match drag {
+                                PlaylistDrag::Pattern(index) => {
+                                    self.move_playlist_clip(index, track, snapped);
+                                }
+                                PlaylistDrag::Audio(id) => {
+                                    self.move_playlist_audio_clip(id, track, snapped);
+                                }
+                            }
+                        }
+                    }
+                } else if response.clicked() {
+                    if let Some(pointer) = response.interact_pointer_pos() {
+                        let track = ((pointer.y - lines_at) / row_height)
+                            .floor()
+                            .clamp(0.0, tracks.saturating_sub(1) as f32)
+                            as u32;
+                        if pointer.x < lane_left {
+                            self.selected_track = track as usize;
+                        } else {
+                            let tick = pointer_tick(pointer.x - lane_left);
+                            if let Some(clip) = clips
+                                .iter()
+                                .find(|clip| {
+                                    clip.track == track && tick >= clip.start && tick < clip.end()
+                                })
+                            {
+                                self.load_rack_pattern(clip.pattern);
+                                self.status = format!(
+                                    "Editing pattern {} from the playlist",
+                                    clip.pattern
+                                );
+                                if response.double_clicked() {
+                                    self.tab = EditorTab::Rack;
+                                    self.show_channel_rack = true;
+                                    self.rack_minimized = false;
+                                }
+                            }
+                        }
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            "Drag clips to move. Click a clip to edit its pattern. Wheel scrolls when zoomed.",
+                        )
+                        .size(7.5)
+                        .color(fl::MUTED),
+                    );
+                });
+                    });
+            });
     }
 
     fn audition(&mut self, index: usize) {
@@ -3325,10 +4505,31 @@ impl EditorState {
     }
 
     fn sample_browser(&mut self, ui: &mut egui::Ui) {
+        fl::header_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("SAMPLE BROWSER")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.label(
+                    egui::RichText::new(self.browser.folder().map_or_else(
+                        || "NO FOLDER".to_string(),
+                        |path| path.display().to_string(),
+                    ))
+                    .size(7.5)
+                    .color(fl::MUTED),
+                );
+            });
+        });
         ui.horizontal(|ui| {
             ui.label("Folder");
-            ui.add(egui::TextEdit::singleline(&mut self.folder_input).desired_width(420.0));
-            if ui.button("Scan").clicked() {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.folder_input)
+                    .desired_width((ui.available_width() - 260.0).max(160.0)),
+            );
+            if fl::chip(ui, "SCAN", false).clicked() {
                 match SampleBrowser::new(&self.folder_input) {
                     Ok(browser) => {
                         let count = browser.entries().len();
@@ -3339,32 +4540,24 @@ impl EditorState {
                     Err(error) => self.browser_status = error.to_string(),
                 }
             }
-            if ui
-                .add_enabled(self.selected_sample.is_some(), egui::Button::new("Preview"))
-                .clicked()
-            {
+            if fl::chip(ui, "PREVIEW", self.selected_sample.is_some()).clicked() {
                 if let Some(index) = self.selected_sample {
+                    self.refresh_browser_waveform(index);
                     self.audition(index);
                 }
             }
-            if ui
-                .add_enabled(self.preview_output.is_some(), egui::Button::new("Stop"))
-                .clicked()
-            {
+            if fl::chip(ui, "STOP", false).clicked() {
                 self.stop_preview();
             }
         });
-        ui.horizontal(|ui| {
-            ui.label(self.browser.folder().map_or_else(
-                || "No folder".to_string(),
-                |path| path.display().to_string(),
-            ));
-            ui.separator();
-            ui.label(&self.browser_status);
-        });
+        ui.label(
+            egui::RichText::new(&self.browser_status)
+                .size(8.0)
+                .color(fl::MUTED),
+        );
         let entries = self.browser.entries().to_vec();
         egui::ScrollArea::vertical()
-            .max_height(180.0)
+            .max_height(120.0)
             .show(ui, |ui| {
                 if entries.is_empty() {
                     ui.label("No WAV, FLAC or MP3 files in this folder.");
@@ -3378,6 +4571,7 @@ impl EditorState {
                     );
                     if response.clicked() {
                         self.selected_sample = Some(index);
+                        self.refresh_browser_waveform(index);
                         self.audition(index);
                     }
                     if response.drag_started() {
@@ -3390,17 +4584,17 @@ impl EditorState {
 
         ui.separator();
         ui.label("Timeline - drop a sample here to create an audio clip");
-        let width = ui.available_width().max(720.0);
+        let width = ui.available_width().max(320.0);
         let height = 96.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(20, 23, 29));
+        painter.rect_filled(rect, 2.0, fl::DEEP);
         let song_ticks = 4 * rustdaw_playlist::BAR_TICKS;
         for step in 0..=16 {
             let x = rect.left() + step as f32 / 16.0 * rect.width();
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(0.5_f32, Color32::from_rgb(44, 48, 58)),
+                Stroke::new(0.5_f32, fl::GRID),
             );
         }
         for clip in self.project.audio_clips() {
@@ -3410,7 +4604,7 @@ impl EditorState {
                 Pos2::new(left, rect.top() + 28.0),
                 Pos2::new(right.max(left + 4.0), rect.bottom() - 12.0),
             );
-            painter.rect_filled(bar, 3.0, Color32::from_rgb(70, 150, 210));
+            painter.rect_filled(bar, 3.0, fl::BLUE);
             painter.text(
                 Pos2::new(left + 4.0, rect.top() + 32.0),
                 Align2::LEFT_TOP,
@@ -3419,7 +4613,7 @@ impl EditorState {
                     .and_then(|value| value.to_str())
                     .unwrap_or("audio"),
                 FontId::monospace(9.0),
-                Color32::from_rgb(240, 246, 255),
+                fl::WHITE,
             );
         }
         if self.sample_drag.is_some() {
@@ -3428,7 +4622,7 @@ impl EditorState {
                 Align2::LEFT_TOP,
                 "Release to place the sample",
                 FontId::monospace(10.0),
-                Color32::from_rgb(255, 184, 76),
+                fl::ORANGE_LIGHT,
             );
         }
         let released = ui.input(|input| input.pointer.any_released());
@@ -3460,63 +4654,80 @@ impl EditorState {
         let clip = self.automation.clip();
         let length = clip.length.max(1);
         let target = clip.target.label.clone();
-        ui.horizontal(|ui| {
-            ui.label(format!("Automation: {target}"));
-            ui.separator();
-            ui.label(format!("{} point(s)", self.automation.points().len()));
-            ui.separator();
-            ui.label(format!("snap {} ticks", self.automation.grid()));
-            if ui.button("Add point").clicked() {
-                let before = self.snapshot();
-                let tick = self.automation.snap_tick(length / 2);
-                let value = self.automation.value_at_local(tick).clamp(0.0, 1.0);
-                match self.automation.add_point(tick, value) {
-                    Ok(index) => {
-                        self.history.commit("Add automation point", before);
-                        self.status = format!("Added automation point {}", index + 1);
-                        automation_changed = true;
+        fl::header_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("AUTOMATION")
+                        .size(10.0)
+                        .strong()
+                        .color(fl::WHITE),
+                );
+                ui.label(
+                    egui::RichText::new(&target)
+                        .size(8.0)
+                        .color(fl::ORANGE_LIGHT),
+                );
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} POINTS   GRID {}",
+                        self.automation.points().len(),
+                        self.automation.grid()
+                    ))
+                    .size(7.5)
+                    .color(fl::MUTED),
+                );
+                if fl::chip(ui, "ADD", false).clicked() {
+                    let before = self.snapshot();
+                    let tick = self.automation.snap_tick(length / 2);
+                    let value = self.automation.value_at_local(tick).clamp(0.0, 1.0);
+                    match self.automation.add_point(tick, value) {
+                        Ok(index) => {
+                            self.history.commit("Add automation point", before);
+                            self.status = format!("Added automation point {}", index + 1);
+                            automation_changed = true;
+                        }
+                        Err(error) => self.status = error.to_string(),
                     }
-                    Err(error) => self.status = error.to_string(),
                 }
-            }
-            if ui
-                .add_enabled(
-                    self.automation.selected().is_some(),
-                    egui::Button::new("Delete point"),
-                )
-                .clicked()
-            {
-                let before = self.snapshot();
-                match self.automation.delete_selected() {
-                    Ok(point) => {
-                        self.history.commit("Delete automation point", before);
-                        self.status = format!("Deleted point at tick {}", point.tick);
-                        automation_changed = true;
+                if self.automation.selected().is_some() && fl::chip(ui, "DELETE", true).clicked() {
+                    let before = self.snapshot();
+                    match self.automation.delete_selected() {
+                        Ok(point) => {
+                            self.history.commit("Delete automation point", before);
+                            self.status = format!("Deleted point at tick {}", point.tick);
+                            automation_changed = true;
+                        }
+                        Err(error) => self.status = error.to_string(),
                     }
-                    Err(error) => self.status = error.to_string(),
                 }
-            }
+            });
         });
-        ui.label("Left-click to add or drag a point. Right-click a point to delete it.");
-        let width = ui.available_width().max(720.0);
+        ui.label(
+            egui::RichText::new(
+                "Left-click to add or drag a point. Right-click a point to delete it.",
+            )
+            .size(8.0)
+            .color(fl::MUTED),
+        );
+        let width = ui.available_width().max(320.0);
         let height = 260.0;
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(20, 23, 29));
+        painter.rect_filled(rect, 2.0, fl::DEEP);
         for step in 0..=(length / self.automation.grid().max(1)) {
             let tick = step * self.automation.grid().max(1);
             let x = rect.left() + (tick as f32 / length as f32) * rect.width();
             painter.line_segment(
                 [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                Stroke::new(0.5_f32, Color32::from_rgb(43, 47, 58)),
+                Stroke::new(0.5_f32, fl::GRID),
             );
         }
         for line in 0..=4 {
             let y = rect.top() + line as f32 / 4.0 * rect.height();
             painter.line_segment(
                 [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-                Stroke::new(0.5_f32, Color32::from_rgb(40, 44, 54)),
+                Stroke::new(0.5_f32, fl::BORDER),
             );
         }
         let mut previous: Option<Pos2> = None;
@@ -3526,12 +4737,9 @@ impl EditorState {
             let y = rect.bottom() - (point.value.clamp(0.0, 1.0) as f32) * rect.height();
             let at = Pos2::new(x, y);
             if let Some(previous) = previous {
-                painter.line_segment(
-                    [previous, at],
-                    Stroke::new(2.0_f32, Color32::from_rgb(93, 200, 255)),
-                );
+                painter.line_segment([previous, at], Stroke::new(2.0_f32, fl::BLUE));
             }
-            painter.circle_filled(at, 5.0, Color32::from_rgb(255, 184, 76));
+            painter.circle_filled(at, 5.0, fl::ORANGE_LIGHT);
             previous = Some(at);
         }
         if response.drag_started() {
@@ -3605,84 +4813,108 @@ impl EditorState {
     }
 
     fn step_grid(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::Slider::new(&mut self.steps.shuffle, 0.0..=1.0)
-                    .text("Shuffle")
-                    .fixed_decimals(2),
-            );
-            if ui.button("Next step").clicked() {
-                self.steps.advance();
-            }
-            if ui.button("Burn to pattern").clicked() {
-                self.commit("Burn pattern");
-                match self.steps.burn_to_pattern(&mut self.bank, "steps") {
-                    Ok(id) => {
-                        let notes = self.bank.get(id).map_or(0, |pattern| pattern.notes.len());
-                        self.status = format!("Burned step grid to pattern {id} ({notes} notes)");
+        fl::panel_frame()
+            .inner_margin(egui::Margin::same(6.0))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("STEP SEQUENCER")
+                            .size(10.0)
+                            .strong()
+                            .color(fl::WHITE),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("{} STEPS", self.steps.steps))
+                            .size(7.5)
+                            .color(fl::MUTED),
+                    );
+                    let mut shuffle = self.steps.shuffle;
+                    let response = fl::knob(ui, &mut shuffle, 0.0..=1.0, "SHUFFLE", 28.0, 0.0);
+                    if response.drag_started() {
+                        self.commit("Step shuffle");
                     }
-                    Err(error) => self.status = error.to_string(),
-                }
-            }
-        });
-        let cell = Vec2::new(30.0, 26.0);
-        let label_width = 54.0;
-        let rows = self.steps.rows.len();
-        let size = Vec2::new(
-            label_width + self.steps.steps as f32 * cell.x,
-            rows as f32 * cell.y + 8.0,
-        );
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 2.0, Color32::from_rgb(18, 20, 26));
-        for (row, data) in self.steps.rows.iter().enumerate() {
-            let y = rect.top() + row as f32 * cell.y;
-            painter.text(
-                Pos2::new(rect.left() + 4.0, y + 4.0),
-                Align2::LEFT_TOP,
-                format!("{}", data.key),
-                FontId::monospace(10.0),
-                Color32::from_rgb(180, 185, 200),
-            );
-            for (step, value) in data.steps.iter().enumerate() {
-                let x = rect.left() + label_width + step as f32 * cell.x;
-                let cell_rect =
-                    Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell.x - 2.0, cell.y - 2.0));
-                let fill = if step == self.steps.current {
-                    Color32::from_rgb(92, 70, 30)
-                } else if value.on {
-                    Color32::from_rgb(255, 184, 76)
-                } else if step % 4 == 0 {
-                    Color32::from_rgb(48, 52, 64)
-                } else {
-                    Color32::from_rgb(34, 37, 46)
-                };
-                painter.rect_filled(cell_rect, 2.0, fill);
-            }
-        }
-        if response.clicked() {
-            if let Some(pointer) = response.interact_pointer_pos() {
-                let local = pointer - rect.min;
-                if local.x >= label_width {
-                    let step = ((local.x - label_width) / cell.x).floor() as usize;
-                    let row = (local.y / cell.y).floor() as usize;
-                    if row < rows && step < self.steps.steps {
-                        self.commit("Toggle step");
-                        match self.steps.toggle(row, step) {
-                            Ok(on) => {
-                                self.status = format!(
-                                    "Step {} row {} is {}",
-                                    step + 1,
-                                    row + 1,
-                                    if on { "on" } else { "off" }
-                                );
+                    if response.changed() {
+                        self.steps.shuffle = shuffle;
+                    }
+                    if fl::chip(ui, "NEXT", false).clicked() {
+                        self.steps.advance();
+                    }
+                    if fl::chip(ui, "BURN", false).clicked() {
+                        self.commit("Burn pattern");
+                        match self.steps.burn_to_pattern(&mut self.bank, "steps") {
+                            Ok(id) => {
+                                let notes =
+                                    self.bank.get(id).map_or(0, |pattern| pattern.notes.len());
+                                self.status =
+                                    format!("Burned step grid to pattern {id} ({notes} notes)");
                             }
                             Err(error) => self.status = error.to_string(),
                         }
                     }
-                }
-            }
-        }
+                });
+                fl::separator(ui);
+                let rows = self.steps.rows.clone();
+                let current = self.steps.current;
+                egui::ScrollArea::both()
+                    .id_source("fl-step-grid")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (row_index, row) in rows.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                let (label, _) =
+                                    ui.allocate_exact_size(Vec2::new(54.0, 18.0), Sense::hover());
+                                let painter = ui.painter();
+                                painter.text(
+                                    Pos2::new(label.left() + 2.0, label.center().y),
+                                    Align2::LEFT_CENTER,
+                                    format!("KEY {}", row.key),
+                                    FontId::monospace(8.0),
+                                    fl::TEXT,
+                                );
+                                for (step, value) in row.steps.iter().enumerate() {
+                                    let response = fl::step_button(
+                                        ui,
+                                        value.on,
+                                        step == current,
+                                        fl::ORANGE,
+                                        16.0,
+                                    );
+                                    if response
+                                        .on_hover_text(format!(
+                                            "Step {} velocity {}",
+                                            step + 1,
+                                            value.velocity
+                                        ))
+                                        .clicked()
+                                    {
+                                        self.commit("Toggle step");
+                                        match self.steps.toggle(row_index, step) {
+                                            Ok(on) => {
+                                                self.status = format!(
+                                                    "Step {} row {} is {}",
+                                                    step + 1,
+                                                    row_index + 1,
+                                                    if on { "on" } else { "off" }
+                                                );
+                                            }
+                                            Err(error) => self.status = error.to_string(),
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        if rows.is_empty() {
+                            ui.label(
+                                egui::RichText::new(
+                                    "No step rows. Load a pattern in the channel rack.",
+                                )
+                                .size(9.0)
+                                .color(fl::MUTED),
+                            );
+                        }
+                    });
+            });
     }
 }
 
@@ -3711,8 +4943,8 @@ impl eframe::App for RustDawApp {
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([760.0, 540.0]),
+            .with_inner_size([1360.0, 820.0])
+            .with_min_inner_size([1120.0, 760.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -3802,6 +5034,19 @@ mod tests {
             }
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn the_fl_skin_opens_on_the_song_view_with_snap() {
+        let state = EditorState::demo();
+        assert_eq!(state.tab, EditorTab::Playlist);
+        assert!(!state.show_inspector);
+        assert!(state.show_channel_rack);
+        assert_eq!(state.browser_tab, BrowserTab::All);
+        assert_eq!(state.snap, SnapGrid::Sixteenth);
+        assert_eq!(state.time_position(), "1:1:000");
+        assert!(state.memory_mb() >= 64.0);
+        assert!(state.playlist_zoom >= 1.0);
     }
 
     #[test]
@@ -4302,7 +5547,7 @@ mod tests {
             let _ = ctx.run(egui::RawInput::default(), |ctx| state.show(ctx));
         }
         assert!(state.show_browser);
-        assert!(state.show_inspector);
+        assert!(!state.show_inspector);
         assert!(state.show_status);
         assert_eq!(state.selected_track, 0);
     }
@@ -4353,19 +5598,14 @@ mod tests {
     }
 
     #[test]
-    fn the_theme_accent_reaches_the_egui_visuals() {
-        let mut state = EditorState::demo();
-        state.settings.accent = [12, 34, 56];
+    fn the_fixed_theme_uses_fl_orange() {
+        let state = EditorState::demo();
         let ctx = egui::Context::default();
         state.apply_theme(&ctx);
-        assert_eq!(
-            ctx.style().visuals.selection.bg_fill,
-            Color32::from_rgb(12, 34, 56)
-        );
-        assert_eq!(
-            ctx.style().visuals.hyperlink_color,
-            Color32::from_rgb(12, 34, 56)
-        );
+        assert_eq!(ctx.style().visuals.panel_fill, fl::BG);
+        assert_eq!(ctx.style().visuals.selection.bg_fill, fl::ORANGE_DARK);
+        assert_eq!(ctx.style().visuals.hyperlink_color, fl::ORANGE_LIGHT);
+        assert_eq!(ctx.style().visuals.override_text_color, Some(fl::TEXT));
     }
 
     #[test]
