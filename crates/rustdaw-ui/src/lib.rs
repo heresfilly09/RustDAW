@@ -2719,6 +2719,72 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_plays_a_full_chain_to_the_device_block() {
+        let surge = std::path::PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !surge.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let audio = std::env::temp_dir().join(format!(
+            "rustdaw-full-chain-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let rendered = rustdaw_project::RenderedAudio {
+            sample_rate: 48_000,
+            channels: 1,
+            frames: 8_000,
+            samples: vec![0.5; 8_000],
+        };
+        rustdaw_project::write_wav(&audio, &rendered, rustdaw_project::WavDepth::Float32).unwrap();
+        let mut state = EditorState::demo();
+        state.project.add_audio_clip(0, 0, &audio).unwrap();
+        let plugin_id = state
+            .project
+            .plugins()
+            .iter()
+            .map(|plugin| plugin.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        state
+            .project
+            .add_plugin(rustdaw_project::PluginReferenceData {
+                id: plugin_id,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: surge.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        state.set_send(0, 0, 0.75);
+        state.play_active();
+        let id = state.project_windows.active_id().unwrap();
+        let mut peak = 0.0_f32;
+        let mut aux = 0.0_f32;
+        for _ in 0..16 {
+            state.advance_window_transports();
+            let session = state.project_windows.window(id).unwrap().session();
+            peak = peak.max(session.master_meter().0);
+            aux = aux.max(session.aux_return_meter(0).unwrap().0);
+        }
+        let session = state.project_windows.window(id).unwrap().session();
+        assert!(session.transport().is_running());
+        assert_eq!(session.loaded_plugin_count(), 1);
+        assert!(peak > 1e-4, "the full chain was silent: {peak}");
+        assert!(aux > 0.0, "the send return stayed silent");
+        state.stop_active();
+        std::fs::remove_file(audio).unwrap();
+    }
+
+    #[test]
     fn a_scanned_plugin_loads_on_the_selected_track() {
         let mut state = EditorState::demo();
         let root = std::env::temp_dir().join(format!(

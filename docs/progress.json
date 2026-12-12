@@ -529,6 +529,11 @@
           "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the visible editor project is the source, and Play, note edits and mixer changes sync it into the active window's project and live session; a piano-roll edit while playing reloads the schedule for the next loop pass; Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
         },
         {
+          "name": "Full-chain smoke test",
+          "status": "done",
+          "progress": "one headless editor test loads pattern notes, a Surge XT insert, a send, a volume curve and an audio clip, calls Play and checks the device block the CPAL callback receives: non-silent master, one loaded plugin and a live aux return; it does not open a physical device"
+        },
+        {
           "name": "Main layout",
           "status": "done",
           "progress": "a top toolbar holds transport, tempo and view tabs; a resizable left browser lists audio files, a right inspector lists tracks, and the center switches between piano roll, playlist, mixer, steps, automation, samples and rack views"
