@@ -9,6 +9,7 @@ description = "Transport, metronome, loop points, project files, audio export an
 rustdaw-engine = { path = "../rustdaw-engine" }
 rustdaw-mixer = { path = "../rustdaw-mixer" }
 rustdaw-playlist = { path = "../rustdaw-playlist" }
+rustdaw-plugins = { path = "../rustdaw-plugins" }
 rustdaw-record = { path = "../rustdaw-record" }
 rustdaw-sequencer = { path = "../rustdaw-sequencer" }
 serde = { workspace = true }

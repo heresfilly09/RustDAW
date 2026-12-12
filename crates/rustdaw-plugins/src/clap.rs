@@ -16,12 +16,68 @@ use std::path::Path;
 use std::ptr;
 
 use libloading::Library;
-use rustdaw_engine::AudioBlock;
+use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
+use rustdaw_engine::{AudioBlock, EngineError};
 
 use crate::PluginError;
 
 /// The one exported symbol of a CLAP module.
 pub const ENTRY_SYMBOL: &str = "clap_entry";
+
+/// A loaded CLAP effect, ready for an engine insert chain.
+pub struct ClapProcessor {
+    plugin: ClapPlugin,
+}
+
+impl ClapProcessor {
+    /// Load one CLAP audio effect at a fixed block shape.
+    pub fn load(
+        path: impl AsRef<Path>,
+        sample_rate: u32,
+        frames: usize,
+        channels: usize,
+    ) -> Result<Self, PluginError> {
+        Ok(Self {
+            plugin: ClapPlugin::load(path, sample_rate, frames, channels)?,
+        })
+    }
+
+    /// The loaded plugin.
+    pub const fn plugin(&self) -> &ClapPlugin {
+        &self.plugin
+    }
+}
+
+impl Processor for ClapProcessor {
+    fn process(
+        &mut self,
+        _context: &BlockContext,
+        inputs: Inputs<'_>,
+        output: &mut AudioBlock,
+    ) -> Result<(), EngineError> {
+        if inputs.len() != 1 {
+            return Err(EngineError::InputCount {
+                expected: 1,
+                actual: inputs.len(),
+            });
+        }
+        self.plugin
+            .process_block(&inputs[0], output)
+            .map_err(|error| EngineError::Processor(error.to_string()))
+    }
+
+    fn latency(&self) -> u32 {
+        self.plugin.latency()
+    }
+
+    fn name(&self) -> &str {
+        "clap"
+    }
+}
+
+// A loaded CLAP module is moved from the project thread to one audio thread.
+// It is never used from two threads at the same time.
+unsafe impl Send for ClapProcessor {}
 
 /// A CLAP ABI version.
 #[repr(C)]

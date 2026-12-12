@@ -284,11 +284,19 @@ fn build_session(project: &Project) -> Result<(PlaybackSession, SessionHandle), 
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
     let engine = Engine::new(config, lanes, 1)
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
-    let mut session = PlaybackSession::new(
+    let (pattern_chains, strip_chains) = crate::session::project_plugin_chains(
+        project,
+        config.sample_rate,
+        config.channels,
+        config.block_frames,
+    )?;
+    let mut session = PlaybackSession::new_with_plugin_chains(
         engine,
         project.bank().clone(),
         project.arrangement().clone(),
         project.tempo().clone(),
+        pattern_chains,
+        strip_chains,
     )?;
     project.apply_to_session(&mut session)?;
     let handle = session.handle();
@@ -302,9 +310,78 @@ fn unknown(id: u64) -> ProjectError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PluginReferenceData;
+    use rustdaw_sequencer::note::Note;
+    use rustdaw_sequencer::pattern::Clip;
+    use rustdaw_sequencer::BAR_TICKS;
+    use std::path::PathBuf;
 
     fn project(name: &str, bpm: f64) -> Project {
         Project::new(name, bpm).unwrap()
+    }
+
+    fn played_project(name: &str) -> Project {
+        let mut project = project(name, 120.0);
+        let pattern = project.bank_mut().create("Notes", 1).unwrap();
+        project
+            .bank_mut()
+            .get_mut(pattern)
+            .unwrap()
+            .notes
+            .add(Note::new(60, 0, 96).unwrap().with_track(0))
+            .unwrap();
+        project
+            .arrangement_mut()
+            .add_clip(Clip::new(pattern, 0, 0, BAR_TICKS, 0).unwrap())
+            .unwrap();
+        project
+    }
+
+    #[test]
+    fn a_project_plugin_is_loaded_and_processes_pattern_audio() {
+        let path = PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !path.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let mut project = played_project("Plugged");
+        project
+            .add_plugin(PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: path.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        let mut windows = ProjectWindows::new();
+        let id = windows.open(project).unwrap();
+        assert_eq!(
+            windows.window(id).unwrap().session().loaded_plugin_count(),
+            1
+        );
+        windows.window(id).unwrap().handle().play();
+        let mut block = AudioBlock::new(WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES).unwrap();
+        let mut peak = 0.0_f32;
+        for _ in 0..16 {
+            windows.render(id, &mut block).unwrap();
+            peak = peak.max(block_meter(&block));
+        }
+        assert!(peak > 1e-4, "plugin chain produced silence: {peak}");
+    }
+
+    fn block_meter(block: &AudioBlock) -> f32 {
+        let mut peak = 0.0_f32;
+        for channel in 0..block.channels() {
+            for &sample in block.channel(channel) {
+                peak = peak.max(sample.abs());
+            }
+        }
+        peak
     }
 
     #[test]

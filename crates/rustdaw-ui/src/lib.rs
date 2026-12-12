@@ -1225,7 +1225,15 @@ impl EditorState {
         let Some(plugin) = self.plugins.get(index).cloned() else {
             return;
         };
-        let track = self.selected_track as u32;
+        let Some(track) = self
+            .project
+            .tracks()
+            .get(self.selected_track)
+            .map(|track| track.id)
+        else {
+            self.status = "Select a track first".to_string();
+            return;
+        };
         let id = self
             .project
             .plugins()
@@ -2648,7 +2656,7 @@ mod tests {
         assert_eq!(state.project.plugins().len(), 1);
         let plugin = &state.project.plugins()[0];
         assert_eq!(plugin.name, "test");
-        assert_eq!(plugin.track, Some(1));
+        assert_eq!(plugin.track, Some(2));
         assert_eq!(plugin.insert, Some(0));
         assert_eq!(plugin.kind, "clap");
         std::fs::remove_dir_all(root).unwrap();

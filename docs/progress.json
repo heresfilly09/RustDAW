@@ -556,7 +556,7 @@
         {
           "name": "Plugin browser",
           "status": "done",
-          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin reference on the selected track's first free insert and records one undo step"
+          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert, loads the VST3 or CLAP module into the pattern insert chain and the channel strip, restores its saved state on project open, and records one undo step; a Surge XT Effects test proves processed pattern audio is non-silent"
         },
         {
           "name": "Keyboard shortcuts",

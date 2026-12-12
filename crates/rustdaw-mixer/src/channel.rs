@@ -96,6 +96,34 @@ impl ChannelStrip {
         })
     }
 
+    /// Build a strip with an existing insert chain. The chain must match the
+    /// strip block shape.
+    pub fn new_with_inserts(
+        name: impl Into<String>,
+        channels: usize,
+        frames: usize,
+        inserts: InsertChain,
+    ) -> Result<Self, ChannelError> {
+        if inserts.channels() != channels || inserts.frames() != frames {
+            return Err(ChannelError::InvalidValue {
+                field: "insert shape",
+                value: 0.0,
+            });
+        }
+        Ok(Self {
+            name: name.into(),
+            channels,
+            frames,
+            gain: 1.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            any_solo: false,
+            inserts,
+            stage: AudioBlock::new(channels, frames)?,
+        })
+    }
+
     /// Strip name.
     pub fn name(&self) -> &str {
         &self.name

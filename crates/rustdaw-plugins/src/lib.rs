@@ -25,7 +25,9 @@ pub mod view_window;
 pub mod vst3;
 
 pub use async_host::AsyncSandboxedVst3;
-pub use clap::{ClapEntry, ClapFeature, ClapPlugin, ClapPluginInfo, ClapRegistry, ClapVersion};
+pub use clap::{
+    ClapEntry, ClapFeature, ClapPlugin, ClapPluginInfo, ClapProcessor, ClapRegistry, ClapVersion,
+};
 #[cfg(windows)]
 pub use gui::GenericEditorWindow;
 pub use gui::{EditorHost, EditorSize, EditorState, GenericEditor, PluginEditor};

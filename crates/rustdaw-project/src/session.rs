@@ -13,16 +13,18 @@
 //!
 //! See `docs/re-notes/11-transport-project.md` sections 1, 3 and 4.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
-use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind};
-use rustdaw_mixer::ChannelStrip;
+use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind, SineInstrument};
+use rustdaw_mixer::{ChannelStrip, InsertChain, InsertEffect, InsertedInstrument};
 use rustdaw_playlist::automation::AutomationClip;
 use rustdaw_playlist::{Marker, Region, TimeSigMap};
+use rustdaw_plugins::{ClapProcessor, Vst3Instance};
 use rustdaw_record::{BitDepth, RecordFormat, RecordOptions, Recorder, Take};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, PatternBank};
@@ -33,6 +35,7 @@ use rustdaw_sequencer::{Tick, BAR_TICKS};
 use crate::audio_clip::AudioClip;
 use crate::metronome::ClickVoice;
 use crate::midi_input::{LiveMidiEvent, LiveMidiKind};
+use crate::project::{PluginReferenceData, Project};
 use crate::transport::{Transport, TransportBlock};
 use crate::ProjectError;
 
@@ -260,15 +263,33 @@ pub struct PlaybackSession {
     master_meter: (f32, f32),
     master_gain_db: f32,
     strip_block: AudioBlock,
+    strip_chains: BTreeMap<u32, InsertChain>,
+    loaded_plugins: usize,
 }
 
 impl PlaybackSession {
-    /// Build a stopped session. Routing starts before the device opens.
+    /// Build a stopped session with no hosted plugins. Every arrangement track
+    /// gets a sine instrument, so pattern notes are audible. Routing starts
+    /// before the device opens.
     pub fn new(
+        engine: Engine,
+        bank: PatternBank,
+        arrangement: Arrangement,
+        tempo: TempoMap,
+    ) -> Result<Self, ProjectError> {
+        Self::new_with_plugin_chains(engine, bank, arrangement, tempo, Vec::new(), Vec::new())
+    }
+
+    /// Build a stopped session with loaded plugin chains. `pattern_chains`
+    /// wrap each track's sine instrument, so pattern notes run through them.
+    /// `strip_chains` process timeline audio clips on each channel strip.
+    pub fn new_with_plugin_chains(
         mut engine: Engine,
         bank: PatternBank,
         arrangement: Arrangement,
         tempo: TempoMap,
+        pattern_chains: Vec<(u32, InsertChain)>,
+        strip_chains: Vec<(u32, InsertChain)>,
     ) -> Result<Self, ProjectError> {
         let config = engine.config();
         let bpm = tempo
@@ -303,6 +324,26 @@ impl PlaybackSession {
                 porta: event.porta,
             })
             .collect();
+        let loaded_plugins = pattern_chains.iter().map(|(_, chain)| chain.len()).sum();
+        let mut pattern_chains: BTreeMap<u32, InsertChain> = pattern_chains.into_iter().collect();
+        for track in 0..arrangement.track_count.min(128) {
+            let chain = pattern_chains.remove(&track).unwrap_or(
+                InsertChain::new(
+                    format!("track {track} inserts"),
+                    config.channels,
+                    config.block_frames,
+                )
+                .map_err(|error| ProjectError::Transport(error.to_string()))?,
+            );
+            let mut sine = SineInstrument::new(config.sample_rate)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            sine.set_gain(0.2);
+            let instrument = InsertedInstrument::new(config.sample_rate, sine, chain)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            engine
+                .set_channel_instrument(track as usize, instrument)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        }
         engine
             .start_routing()
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
@@ -361,6 +402,8 @@ impl PlaybackSession {
             master_meter: (0.0, 0.0),
             master_gain_db: 0.0,
             strip_block,
+            strip_chains: strip_chains.into_iter().collect(),
+            loaded_plugins,
         })
     }
 
@@ -783,11 +826,19 @@ impl PlaybackSession {
             self.track_meters.push((0.0, 0.0));
         }
         if self.channel_strips[track].is_none() {
-            let strip = ChannelStrip::new(
-                format!("track {track}"),
-                config.channels,
-                config.block_frames,
-            )
+            let strip = match self.strip_chains.remove(&(track as u32)) {
+                Some(chain) => ChannelStrip::new_with_inserts(
+                    format!("track {track}"),
+                    config.channels,
+                    config.block_frames,
+                    chain,
+                ),
+                None => ChannelStrip::new(
+                    format!("track {track}"),
+                    config.channels,
+                    config.block_frames,
+                ),
+            }
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
             let block = AudioBlock::new(config.channels, config.block_frames)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
@@ -822,6 +873,11 @@ impl PlaybackSession {
     /// Output gain in dB.
     pub const fn master_gain_db(&self) -> f32 {
         self.master_gain_db
+    }
+
+    /// Number of plugin inserts loaded from project references.
+    pub const fn loaded_plugin_count(&self) -> usize {
+        self.loaded_plugins
     }
 
     /// Audio takes captured by the session, oldest first.
@@ -1413,6 +1469,80 @@ impl PlaybackSession {
             }
             click_voice.queue(click, offset as usize, metronome.gain(click.accent));
         });
+    }
+}
+
+/// Chains for pattern notes and timeline audio clips, grouped by track.
+pub type ProjectPluginChains = (Vec<(u32, InsertChain)>, Vec<(u32, InsertChain)>);
+
+/// Load every inserted VST3 or CLAP reference twice: one chain wraps the
+/// track's pattern instrument and one chain runs on the channel strip that
+/// processes timeline audio clips. A module that cannot load is skipped.
+pub fn project_plugin_chains(
+    project: &Project,
+    sample_rate: u32,
+    channels: usize,
+    frames: usize,
+) -> Result<ProjectPluginChains, ProjectError> {
+    let mut by_track: BTreeMap<u32, Vec<&PluginReferenceData>> = BTreeMap::new();
+    for plugin in project.plugins() {
+        if let (Some(track), Some(_)) = (plugin.track, plugin.insert) {
+            let Some(index) = project.tracks().iter().position(|saved| saved.id == track) else {
+                continue;
+            };
+            by_track.entry(index as u32).or_default().push(plugin);
+        }
+    }
+    let mut pattern_chains = Vec::new();
+    let mut strip_chains = Vec::new();
+    for (track, mut plugins) in by_track {
+        plugins.sort_by_key(|plugin| plugin.insert.unwrap_or(0));
+        let mut pattern =
+            InsertChain::new(format!("track {track} pattern inserts"), channels, frames)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let mut strip = InsertChain::new(format!("track {track} strip inserts"), channels, frames)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        for plugin in plugins {
+            if let Some(effect) = load_session_effect(plugin, sample_rate, channels, frames) {
+                let _ = pattern.add(effect);
+            }
+            if let Some(effect) = load_session_effect(plugin, sample_rate, channels, frames) {
+                let _ = strip.add(effect);
+            }
+        }
+        if !pattern.is_empty() {
+            pattern_chains.push((track, pattern));
+        }
+        if !strip.is_empty() {
+            strip_chains.push((track, strip));
+        }
+    }
+    Ok((pattern_chains, strip_chains))
+}
+
+fn load_session_effect(
+    plugin: &PluginReferenceData,
+    sample_rate: u32,
+    channels: usize,
+    frames: usize,
+) -> Option<InsertEffect> {
+    let path = Path::new(&plugin.path);
+    match plugin.kind.to_ascii_lowercase().as_str() {
+        "vst3" => {
+            let mut instance =
+                Vst3Instance::load_with(path, f64::from(sample_rate), frames).ok()?;
+            if instance.channels() != channels {
+                return None;
+            }
+            if !plugin.state.is_empty() {
+                instance.load_plugin_state(&plugin.state).ok()?;
+            }
+            Some(InsertEffect::external(instance))
+        }
+        "clap" => ClapProcessor::load(path, sample_rate, frames, channels)
+            .ok()
+            .map(InsertEffect::external),
+        _ => None,
     }
 }
 
