@@ -48,6 +48,7 @@ fn peak(block: &AudioBlock) -> f32 {
 }
 
 #[test]
+#[ignore = "requires an active loopMIDI loopback; physical check tracked in issue 6"]
 fn a_loopmidi_note_reaches_the_sequencer() {
     let _port_guard = PORT_LOCK.lock().unwrap();
     if !cfg!(windows) {
@@ -109,6 +110,7 @@ fn a_loopmidi_note_reaches_the_sequencer() {
 }
 
 #[test]
+#[ignore = "requires an active loopMIDI loopback; physical check tracked in issue 6"]
 fn live_midi_records_notes_controllers_and_bend() {
     let _port_guard = PORT_LOCK.lock().unwrap();
     if !cfg!(windows) {

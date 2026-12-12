@@ -26,6 +26,7 @@ fn surge_xt() -> std::path::PathBuf {
 
 #[cfg(windows)]
 #[test]
+#[ignore = "requires an active loopMIDI loopback; physical check tracked in issue 6"]
 fn live_midi_reaches_surge_xt_and_the_device() {
     let path = surge_xt();
     assert!(
