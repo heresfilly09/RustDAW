@@ -199,7 +199,7 @@
         {
           "name": "VST3 instrument hosting",
           "status": "done",
-          "progress": "event list + Surge XT live MIDI"
+          "progress": "IPluginFactory3 category + zero-input bus; browser loads Surge XT onto a track and sequencer notes produce audio"
         },
         {
           "name": "CLAP support",

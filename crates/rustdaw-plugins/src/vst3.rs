@@ -97,6 +97,15 @@ const IID_EDIT_CONTROLLER: [u8; 16] = [
 const IID_EDIT_CONTROLLER: [u8; 16] = [
     0xDC, 0xD7, 0xBB, 0xE3, 0x77, 0x42, 0x44, 0x8D, 0xA8, 0x74, 0xAA, 0xCC, 0x97, 0x9C, 0x75, 0x9E,
 ];
+/// `IPluginFactory3`, which reports the subcategories of a class.
+#[cfg(windows)]
+const IID_PLUGIN_FACTORY3: [u8; 16] = [
+    0xAB, 0xA2, 0x55, 0x45, 0x23, 0xC1, 0x57, 0x4E, 0x9B, 0x12, 0x29, 0x10, 0x36, 0x87, 0x89, 0x31,
+];
+#[cfg(not(windows))]
+const IID_PLUGIN_FACTORY3: [u8; 16] = [
+    0x45, 0x55, 0xA2, 0xAB, 0xC1, 0x23, 0x4E, 0x57, 0x9B, 0x12, 0x29, 0x10, 0x36, 0x87, 0x89, 0x31,
+];
 
 /// `IPlugView` interface id, from the public VST3 SDK. The plugin returns a
 /// view from `IEditController::createView` with this identity.
@@ -366,6 +375,38 @@ impl PClassInfo {
     };
 }
 
+/// Class info version 2. It adds subcategories and the class flags that
+/// `PClassInfo` lacks.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PClassInfo2 {
+    cid: [u8; 16],
+    cardinality: i32,
+    category: [u8; 32],
+    name: [u8; 64],
+    class_flags: u32,
+    sub_categories: [u8; 128],
+    vendor: [u8; 64],
+    version: [u8; 64],
+    sdk_version: [u8; 64],
+}
+
+impl PClassInfo2 {
+    const EMPTY: Self = Self {
+        cid: [0; 16],
+        cardinality: 0,
+        category: [0; 32],
+        name: [0; 64],
+        class_flags: 0,
+        sub_categories: [0; 128],
+        vendor: [0; 64],
+        version: [0; 64],
+        sdk_version: [0; 64],
+    };
+}
+
+const _: () = assert!(std::mem::size_of::<PClassInfo2>() == 440);
+
 /// Sample rate and block size for `setupProcessing`.
 #[repr(C)]
 struct ProcessSetup {
@@ -464,6 +505,22 @@ struct FactoryVtbl {
     get_class_info: unsafe extern "system" fn(*mut c_void, i32, *mut PClassInfo) -> TResult,
     create_instance:
         unsafe extern "system" fn(*mut c_void, *const u8, *const u8, *mut *mut c_void) -> TResult,
+}
+
+/// The first eight slots of `IPluginFactory3`. Slots after `getClassInfo2`
+/// are not called by this host.
+#[repr(C)]
+#[allow(dead_code)]
+struct Factory2Vtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    get_factory_info: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    count_classes: unsafe extern "system" fn(*mut c_void) -> i32,
+    get_class_info: unsafe extern "system" fn(*mut c_void, i32, *mut PClassInfo) -> TResult,
+    create_instance:
+        unsafe extern "system" fn(*mut c_void, *const u8, *const u8, *mut *mut c_void) -> TResult,
+    get_class_info2: unsafe extern "system" fn(*mut c_void, i32, *mut PClassInfo2) -> TResult,
 }
 
 #[repr(C)]
@@ -1091,6 +1148,29 @@ impl Factory {
         }
     }
 
+    /// Version 2 class info, when the factory implements `IPluginFactory3`.
+    /// A factory that does not support it returns `None`; the caller then uses
+    /// the base category only.
+    fn class_info2(&self, index: i32) -> Option<PClassInfo2> {
+        let object = self.raw.as_ptr();
+        let unknown = unsafe { vtbl::<UnknownVtbl>(object) };
+        let mut factory = std::ptr::null_mut();
+        // SAFETY: `object` is a live factory and `factory` is writable.
+        let queried = unsafe {
+            ((*unknown).query_interface)(object, IID_PLUGIN_FACTORY3.as_ptr(), &mut factory)
+        };
+        if queried != K_RESULT_OK || factory.is_null() {
+            return None;
+        }
+        let table = unsafe { vtbl::<Factory2Vtbl>(factory) };
+        let mut info = PClassInfo2::EMPTY;
+        // SAFETY: `factory` is a live IPluginFactory3 and `info` is writable.
+        let result = unsafe { ((*table).get_class_info2)(factory, index, &mut info) };
+        // SAFETY: `queryInterface` returned one reference.
+        unsafe { release(factory) };
+        (result == K_RESULT_OK).then_some(info)
+    }
+
     fn create(&self, cid: &[u8; 16]) -> Result<*mut c_void, PluginError> {
         self.create_with_iid(cid, &IID_COMPONENT)
     }
@@ -1121,6 +1201,7 @@ impl Factory {
 struct ClassInfo {
     cid: [u8; 16],
     name: String,
+    is_instrument: bool,
 }
 
 impl Drop for Factory {
@@ -2059,6 +2140,7 @@ pub struct Vst3Instance {
     latency: u32,
     tail: u32,
     active: bool,
+    is_instrument: bool,
     params: Vec<Vst3ParamInfo>,
     /// Per-channel pointer lists, sized once at load. A block fills them in
     /// place, so the audio path does not allocate.
@@ -2125,7 +2207,10 @@ impl Vst3Instance {
 
         let input_bus_count = component.bus_count(0, 0);
         let output_bus_count = component.bus_count(0, 1);
-        if !(1..=MAX_CLASSES).contains(&input_bus_count)
+        // A generator has no audio input bus even when its factory category
+        // does not carry the `Instrument` token.
+        let is_instrument = class.is_instrument || input_bus_count == 0;
+        if !(0..=MAX_CLASSES).contains(&input_bus_count)
             || !(1..=MAX_CLASSES).contains(&output_bus_count)
         {
             return Err(PluginError::Ffi(format!(
@@ -2139,9 +2224,14 @@ impl Vst3Instance {
                 class.name
             )));
         }
-        let input_arrangement = processor.bus_arrangement(0, 0)?;
+        // An instrument has no audio input bus. Its output bus sets the
+        // channel count, and the processor receives an empty input list.
         let output_arrangement = processor.bus_arrangement(1, 0)?;
-        let channels = input_arrangement.count_ones() as usize;
+        let channels = if input_bus_count == 0 {
+            output_arrangement.count_ones() as usize
+        } else {
+            processor.bus_arrangement(0, 0)?.count_ones() as usize
+        };
         let output_channels = output_arrangement.count_ones() as usize;
         if channels == 0 || channels > MAX_CHANNELS || channels != output_channels {
             return Err(PluginError::Ffi(format!(
@@ -2152,13 +2242,7 @@ impl Vst3Instance {
 
         let mut input_arrangements = Vec::with_capacity(input_bus_count as usize);
         for index in 0..input_bus_count {
-            input_arrangements.push(if index == 0 {
-                input_arrangement
-            } else {
-                processor
-                    .bus_arrangement(0, index)
-                    .unwrap_or(input_arrangement)
-            });
+            input_arrangements.push(processor.bus_arrangement(0, index)?);
         }
         let mut output_arrangements = Vec::with_capacity(output_bus_count as usize);
         for index in 0..output_bus_count {
@@ -2171,10 +2255,9 @@ impl Vst3Instance {
             });
         }
         processor.set_bus_arrangements(&input_arrangements, &output_arrangements)?;
-        component.activate_bus(0, 0, 0, true)?;
         component.activate_bus(0, 1, 0, true)?;
-        for index in 1..input_bus_count {
-            component.activate_bus(0, 0, index, false)?;
+        for index in 0..input_bus_count {
+            component.activate_bus(0, 0, index, index == 0)?;
         }
         for index in 1..output_bus_count {
             component.activate_bus(0, 1, index, false)?;
@@ -2209,6 +2292,7 @@ impl Vst3Instance {
             latency,
             tail,
             active: true,
+            is_instrument,
             params,
             input_ptrs: vec![std::ptr::null_mut(); channels],
             output_ptrs: vec![std::ptr::null_mut(); channels],
@@ -2240,6 +2324,11 @@ impl Vst3Instance {
     /// Samples that can follow the last input.
     pub const fn tail_samples(&self) -> u32 {
         self.tail
+    }
+
+    /// True when the factory class is an instrument, not an effect.
+    pub const fn is_instrument(&self) -> bool {
+        self.is_instrument
     }
 
     /// Parameters enumerated from the edit controller.
@@ -2492,11 +2581,13 @@ impl Vst3Instance {
             self.input_ptrs[channel] = input.channel(channel).as_ptr().cast_mut();
             self.output_ptrs[channel] = output.channel_mut(channel).as_mut_ptr();
         }
-        self.input_buses[0] = AudioBusBuffers {
-            num_channels: self.channels as i32,
-            silence_flags: 0,
-            channel_buffers32: self.input_ptrs.as_mut_ptr(),
-        };
+        if let Some(main) = self.input_buses.first_mut() {
+            *main = AudioBusBuffers {
+                num_channels: self.channels as i32,
+                silence_flags: 0,
+                channel_buffers32: self.input_ptrs.as_mut_ptr(),
+            };
+        }
         self.output_buses[0] = AudioBusBuffers {
             num_channels: self.channels as i32,
             silence_flags: 0,
@@ -2578,9 +2669,15 @@ fn audio_class(factory: &Factory) -> Result<ClassInfo, PluginError> {
     for index in 0..count {
         let info = factory.class_info(index)?;
         if is_audio_class(&info.category) {
+            let info2 = factory.class_info2(index);
+            let is_instrument = info2.is_some_and(|class| {
+                is_instrument_category(&fixed_str(&class.category))
+                    || is_instrument_category(&fixed_str(&class.sub_categories))
+            }) || is_instrument_category(&fixed_str(&info.category));
             return Ok(ClassInfo {
                 cid: info.cid,
                 name: fixed_str(&info.name),
+                is_instrument,
             });
         }
     }
@@ -2589,6 +2686,13 @@ fn audio_class(factory: &Factory) -> Result<ClassInfo, PluginError> {
 
 fn is_audio_class(category: &[u8; 32]) -> bool {
     fixed_str(category).split('|').next().map(str::trim) == Some("Audio Module Class")
+}
+
+/// A VST3 instrument class carries `Instrument` in its category string.
+fn is_instrument_category(category: &str) -> bool {
+    category
+        .split('|')
+        .any(|part| part.trim().eq_ignore_ascii_case("Instrument"))
 }
 
 fn fixed_str(bytes: &[u8]) -> String {
@@ -2608,4 +2712,19 @@ fn host_application() -> *mut c_void {
         Box::into_raw(Box::new(host)) as usize
     });
     address as *mut c_void
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_instrument_category;
+
+    #[test]
+    fn instrument_categories_are_detected_by_component_category() {
+        assert!(is_instrument_category(
+            "Audio Module Class|Instrument|Synth"
+        ));
+        assert!(is_instrument_category("Instrument"));
+        assert!(!is_instrument_category("Audio Module Class|Fx|Reverb"));
+        assert!(!is_instrument_category("Audio Module Class"));
+    }
 }

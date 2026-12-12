@@ -300,8 +300,18 @@ pub fn build_project_session(
     lanes
         .add(lane)
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
-    let engine = Engine::new(config, lanes, 1)
+    let mut engine = Engine::new(config, lanes, 1)
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    for (track, instrument) in crate::session::project_instruments(
+        project,
+        config.sample_rate,
+        config.channels,
+        config.block_frames,
+    )? {
+        engine
+            .set_channel_instrument(track as usize, instrument)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+    }
     let strip_chains = crate::session::project_plugin_chains(
         project,
         config.sample_rate,
@@ -352,6 +362,42 @@ mod tests {
             .add_clip(Clip::new(pattern, 0, 0, BAR_TICKS, 0).unwrap())
             .unwrap();
         project
+    }
+
+    #[test]
+    fn a_vst3_instrument_receives_pattern_notes() {
+        let path =
+            PathBuf::from(r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT.vst3");
+        if !path.is_dir() {
+            eprintln!("Surge XT is not installed; skipping");
+            return;
+        }
+        let probe = Vst3Instance::load_with(&path, 48_000.0, WINDOW_BLOCK_FRAMES).unwrap();
+        assert!(probe.is_instrument(), "Surge XT is an instrument");
+        drop(probe);
+        let mut project = played_project("Instrument");
+        project
+            .add_plugin(PluginReferenceData {
+                id: 1,
+                name: "Surge XT".to_string(),
+                kind: "vst3".to_string(),
+                path: path.display().to_string(),
+                track: Some(1),
+                insert: None,
+                state: Vec::new(),
+            })
+            .unwrap();
+        project.track_mut(0).unwrap().instrument = "Surge XT".to_string();
+        let mut windows = ProjectWindows::new();
+        let id = windows.open(project).unwrap();
+        windows.window(id).unwrap().handle().play();
+        let mut block = AudioBlock::new(WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES).unwrap();
+        let mut peak = 0.0_f32;
+        for _ in 0..24 {
+            windows.render(id, &mut block).unwrap();
+            peak = peak.max(block_meter(&block));
+        }
+        assert!(peak > 1e-4, "the VST3 instrument produced silence: {peak}");
     }
 
     #[test]

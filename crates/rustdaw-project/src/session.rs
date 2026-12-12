@@ -21,11 +21,11 @@ use std::sync::Arc;
 use crossbeam_channel::{Receiver, Sender};
 use rustdaw_effects::{Limiter, LimiterParams};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
-use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind, SineInstrument};
+use rustdaw_engine::{AudioBlock, Engine, Instrument, NoteEvent, NoteEventKind, SineInstrument};
 use rustdaw_mixer::{AuxBus, ChannelStrip, InsertChain, InsertEffect, Send, SendBank};
 use rustdaw_playlist::automation::AutomationClip;
 use rustdaw_playlist::{Marker, Region, TimeSigMap};
-use rustdaw_plugins::{ClapProcessor, Vst3Instance};
+use rustdaw_plugins::{ClapProcessor, Vst3Instance, Vst3Instrument};
 use rustdaw_record::{BitDepth, RecordFormat, RecordOptions, Recorder, Take};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::pattern::{Arrangement, PatternBank};
@@ -1817,6 +1817,46 @@ impl PlaybackSession {
             click_voice.queue(click, offset as usize, metronome.gain(click.accent));
         });
     }
+}
+
+/// One loaded VST3 instrument and the arrangement track it serves.
+pub type ProjectInstrument = (u32, Box<dyn Instrument>);
+
+/// Load one VST3 instrument per track. A project reference with a track but no
+/// insert slot is the track instrument. A module that fails to load is skipped,
+/// so the session falls back to its sine voice.
+pub fn project_instruments(
+    project: &Project,
+    sample_rate: u32,
+    channels: usize,
+    frames: usize,
+) -> Result<Vec<ProjectInstrument>, ProjectError> {
+    let mut instruments: Vec<(u32, Box<dyn Instrument>)> = Vec::new();
+    for plugin in project.plugins() {
+        let Some(track) = plugin.track else {
+            continue;
+        };
+        if plugin.insert.is_some() || !plugin.kind.eq_ignore_ascii_case("vst3") {
+            continue;
+        }
+        let Some(index) = project.tracks().iter().position(|saved| saved.id == track) else {
+            continue;
+        };
+        let path = Path::new(&plugin.path);
+        let Ok(mut instrument) = Vst3Instrument::load(path, sample_rate, frames, channels) else {
+            continue;
+        };
+        if !plugin.state.is_empty()
+            && instrument
+                .plugin_mut()
+                .load_plugin_state(&plugin.state)
+                .is_err()
+        {
+            continue;
+        }
+        instruments.push((index as u32, Box::new(instrument)));
+    }
+    Ok(instruments)
 }
 
 /// Load one insert chain per track. The chain lives on the channel strip and

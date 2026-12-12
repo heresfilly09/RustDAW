@@ -1516,6 +1516,12 @@ impl EditorState {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
+        if plugin.kind == rustdaw_plugins::PluginKind::Vst3
+            && Self::is_vst3_instrument(&plugin.path)
+        {
+            self.load_instrument_plugin(plugin, track, id);
+            return;
+        }
         let slot = (0..8_u8)
             .find(|slot| {
                 !self
@@ -1565,6 +1571,56 @@ impl EditorState {
             }
             Err(error) => self.status = error.to_string(),
         }
+    }
+
+    /// Load a VST3 as the track's instrument. The live session is rebuilt on
+    /// the next Play, so the new instrument receives every sequencer note.
+    fn load_instrument_plugin(&mut self, plugin: rustdaw_plugins::PluginInfo, track: u32, id: u64) {
+        let before = self.snapshot();
+        let previous: Vec<u64> = self
+            .project
+            .plugins()
+            .iter()
+            .filter(|known| known.track == Some(track) && known.insert.is_none())
+            .map(|known| known.id)
+            .collect();
+        for old in previous {
+            self.project.remove_plugin(old);
+        }
+        let reference = rustdaw_project::PluginReferenceData {
+            id,
+            name: plugin.name.clone(),
+            kind: "vst3".to_string(),
+            path: plugin.path.display().to_string(),
+            track: Some(track),
+            insert: None,
+            state: Vec::new(),
+        };
+        if let Err(error) = self.project.add_plugin(reference) {
+            self.status = error.to_string();
+            return;
+        }
+        if let Some(saved) = self.project.track_mut(self.selected_track) {
+            saved.instrument = plugin.name.clone();
+        }
+        self.history.commit("Load instrument", before);
+        self.audio = None;
+        if let Some(window) = self.project_windows.active_mut() {
+            window.set_project(self.project.clone());
+        }
+        self.status = format!(
+            "Loaded instrument {} on track {}. Press Play to rebuild the audio session.",
+            plugin.name,
+            self.selected_track + 1
+        );
+    }
+
+    /// True when a VST3 module has an instrument class. The check loads the
+    /// plugin briefly; the real instance is built by the playback session.
+    fn is_vst3_instrument(path: &std::path::Path) -> bool {
+        rustdaw_plugins::Vst3Instance::load_with(path, 48_000.0, 512)
+            .map(|instance| instance.is_instrument())
+            .unwrap_or(false)
     }
 
     /// Remove every hosted insert from the selected track without stopping.
@@ -3012,6 +3068,22 @@ mod tests {
         assert!(!visible.is_empty());
         state.select_note(0);
         assert_eq!(state.selected_count(), 1);
+    }
+
+    #[test]
+    fn the_browser_separates_a_vst3_instrument_from_an_effect() {
+        let instrument = std::path::Path::new(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT.vst3",
+        );
+        let effect = std::path::Path::new(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !instrument.is_dir() || !effect.is_dir() {
+            eprintln!("Surge XT and Surge XT Effects are not installed; skipping");
+            return;
+        }
+        assert!(EditorState::is_vst3_instrument(instrument));
+        assert!(!EditorState::is_vst3_instrument(effect));
     }
 
     #[test]

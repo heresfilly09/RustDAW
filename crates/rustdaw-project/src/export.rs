@@ -201,6 +201,16 @@ pub fn render_project(
             .set_channel_instrument(track, sine)
             .map_err(|error| ProjectError::Encode(error.to_string()))?;
     }
+    for (channel, instrument) in crate::session::project_instruments(
+        project,
+        config.sample_rate,
+        config.channels,
+        config.block_frames,
+    )? {
+        engine
+            .set_channel_instrument(channel as usize, instrument)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    }
     for (channel, instrument) in instruments {
         engine
             .set_channel_instrument(channel as usize, instrument)
