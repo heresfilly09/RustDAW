@@ -152,6 +152,31 @@ impl LiveAudio {
         self.update(|session| session.set_automation(track_ids, automations))
     }
 
+    /// Open the vendor editor on the live, audible insert instance.
+    pub fn open_insert_editor(&self, track: u32, slot: usize, title: &str) -> Result<(), String> {
+        self.update(|session| session.open_insert_editor(track, slot, title))
+    }
+
+    /// True while the live insert has an open vendor editor.
+    pub fn has_insert_editor(&self) -> bool {
+        self.read(PlaybackSession::insert_editor_open)
+            .unwrap_or(false)
+    }
+
+    /// Pump the live vendor editor. Returns true when it just closed.
+    pub fn pump_insert_editor(&self) -> bool {
+        self.session
+            .lock()
+            .map(|mut session| session.pump_insert_editor())
+            .unwrap_or(false)
+    }
+
+    /// Saved state of one live VST3 insert.
+    pub fn plugin_state(&self, track: u32, slot: usize) -> Option<Vec<u8>> {
+        self.read(|session| session.plugin_state(track, slot))
+            .flatten()
+    }
+
     /// Add one plugin to a live strip chain.
     pub fn add_plugin(&self, track: u32, reference: &PluginReferenceData) -> Result<(), String> {
         self.update(|session| session.add_project_plugin(track, reference).map(|_| ()))

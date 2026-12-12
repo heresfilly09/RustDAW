@@ -24,6 +24,7 @@ use std::path::Path;
 use flacenc::component::BitRepr;
 use flacenc::error::Verify;
 use hound::{SampleFormat, WavSpec, WavWriter};
+use rustdaw_effects::{Limiter, LimiterParams};
 use rustdaw_engine::graph::{BlockContext, Constant, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Instrument, Lane, LaneSet, SineInstrument};
 use rustdaw_mixer::ChannelStrip;
@@ -242,7 +243,29 @@ pub fn render_project_with_progress(
         .start_routing()
         .map_err(|error| ProjectError::Encode(error.to_string()))?;
     let latency = u64::from(engine.latency());
-    let target = end_sample.saturating_add(tail).saturating_add(latency);
+    let master = project.mixer().master;
+    let master_gain = 10.0_f32.powf(master.gain_db / 20.0);
+    let mut master_limiter = if master.limiter_enabled {
+        let mut limiter = Limiter::new(config.sample_rate)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        limiter
+            .set_params(LimiterParams {
+                threshold_db: master.limiter_ceiling_db,
+                ceiling_db: master.limiter_ceiling_db,
+                ..LimiterParams::default()
+            })
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        Some(limiter)
+    } else {
+        None
+    };
+    let master_latency = master_limiter
+        .as_ref()
+        .map_or(0, |limiter| u64::from(limiter.latency()));
+    let target = end_sample
+        .saturating_add(tail)
+        .saturating_add(latency)
+        .saturating_add(master_latency);
 
     schedule_audible(&mut engine, &scheduler, project, end_tick)?;
     let chains = crate::session::project_plugin_chains(
@@ -254,6 +277,8 @@ pub fn render_project_with_progress(
     let (clips, mut tracks) = schedule_audio_clips(project, &scheduler, &options, chains)?;
     let any_solo = project.tracks().iter().any(|track| track.solo);
     let mut strip_block = AudioBlock::new(config.channels, config.block_frames)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let mut master_block = AudioBlock::new(config.channels, config.block_frames)
         .map_err(|error| ProjectError::Encode(error.to_string()))?;
 
     let frames = usize::try_from(target)
@@ -276,6 +301,22 @@ pub fn render_project_with_progress(
             &mut strip_block,
             &engine,
         )?;
+        if master.gain_db != 0.0 {
+            for channel in 0..block.channels() {
+                for sample in block.channel_mut(channel) {
+                    *sample *= master_gain;
+                }
+            }
+        }
+        if let Some(limiter) = master_limiter.as_mut() {
+            master_block
+                .copy_from(&block)
+                .map_err(|error| ProjectError::Encode(error.to_string()))?;
+            let context = BlockContext::new(config.sample_rate, block.frames(), cursor);
+            limiter
+                .process(&context, Inputs::direct(&[&master_block]), &mut block)
+                .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        }
         let take = usize::try_from((target - cursor).min(config.block_frames as u64))
             .unwrap_or(config.block_frames);
         for (channel, plane) in planes.iter_mut().enumerate() {
@@ -288,8 +329,12 @@ pub fn render_project_with_progress(
         );
     }
 
-    let from = usize::try_from(start_sample.saturating_add(latency))
-        .map_err(|_| ProjectError::Encode("range start is too large".to_string()))?;
+    let from = usize::try_from(
+        start_sample
+            .saturating_add(latency)
+            .saturating_add(master_latency),
+    )
+    .map_err(|_| ProjectError::Encode("range start is too large".to_string()))?;
     let to = usize::try_from(target)
         .map_err(|_| ProjectError::Encode("range end is too large".to_string()))?;
     let frames = to.saturating_sub(from);
@@ -553,7 +598,7 @@ impl WavDepth {
 
 /// Render every track alone through its channel strip, then the full master.
 /// Each track render mutes the other tracks and clears solos, so only that
-/// track, its inserts, sends and master processing reach the file.
+/// track, its inserts and the master processing reach the file.
 pub fn render_stems(
     project: &Project,
     options: ExportOptions,
@@ -820,6 +865,22 @@ mod tests {
     }
 
     #[test]
+    fn master_gain_is_in_the_offline_render() {
+        let project = project();
+        let options = ExportOptions {
+            channels: 1,
+            end_tick: 96,
+            ..ExportOptions::default()
+        };
+        let loud = render_project(&project, options, Vec::new()).unwrap();
+        let mut quiet = project.clone();
+        quiet.mixer_mut().master.gain_db = -6.0;
+        let soft = render_project(&quiet, options, Vec::new()).unwrap();
+        assert!(loud.peak() > 0.1);
+        assert!(soft.peak() < loud.peak() * 0.55);
+    }
+
+    #[test]
     fn a_project_renders_its_clip() {
         let project = project();
         let options = ExportOptions {
@@ -959,7 +1020,9 @@ mod tests {
         })
         .unwrap();
         assert!(!seen.is_empty());
-        assert_eq!(seen.last().copied(), Some((audio.frames, audio.frames)));
+        let (done, total) = *seen.last().unwrap();
+        assert_eq!(done, total);
+        assert!(done >= audio.frames, "progress stopped before the render");
         assert!(seen.windows(2).all(|pair| pair[0].0 <= pair[1].0));
     }
 

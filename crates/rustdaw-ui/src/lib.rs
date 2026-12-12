@@ -136,11 +136,25 @@ fn stem_file_name(
         })
         .collect();
     let base = cleaned.trim_matches([' ', '.']);
-    let base = if base.is_empty() {
+    let mut base = if base.is_empty() {
         format!("Track {}", index + 1)
     } else {
         base.to_string()
     };
+    if base.len() > 96 {
+        base.truncate(96);
+    }
+    let reserved = base.to_ascii_uppercase();
+    if matches!(reserved.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || reserved.strip_prefix("COM").is_some_and(|number| {
+            matches!(number, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+        })
+        || reserved.strip_prefix("LPT").is_some_and(|number| {
+            matches!(number, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+        })
+    {
+        base.insert(0, '_');
+    }
     let mut candidate = base.clone();
     let mut suffix = 2;
     while used.contains(&candidate.to_ascii_lowercase()) {
@@ -261,9 +275,6 @@ pub struct EditorState {
     stems_dialog: bool,
     /// Running stem render, when one exists.
     stem_job: Option<ExportJob>,
-    /// Owned native vendor editor window, when open.
-    #[cfg(windows)]
-    plugin_editor: Option<rustdaw_plugins::Vst3EditorHost>,
     /// Generic parameter editor used when no vendor view is available.
     plugin_params: Option<PluginParamEditor>,
     /// Saved theme and panel preferences.
@@ -439,8 +450,6 @@ impl EditorState {
             stems_path: "rustdaw-stems".to_string(),
             stems_dialog: false,
             stem_job: None,
-            #[cfg(windows)]
-            plugin_editor: None,
             plugin_params: None,
             settings: UiSettings::default(),
             sample_drag: None,
@@ -618,10 +627,12 @@ impl EditorState {
                         .iter()
                         .position(|track| Some(track.id) == plugin.track)?;
                     let slot = usize::from(plugin.insert?);
-                    Some((
-                        plugin.id,
-                        window.session().plugin_state(track as u32, slot)?,
-                    ))
+                    let state = if let Some(audio) = &self.audio {
+                        audio.plugin_state(track as u32, slot)?
+                    } else {
+                        window.session().plugin_state(track as u32, slot)?
+                    };
+                    Some((plugin.id, state))
                 })
                 .collect()
         };
@@ -696,15 +707,31 @@ impl EditorState {
 
     /// Open a plugin's own editor. If the plugin has no IPlugView, open the
     /// generic sliders for a loaded insert instead.
-    fn open_plugin_editor(&mut self, name: &str, path: &str, track: u32, slot: Option<u8>) {
+    fn open_plugin_editor(&mut self, name: &str, track: u32, slot: Option<u8>) {
+        let Some(slot) = slot else {
+            self.status = format!("{name}: the vendor editor opens from an insert slot");
+            return;
+        };
         #[cfg(windows)]
         {
-            self.plugin_editor = None;
             self.plugin_params = None;
-            match rustdaw_plugins::Vst3EditorHost::open(std::path::Path::new(path), name) {
-                Ok(host) => {
-                    self.plugin_editor = Some(host);
-                    self.status = format!("{name}: vendor editor opened");
+            let title = format!("{name} - RustDAW VST3 editor");
+            let result = if let Some(audio) = &self.audio {
+                audio.open_insert_editor(track, usize::from(slot), &title)
+            } else {
+                self.project_windows
+                    .active_mut()
+                    .ok_or_else(|| "no active project".to_string())
+                    .and_then(|window| {
+                        window
+                            .session_mut()
+                            .open_insert_editor(track, usize::from(slot), &title)
+                            .map_err(|error| error.to_string())
+                    })
+            };
+            match result {
+                Ok(()) => {
+                    self.status = format!("{name}: vendor editor opened on the live insert");
                     return;
                 }
                 Err(error) => {
@@ -716,10 +743,6 @@ impl EditorState {
         {
             self.status = format!("{name}: vendor editor needs Windows");
         }
-        let Some(slot) = slot else {
-            self.status = format!("{name}: no insert slot for generic sliders");
-            return;
-        };
         let params = self
             .project_windows
             .active()
@@ -743,18 +766,30 @@ impl EditorState {
         });
     }
 
-    /// Keep the owned vendor window alive and responsive.
+    /// Keep the live vendor window alive and responsive.
     #[cfg(windows)]
     fn pump_plugin_editor(&mut self, ctx: &egui::Context) {
-        let Some(host) = self.plugin_editor.as_mut() else {
-            return;
-        };
-        host.pump_pending();
-        if host.is_open() {
-            ctx.request_repaint_after(Duration::from_millis(16));
+        let open = if let Some(audio) = &self.audio {
+            audio.has_insert_editor()
         } else {
-            self.plugin_editor = None;
+            self.project_windows
+                .active()
+                .is_some_and(|window| window.session().insert_editor_open())
+        };
+        if !open {
+            return;
+        }
+        let closed = if let Some(audio) = &self.audio {
+            audio.pump_insert_editor()
+        } else if let Some(window) = self.project_windows.active_mut() {
+            window.session_mut().pump_insert_editor()
+        } else {
+            false
+        };
+        if closed {
             self.status = "Vendor editor closed".to_string();
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
 
@@ -811,11 +846,12 @@ impl EditorState {
         if self.stem_job.is_some() {
             return;
         }
-        let text = self.stems_path.trim();
+        let text = self.stems_path.trim().to_string();
         if text.is_empty() {
             self.status = "Type an output folder".to_string();
             return;
         }
+        self.capture_plugin_states();
         let directory = std::path::PathBuf::from(text);
         let project = self.project.clone();
         let sample_rate = project.sample_rate();
@@ -914,6 +950,7 @@ impl EditorState {
         if !matches {
             path.set_extension(format.suffix());
         }
+        self.capture_plugin_states();
         let status_path = path.clone();
         let project = self.project.clone();
         let sample_rate = project.sample_rate();
@@ -1537,6 +1574,7 @@ impl EditorState {
     /// Build the real output session. Unit tests disable this wrapper so they
     /// do not open a device; the audio module has its own device test.
     fn start_audio_live(&mut self, record: bool) {
+        self.capture_plugin_states();
         self.audio = None;
         match LiveAudio::open(&self.project) {
             Ok(audio) => {
@@ -2449,7 +2487,7 @@ impl EditorState {
                         .iter()
                         .find(|channel| channel.track == track_id)
                         .map_or([0.0_f32; 5], |channel| channel.sends);
-                    let inserts: Vec<(String, String, Option<u8>, String)> = self
+                    let inserts: Vec<(String, Option<u8>, String)> = self
                         .project
                         .plugins()
                         .iter()
@@ -2459,12 +2497,7 @@ impl EditorState {
                                 || format!("Instrument: {}", plugin.name),
                                 |slot| format!("Insert {}: {}", slot + 1, plugin.name),
                             );
-                            (
-                                plugin.name.clone(),
-                                plugin.path.clone(),
-                                plugin.insert,
-                                label,
-                            )
+                            (plugin.name.clone(), plugin.insert, label)
                         })
                         .collect();
                     ui.vertical(|ui| {
@@ -2525,12 +2558,12 @@ impl EditorState {
                         if inserts.is_empty() {
                             ui.label("empty");
                         }
-                        for (plugin_name, path, slot, label) in inserts {
+                        for (plugin_name, slot, label) in inserts {
                             let response = ui
                                 .selectable_label(false, label)
                                 .on_hover_text("Double-click for the plugin editor");
                             if response.double_clicked() {
-                                self.open_plugin_editor(&plugin_name, &path, index as u32, slot);
+                                self.open_plugin_editor(&plugin_name, index as u32, slot);
                             }
                         }
                     });
@@ -3738,6 +3771,8 @@ mod tests {
         assert_eq!(stem_file_name("Drums", 1, &mut used), "Drums (2)");
         assert_eq!(stem_file_name("A/B:C*", 2, &mut used), "A_B_C_");
         assert_eq!(stem_file_name("  ", 3, &mut used), "Track 4");
+        assert_eq!(stem_file_name("CON", 4, &mut used), "_CON");
+        assert_eq!(stem_file_name("LPT1", 5, &mut used), "_LPT1");
     }
 
     #[test]

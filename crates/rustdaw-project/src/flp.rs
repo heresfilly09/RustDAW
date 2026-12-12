@@ -283,7 +283,7 @@ impl RawProject {
                 }
                 164 => {
                     if let Some(pattern) = self.current_pattern {
-                        self.patterns[pattern].length = read_u32(&event.value, 0)?;
+                        self.patterns[pattern].length = scale_tick(read_u32(&event.value, 0)?, ppq);
                     }
                 }
                 224 => {
@@ -292,7 +292,7 @@ impl RawProject {
                         self.patterns[pattern].notes.extend(notes);
                     }
                 }
-                233 => self.clips.extend(read_clips(&event.value)?),
+                233 => self.clips.extend(read_clips(&event.value, ppq)?),
                 156 => self.tempo_milli = Some(read_u32(&event.value, 0)?),
                 194 => {
                     let title = decode_text(&event.value);
@@ -388,7 +388,7 @@ impl RawProject {
                     continue;
                 };
                 note.velocity = raw.velocity.clamp(1, 127);
-                note.pan = raw.pan as i8 - 64;
+                note.pan = (i16::from(raw.pan) - 64).clamp(-64, 64) as i8;
                 note.slide = raw.slide;
                 if usize::from(raw.channel) < track_count {
                     note.track = Some(u32::from(raw.channel));
@@ -494,7 +494,7 @@ fn read_notes(bytes: &[u8], ppq: u16) -> Result<Vec<RawNote>, ProjectError> {
     Ok(notes)
 }
 
-fn read_clips(bytes: &[u8]) -> Result<Vec<RawClip>, ProjectError> {
+fn read_clips(bytes: &[u8], ppq: u16) -> Result<Vec<RawClip>, ProjectError> {
     let mut clips = Vec::new();
     for record in bytes.chunks_exact(32) {
         let item_index = read_u16(record, 6)?;
@@ -502,13 +502,18 @@ fn read_clips(bytes: &[u8]) -> Result<Vec<RawClip>, ProjectError> {
             continue;
         }
         let track = read_u16(record, 12)?;
+        let offset = read_u32(record, 24)?;
         clips.push(RawClip {
-            position: read_u32(record, 0)?,
+            position: scale_tick(read_u32(record, 0)?, ppq),
             item_index,
-            length: read_u32(record, 8)?,
+            length: scale_tick(read_u32(record, 8)?, ppq),
             track: 499_u16.saturating_sub(track),
             flags: read_u16(record, 18)?,
-            offset: read_u32(record, 24)?,
+            offset: if offset == u32::MAX {
+                offset
+            } else {
+                scale_tick(offset, ppq)
+            },
         });
     }
     Ok(clips)

@@ -204,7 +204,7 @@
         {
           "name": "Vendor plugin GUI",
           "status": "done",
-          "progress": "double-click a mixer insert opens the owned IPlugView in a native Win32 window, onSize follows resize, and the frame loop pumps it; generic sliders are the fallback; Surge XT child-window test passes"
+          "progress": "double-click a mixer insert opens the live insert's IPlugView in a native Win32 window, onSize follows resize, and the frame loop pumps it; generic sliders are the fallback; live Surge XT attach test passes"
         },
         {
           "name": "CLAP support",
@@ -466,12 +466,12 @@
         {
           "name": "FLP project import",
           "status": "done",
-          "progress": "chunk reader + tempo, patterns, notes, channel gain/pan, playlist clips and plugin names; File > Import FLP; fixture and real FL Studio demo tests"
+          "progress": "chunk reader + tempo, patterns, notes, scaled PPQ, channel gain/pan, playlist clips and plugin names; File > Import FLP; fixture and real FL Studio demo tests"
         },
         {
           "name": "Audio export",
           "status": "done",
-          "progress": "File > Export Audio runs a background offline render with progress; WAV 16/24/32 and MP3 use the live strip, instrument and insert path"
+          "progress": "File > Export Audio runs a background offline render with progress; WAV 16/24/32 and MP3 use the live strip, instrument, insert, master gain and limiter path"
         },
         {
           "name": "MP3 export",

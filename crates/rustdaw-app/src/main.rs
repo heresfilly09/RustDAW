@@ -217,7 +217,9 @@ fn open_plugin_editor(path: &str) -> Result<()> {
         size.height,
         window.hwnd()
     );
-    window.run();
+    while window.is_open() {
+        window.pump(std::time::Duration::from_millis(8));
+    }
     Ok(())
 }
 

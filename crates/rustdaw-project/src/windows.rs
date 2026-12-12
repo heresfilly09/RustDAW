@@ -400,6 +400,39 @@ mod tests {
         assert!(peak > 1e-4, "the VST3 instrument produced silence: {peak}");
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opens the live Surge XT vendor editor on the project session"]
+    fn the_vendor_editor_attaches_to_the_live_insert_instance() {
+        let path = PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !path.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let mut project = played_project("Editor");
+        project
+            .add_plugin(PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: path.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        let mut windows = ProjectWindows::new();
+        let id = windows.open(project).unwrap();
+        let session = windows.window_mut(id).unwrap().session_mut();
+        session
+            .open_insert_editor(0, 0, "Surge XT Effects - live")
+            .expect("the live insert has a vendor view");
+        assert!(session.insert_editor_open());
+        assert!(!session.pump_insert_editor());
+    }
+
     #[test]
     fn a_project_plugin_is_loaded_and_processes_pattern_audio() {
         let path = PathBuf::from(

@@ -226,6 +226,10 @@ impl TrackStripSettings {
 
 /// One engine, transport and metronome for live playback.
 pub struct PlaybackSession {
+    /// Native editor for the live insert. Declared first so the view drops
+    /// before the plugin instance that owns it.
+    #[cfg(windows)]
+    editor_window: Option<rustdaw_plugins::Vst3EditorWindow>,
     engine: Engine,
     transport: Transport,
     click: ClickVoice,
@@ -385,6 +389,8 @@ impl PlaybackSession {
             );
         }
         let mut session = Self {
+            #[cfg(windows)]
+            editor_window: None,
             engine,
             transport,
             click,
@@ -1126,6 +1132,54 @@ impl PlaybackSession {
             }
             self.swap_fade_remaining -= 1;
         }
+    }
+
+    /// Open the vendor editor for the live VST3 insert, so edits reach the
+    /// same instance that processes playback and offline export.
+    #[cfg(windows)]
+    pub fn open_insert_editor(
+        &mut self,
+        track: u32,
+        slot: usize,
+        title: &str,
+    ) -> Result<(), ProjectError> {
+        self.editor_window = None;
+        let plugin = self
+            .channel_strips
+            .get(track as usize)
+            .and_then(Option::as_ref)
+            .and_then(|strip| strip.inserts().slot(slot))
+            .and_then(|slot| {
+                slot.effect()
+                    .external_ref::<rustdaw_plugins::Vst3Instance>()
+            })
+            .ok_or_else(|| ProjectError::Transport("no VST3 insert in that slot".to_string()))?;
+        let window = rustdaw_plugins::Vst3EditorWindow::open_titled(plugin, title)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        self.editor_window = Some(window);
+        Ok(())
+    }
+
+    /// True while a vendor editor window is open.
+    #[cfg(windows)]
+    pub const fn insert_editor_open(&self) -> bool {
+        self.editor_window.is_some()
+    }
+
+    /// Pump the live vendor editor. Returns true when it just closed.
+    #[cfg(windows)]
+    pub fn pump_insert_editor(&mut self) -> bool {
+        let closed = {
+            let Some(window) = self.editor_window.as_mut() else {
+                return false;
+            };
+            window.pump_pending();
+            !window.is_open()
+        };
+        if closed {
+            self.editor_window = None;
+        }
+        closed
     }
 
     /// Set a normalized parameter on a loaded VST3 strip insert.

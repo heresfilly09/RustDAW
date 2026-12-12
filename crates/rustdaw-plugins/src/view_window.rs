@@ -117,7 +117,6 @@ mod native {
         fn DefWindowProcW(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) -> isize;
         fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
         fn UpdateWindow(hwnd: Hwnd) -> i32;
-        fn GetMessageW(message: *mut Msg, hwnd: Hwnd, min: u32, max: u32) -> i32;
         fn PeekMessageW(message: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
         fn TranslateMessage(message: *const Msg) -> i32;
         fn DispatchMessageW(message: *const Msg) -> isize;
@@ -466,31 +465,6 @@ mod native {
             }
         }
 
-        /// Run the Windows message loop until the window closes.
-        pub fn run(&mut self) {
-            let mut message = Msg {
-                hwnd: ptr::null_mut(),
-                message: 0,
-                wparam: 0,
-                lparam: 0,
-                time: 0,
-                pt: Point { x: 0, y: 0 },
-                private: 0,
-            };
-            loop {
-                let result = unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) };
-                if result <= 0 {
-                    break;
-                }
-                unsafe {
-                    TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
-            }
-            self.state.open = false;
-            let _ = self.state.view.removed();
-        }
-
         /// Dispatch every pending message once. The editor calls this from
         /// its frame loop, so the vendor window stays responsive.
         pub fn pump_pending(&mut self) {
@@ -547,6 +521,10 @@ mod native {
             }
         }
     }
+
+    // The window handle and view pointers are only touched under the editor's
+    // session lock, on the UI thread. The audio callback never reads them.
+    unsafe impl Send for Vst3EditorWindow {}
 
     impl Drop for Vst3EditorWindow {
         fn drop(&mut self) {
