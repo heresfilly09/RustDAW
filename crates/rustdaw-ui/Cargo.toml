@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 rustdaw-engine = { path = "../rustdaw-engine" }
 rustdaw-playlist = { path = "../rustdaw-playlist" }
+rustdaw-plugins = { path = "../rustdaw-plugins" }
 rustdaw-project = { path = "../rustdaw-project" }
 rustdaw-sequencer = { path = "../rustdaw-sequencer" }
 egui = { workspace = true }

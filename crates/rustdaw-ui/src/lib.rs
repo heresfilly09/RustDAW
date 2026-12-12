@@ -58,6 +58,8 @@ pub enum EditorTab {
     Playlist,
     /// Channel strips, sends and the master bus.
     Mixer,
+    /// Scanned VST3 and CLAP plugins.
+    Plugins,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +110,12 @@ pub struct EditorState {
     pub pattern_id: Option<u32>,
     /// Folder of WAV, FLAC and MP3 files.
     pub browser: SampleBrowser,
+    /// Folder scanned for VST3 and CLAP modules.
+    pub plugin_root: String,
+    /// Modules found by the last scan.
+    pub plugins: Vec<rustdaw_plugins::PluginInfo>,
+    /// Scan status line.
+    pub plugin_status: String,
     /// Demo project that receives dragged samples.
     pub project: Project,
     /// Open project windows, each with its own engine and transport.
@@ -197,6 +205,8 @@ impl EditorState {
         let folder = std::env::current_dir().unwrap_or_default();
         let browser = SampleBrowser::new(&folder).unwrap_or_default();
         let folder_input = folder.display().to_string();
+        let plugin_root = rustdaw_plugins::default_vst3_root()
+            .map_or_else(String::new, |path| path.display().to_string());
         let mut project = Project::new("RustDAW samples", 120.0).expect("demo sample project");
         let rack_pattern = project
             .bank_mut()
@@ -259,6 +269,10 @@ impl EditorState {
             bank: PatternBank::new(),
             pattern_id: None,
             browser,
+            plugin_root,
+            plugins: Vec::new(),
+            plugin_status: "Scan a VST3 or CLAP folder, then click a plugin to load it."
+                .to_string(),
             project,
             project_windows,
             window_block,
@@ -827,6 +841,12 @@ impl EditorState {
             {
                 self.tab = EditorTab::Mixer;
             }
+            if ui
+                .selectable_label(self.tab == EditorTab::Plugins, "Plugins")
+                .clicked()
+            {
+                self.tab = EditorTab::Plugins;
+            }
             ui.separator();
             if ui.button("Add").clicked() {
                 self.add_note();
@@ -896,7 +916,10 @@ impl EditorState {
             });
         ui.separator();
         ui.label("Plugins");
-        ui.label("Open the Plugins page to scan a folder.");
+        ui.label(format!("{} scanned", self.plugins.len()));
+        if ui.button("Open plugin browser").clicked() {
+            self.tab = EditorTab::Plugins;
+        }
         ui.separator();
         ui.label(&self.browser_status);
     }
@@ -1004,6 +1027,116 @@ impl EditorState {
         if let Some(window) = self.project_windows.active_mut() {
             window.project_mut().mixer_mut().master.limiter_enabled = enabled;
         }
+    }
+
+    /// Scan the plugin folder for VST3 and CLAP modules.
+    fn scan_plugins(&mut self) {
+        let root = self.plugin_root.trim().to_string();
+        if root.is_empty() {
+            self.plugin_status = "Choose a plugin folder first".to_string();
+            return;
+        }
+        match rustdaw_plugins::scan_dir(
+            std::path::Path::new(&root),
+            rustdaw_plugins::ScanOptions::default(),
+        ) {
+            Ok(plugins) => {
+                let count = plugins.len();
+                self.plugins = plugins;
+                self.plugin_status = format!("{count} plugin(s) in {root}");
+            }
+            Err(error) => {
+                self.plugins.clear();
+                self.plugin_status = error.to_string();
+            }
+        }
+    }
+
+    /// Load one scanned plugin on the selected track's first free insert.
+    fn load_plugin(&mut self, index: usize) {
+        let Some(plugin) = self.plugins.get(index).cloned() else {
+            return;
+        };
+        let track = self.selected_track as u32;
+        let id = self
+            .project
+            .plugins()
+            .iter()
+            .map(|plugin| plugin.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        let slot = (0..8_u8)
+            .find(|slot| {
+                !self
+                    .project
+                    .plugins()
+                    .iter()
+                    .any(|known| known.track == Some(track) && known.insert == Some(*slot))
+            })
+            .unwrap_or(0);
+        let reference = rustdaw_project::PluginReferenceData {
+            id,
+            name: plugin.name.clone(),
+            kind: format!("{:?}", plugin.kind).to_lowercase(),
+            path: plugin.path.display().to_string(),
+            track: Some(track),
+            insert: Some(slot),
+            state: Vec::new(),
+        };
+        let before = self.snapshot();
+        match self.project.add_plugin(reference.clone()) {
+            Ok(()) => {
+                self.history.commit("Load plugin", before);
+                if let Some(window) = self.project_windows.active_mut() {
+                    let _ = window.project_mut().add_plugin(reference);
+                }
+                self.status = format!(
+                    "Loaded {} on track {} insert {}",
+                    plugin.name,
+                    track + 1,
+                    slot + 1
+                );
+            }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    /// Plugin scanner page.
+    fn plugin_browser(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Plugins");
+        ui.horizontal(|ui| {
+            ui.label("Scan folder");
+            ui.add(egui::TextEdit::singleline(&mut self.plugin_root).desired_width(420.0));
+            if ui.button("Scan").clicked() {
+                self.scan_plugins();
+            }
+        });
+        ui.label(&self.plugin_status);
+        ui.label(format!(
+            "Load target: track {} ({})",
+            self.selected_track + 1,
+            self.project
+                .tracks()
+                .get(self.selected_track)
+                .map_or("none", |track| track.name.as_str())
+        ));
+        ui.separator();
+        let plugins = self.plugins.clone();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if plugins.is_empty() {
+                ui.label("No plugin scanned yet.");
+            }
+            for (index, plugin) in plugins.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(false, &plugin.name).clicked() {
+                        self.load_plugin(index);
+                    }
+                    ui.label(format!("{:?}", plugin.kind));
+                    ui.label(plugin.path.display().to_string());
+                });
+            }
+        });
     }
 
     /// Draw one peak and RMS meter.
@@ -1217,6 +1350,7 @@ impl EditorState {
             EditorTab::Rack => self.channel_rack(ui),
             EditorTab::Playlist => self.playlist_view(ui),
             EditorTab::Mixer => self.mixer_view(ui),
+            EditorTab::Plugins => self.plugin_browser(ui),
         });
     }
 
@@ -2256,10 +2390,38 @@ mod tests {
                 state.channel_rack(ui);
                 state.playlist_view(ui);
                 state.mixer_view(ui);
+                state.plugin_browser(ui);
             });
         });
         assert_eq!(state.rack.len(), 2);
         assert!(!state.project.arrangement().clips().is_empty());
+    }
+
+    #[test]
+    fn a_scanned_plugin_loads_on_the_selected_track() {
+        let mut state = EditorState::demo();
+        let root = std::env::temp_dir().join(format!(
+            "rustdaw-ui-plugins-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("test.clap"), b"module").unwrap();
+        state.plugin_root = root.display().to_string();
+        state.scan_plugins();
+        assert_eq!(state.plugins.len(), 1);
+        state.selected_track = 1;
+        state.load_plugin(0);
+        assert_eq!(state.project.plugins().len(), 1);
+        let plugin = &state.project.plugins()[0];
+        assert_eq!(plugin.name, "test");
+        assert_eq!(plugin.track, Some(1));
+        assert_eq!(plugin.insert, Some(0));
+        assert_eq!(plugin.kind, "clap");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2334,6 +2496,7 @@ mod tests {
             EditorTab::PianoRoll,
             EditorTab::Playlist,
             EditorTab::Mixer,
+            EditorTab::Plugins,
             EditorTab::Samples,
             EditorTab::Rack,
             EditorTab::Automation,

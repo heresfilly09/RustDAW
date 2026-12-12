@@ -555,7 +555,8 @@
         },
         {
           "name": "Plugin browser",
-          "status": "not_started"
+          "status": "done",
+          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path; a click loads the plugin on the selected track's first free insert and records one undo step"
         },
         {
           "name": "Keyboard shortcuts",
