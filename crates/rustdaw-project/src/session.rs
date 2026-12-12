@@ -274,6 +274,8 @@ pub struct PlaybackSession {
     limiter_enabled: bool,
     limiter_ceiling_db: f32,
     limiter_block: AudioBlock,
+    swap_fade_remaining: usize,
+    swap_fade_total: usize,
 }
 
 impl PlaybackSession {
@@ -431,6 +433,8 @@ impl PlaybackSession {
             limiter_enabled: false,
             limiter_ceiling_db: -0.2,
             limiter_block,
+            swap_fade_remaining: 0,
+            swap_fade_total: 0,
         };
         for track in 0..track_count.min(128) {
             session.ensure_track_strip(track)?;
@@ -1076,6 +1080,7 @@ impl PlaybackSession {
             .insert(index, effect)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
         self.loaded_plugins = self.loaded_plugins.saturating_add(1);
+        self.begin_swap_fade();
         Ok(slot)
     }
 
@@ -1091,9 +1096,35 @@ impl PlaybackSession {
         };
         if strip.inserts_mut().remove(slot).is_some() {
             self.loaded_plugins = self.loaded_plugins.saturating_sub(1);
+            self.begin_swap_fade();
             true
         } else {
             false
+        }
+    }
+
+    /// Start a short fade-in after a live insert change. The chain switches at
+    /// a block boundary, so the ramp keeps the step out of the output.
+    fn begin_swap_fade(&mut self) {
+        let total = (self.engine.config().sample_rate as usize / 200).max(1);
+        self.swap_fade_total = total;
+        self.swap_fade_remaining = total;
+    }
+
+    fn apply_swap_fade(&mut self, output: &mut AudioBlock) {
+        if self.swap_fade_remaining == 0 {
+            return;
+        }
+        let total = self.swap_fade_total.max(1);
+        for frame in 0..output.frames() {
+            if self.swap_fade_remaining == 0 {
+                break;
+            }
+            let factor = (total - self.swap_fade_remaining + 1) as f32 / total as f32;
+            for channel in 0..output.channels() {
+                output.channel_mut(channel)[frame] *= factor;
+            }
+            self.swap_fade_remaining -= 1;
         }
     }
 
@@ -1243,6 +1274,7 @@ impl PlaybackSession {
                 .process(&context, Inputs::direct(&source), output)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
         }
+        self.apply_swap_fade(output);
         self.master_meter = block_meter(output);
         if block.loop_wrap.is_some() {
             self.pass = self.pass.saturating_add(1);
