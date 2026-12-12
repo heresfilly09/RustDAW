@@ -6,6 +6,8 @@
 //! `StepSequencer`. It is deliberately a thin view. The model tests below run
 //! headless and the binary only adds the eframe loop.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
@@ -66,6 +68,62 @@ pub enum EditorTab {
     Mixer,
     /// Scanned VST3 and CLAP plugins.
     Plugins,
+}
+
+/// One offline export encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExportFormat {
+    Wav16,
+    Wav24,
+    Wav32,
+    Mp3,
+}
+
+impl ExportFormat {
+    const ALL: [Self; 4] = [Self::Wav16, Self::Wav24, Self::Wav32, Self::Mp3];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Wav16 => "WAV 16-bit",
+            Self::Wav24 => "WAV 24-bit",
+            Self::Wav32 => "WAV 32-bit float",
+            Self::Mp3 => "MP3 192 kbps",
+        }
+    }
+
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Wav16 | Self::Wav24 | Self::Wav32 => "wav",
+            Self::Mp3 => "mp3",
+        }
+    }
+
+    fn write(
+        self,
+        path: &std::path::Path,
+        audio: &rustdaw_project::RenderedAudio,
+    ) -> Result<(), String> {
+        let result = match self {
+            Self::Wav16 => {
+                rustdaw_project::write_wav(path, audio, rustdaw_project::WavDepth::Int16)
+            }
+            Self::Wav24 => {
+                rustdaw_project::write_wav(path, audio, rustdaw_project::WavDepth::Int24)
+            }
+            Self::Wav32 => {
+                rustdaw_project::write_wav(path, audio, rustdaw_project::WavDepth::Float32)
+            }
+            Self::Mp3 => rustdaw_project::write_mp3(path, audio, 192),
+        };
+        result.map_err(|error| error.to_string())
+    }
+}
+
+/// One background offline render.
+struct ExportJob {
+    progress: Arc<AtomicU32>,
+    result: std::sync::mpsc::Receiver<Result<String, String>>,
+    label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +207,14 @@ pub struct EditorState {
     flp_path: String,
     /// True while the FLP import dialog is open.
     flp_dialog: bool,
+    /// Path typed in the audio export dialog.
+    export_path: String,
+    /// Selected export encoding.
+    export_format: ExportFormat,
+    /// True while the audio export dialog is open.
+    export_dialog: bool,
+    /// Running offline render, when one exists.
+    export_job: Option<ExportJob>,
     /// Saved theme and panel preferences.
     pub settings: UiSettings,
     /// Entry under the pointer while dragging.
@@ -315,6 +381,10 @@ impl EditorState {
             save_path: "rustdaw-project.json".to_string(),
             flp_path: String::new(),
             flp_dialog: false,
+            export_path: "rustdaw-export.wav".to_string(),
+            export_format: ExportFormat::Wav24,
+            export_dialog: false,
+            export_job: None,
             settings: UiSettings::default(),
             sample_drag: None,
             selected_sample: None,
@@ -567,6 +637,100 @@ impl EditorState {
         );
     }
 
+    /// Render the visible project on a worker thread and write one file.
+    fn start_export(&mut self) {
+        if self.export_job.is_some() {
+            return;
+        }
+        let text = self.export_path.trim();
+        if text.is_empty() {
+            self.status = "Type an export file path".to_string();
+            return;
+        }
+        let format = self.export_format;
+        let mut path = std::path::PathBuf::from(text);
+        let matches = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(format.suffix()));
+        if !matches {
+            path.set_extension(format.suffix());
+        }
+        let status_path = path.clone();
+        let project = self.project.clone();
+        let sample_rate = project.sample_rate();
+        let progress = Arc::new(AtomicU32::new(0));
+        let worker_progress = Arc::clone(&progress);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let label = format.label().to_string();
+        std::thread::spawn(move || {
+            let outcome = (|| -> Result<String, String> {
+                let options = rustdaw_project::ExportOptions {
+                    sample_rate,
+                    channels: 2,
+                    ..rustdaw_project::ExportOptions::default()
+                };
+                let audio = rustdaw_project::render_project_with_progress(
+                    &project,
+                    options,
+                    Vec::new(),
+                    |done, total| {
+                        let ratio =
+                            (done.min(total) * 1_000).checked_div(total).unwrap_or(0) as u32;
+                        worker_progress.store(ratio, Ordering::Relaxed);
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+                format.write(&path, &audio)?;
+                worker_progress.store(1_000, Ordering::Relaxed);
+                Ok(format!(
+                    "Exported {} ({:.2} s, peak {:.3}, {})",
+                    path.display(),
+                    audio.seconds(),
+                    audio.peak(),
+                    format.label()
+                ))
+            })();
+            let _ = sender.send(outcome);
+        });
+        self.export_job = Some(ExportJob {
+            progress,
+            result: receiver,
+            label: format!("Rendering {label}"),
+        });
+        self.status = format!(
+            "Rendering {} as {}...",
+            status_path.display(),
+            format.label()
+        );
+    }
+
+    /// Finish a background export when its worker sends a result.
+    fn poll_export(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.export_job else {
+            return;
+        };
+        let result = job.result.try_recv();
+        match result {
+            Ok(Ok(message)) => {
+                self.status = message;
+                self.export_job = None;
+                self.export_dialog = false;
+            }
+            Ok(Err(error)) => {
+                self.status = format!("Export failed: {error}");
+                self.export_job = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.status = "Export worker stopped without a result".to_string();
+                self.export_job = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+        }
+    }
+
     /// Native file dialogs. They use typed paths, so no extra GUI dependency.
     fn file_dialogs(&mut self, ctx: &egui::Context) {
         if self.flp_dialog {
@@ -593,6 +757,59 @@ impl EditorState {
                 });
             if !open {
                 self.flp_dialog = false;
+            }
+        }
+        if self.export_dialog {
+            let mut open = true;
+            let job_progress = self.export_job.as_ref().map_or(0.0, |job| {
+                f32::from(job.progress.load(Ordering::Relaxed) as u16) / 1_000.0
+            });
+            let job_label = self
+                .export_job
+                .as_ref()
+                .map_or(String::new(), |job| job.label.clone());
+            egui::Window::new("Export Audio")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.label("Output file");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.export_path)
+                            .desired_width(460.0)
+                            .hint_text("song.wav"),
+                    );
+                    egui::ComboBox::from_label("Format")
+                        .selected_text(self.export_format.label())
+                        .show_ui(ui, |ui| {
+                            for format in ExportFormat::ALL {
+                                ui.selectable_value(
+                                    &mut self.export_format,
+                                    format,
+                                    format.label(),
+                                );
+                            }
+                        });
+                    if self.export_job.is_some() {
+                        ui.add(
+                            egui::ProgressBar::new(job_progress.clamp(0.0, 1.0))
+                                .show_percentage()
+                                .animate(true),
+                        );
+                        ui.label(&job_label);
+                    } else {
+                        ui.horizontal(|ui| {
+                            if ui.button("Render").clicked() {
+                                self.start_export();
+                            }
+                            if ui.button("Close").clicked() {
+                                self.export_dialog = false;
+                            }
+                        });
+                    }
+                });
+            if !open {
+                self.export_dialog = false;
             }
         }
     }
@@ -1211,6 +1428,10 @@ impl EditorState {
             ui.menu_button("File", |ui| {
                 if ui.button("Import FLP...").clicked() {
                     self.flp_dialog = true;
+                    ui.close_menu();
+                }
+                if ui.button("Export Audio...").clicked() {
+                    self.export_dialog = true;
                     ui.close_menu();
                 }
                 if ui.button("Save project").clicked() {
@@ -2041,6 +2262,7 @@ impl EditorState {
     /// Draw the whole window. Tests call this without an eframe backend.
     fn show(&mut self, ctx: &egui::Context) {
         self.apply_theme(ctx);
+        self.poll_export(ctx);
         self.advance_window_transports();
         self.apply_shortcuts(ctx);
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
@@ -3188,6 +3410,35 @@ mod tests {
         }
         assert!(EditorState::is_vst3_instrument(instrument));
         assert!(!EditorState::is_vst3_instrument(effect));
+    }
+
+    #[test]
+    fn every_export_format_writes_a_non_empty_file() {
+        let audio = rustdaw_project::RenderedAudio {
+            sample_rate: 48_000,
+            channels: 2,
+            frames: 4_800,
+            samples: (0..9_600)
+                .map(|index| if index % 2 == 0 { 0.35 } else { -0.35 })
+                .collect(),
+        };
+        for format in ExportFormat::ALL {
+            let path = std::env::temp_dir().join(format!(
+                "rustdaw-ui-export-{}-{}.{}",
+                std::process::id(),
+                format.suffix(),
+                format.suffix()
+            ));
+            format.write(&path, &audio).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(!bytes.is_empty(), "{} wrote an empty file", format.label());
+            if format == ExportFormat::Mp3 {
+                assert_eq!(bytes[0], 0xff);
+            } else {
+                assert_eq!(&bytes[..4], b"RIFF");
+            }
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[test]

@@ -156,6 +156,17 @@ pub fn render_project(
     options: ExportOptions,
     instruments: Vec<(u32, Box<dyn Instrument>)>,
 ) -> Result<RenderedAudio, ProjectError> {
+    render_project_with_progress(project, options, instruments, |_, _| {})
+}
+
+/// Render a project and report progress after every block. `done` and `total`
+/// count rendered frames, including the latency trim and the tail.
+pub fn render_project_with_progress(
+    project: &Project,
+    options: ExportOptions,
+    instruments: Vec<(u32, Box<dyn Instrument>)>,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<RenderedAudio, ProjectError> {
     let end_tick = if options.end_tick > 0 {
         options.end_tick
     } else {
@@ -260,6 +271,10 @@ pub fn render_project(
             plane.extend_from_slice(&block.channel(channel)[..take]);
         }
         cursor += take as u64;
+        progress(
+            usize::try_from(cursor.min(target)).unwrap_or(usize::MAX),
+            frames,
+        );
     }
 
     let from = usize::try_from(start_sample.saturating_add(latency))
@@ -790,6 +805,58 @@ mod tests {
     }
 
     #[test]
+    fn progress_reports_every_block_and_reaches_the_end() {
+        let project = project();
+        let options = ExportOptions {
+            channels: 1,
+            end_tick: 96,
+            ..ExportOptions::default()
+        };
+        let mut seen = Vec::new();
+        let audio = render_project_with_progress(&project, options, Vec::new(), |done, total| {
+            seen.push((done, total));
+        })
+        .unwrap();
+        assert!(!seen.is_empty());
+        assert_eq!(seen.last().copied(), Some((audio.frames, audio.frames)));
+        assert!(seen.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    }
+
+    #[test]
+    fn a_hosted_insert_is_in_the_offline_render() {
+        let path = std::path::PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !path.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let mut project = project();
+        project
+            .add_plugin(crate::PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: path.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        let audio = render_project(
+            &project,
+            ExportOptions {
+                channels: 2,
+                end_tick: 96,
+                ..ExportOptions::default()
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(audio.peak() > 1e-4, "effect chain rendered silence");
+    }
+
+    #[test]
     fn wav_round_trips_through_hound() {
         let project = project();
         let audio = render_project(
@@ -816,6 +883,13 @@ mod tests {
         write_wav(&path, &audio, WavDepth::Float32).unwrap();
         let reader = hound::WavReader::open(&path).unwrap();
         assert_eq!(reader.spec().sample_format, hound::SampleFormat::Float);
+        std::fs::remove_file(path).unwrap();
+
+        let path = temp_path("wav");
+        write_wav(&path, &audio, WavDepth::Int24).unwrap();
+        let reader = hound::WavReader::open(&path).unwrap();
+        assert_eq!(reader.spec().bits_per_sample, 24);
+        assert_eq!(reader.len() as usize, audio.frames * 2);
         std::fs::remove_file(path).unwrap();
     }
 

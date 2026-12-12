@@ -31,7 +31,8 @@ pub mod windows;
 
 pub use audio_clip::AudioClip;
 pub use export::{
-    render_project, write_flac, write_mp3, write_wav, ExportOptions, RenderedAudio, WavDepth,
+    render_project, render_project_with_progress, write_flac, write_mp3, write_wav, ExportOptions,
+    RenderedAudio, WavDepth,
 };
 pub use flp::{import_flp, import_flp_bytes, FlpImport};
 pub use loop_points::LoopPoints;

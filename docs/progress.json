@@ -466,7 +466,7 @@
         {
           "name": "Audio export",
           "status": "done",
-          "progress": "patterns + timeline audio clips through track strips and hosted inserts"
+          "progress": "File > Export Audio runs a background offline render with progress; WAV 16/24/32 and MP3 use the live strip, instrument and insert path"
         },
         {
           "name": "MP3 export",
