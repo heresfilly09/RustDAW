@@ -1483,6 +1483,23 @@ mod tests {
     }
 
     #[test]
+    fn every_panel_draws_without_panicking() {
+        let mut state = EditorState::demo();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                state.step_grid(ui);
+                state.automation_curve(ui);
+                state.sample_browser(ui);
+                state.channel_rack(ui);
+                state.playlist_view(ui);
+            });
+        });
+        assert_eq!(state.rack.len(), 2);
+        assert!(!state.project.arrangement().clips().is_empty());
+    }
+
+    #[test]
     fn the_rack_lists_two_channels_and_undoes_a_step() {
         let mut state = EditorState::demo();
         assert_eq!(state.rack.len(), 2);
