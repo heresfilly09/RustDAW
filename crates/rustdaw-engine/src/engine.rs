@@ -51,6 +51,7 @@ pub struct Engine {
     channel_blocks: [Option<AudioBlock>; MAX_INSTRUMENT_CHANNELS],
     channel_slot: [Option<usize>; MAX_INSTRUMENT_CHANNELS],
     render_blocks: Vec<AudioBlock>,
+    isolate_channel_instruments: bool,
     default_block: Option<AudioBlock>,
     default_slot: usize,
     routing_started: bool,
@@ -86,6 +87,7 @@ impl Engine {
             channel_blocks: [const { None }; MAX_INSTRUMENT_CHANNELS],
             channel_slot: [None; MAX_INSTRUMENT_CHANNELS],
             render_blocks: Vec::new(),
+            isolate_channel_instruments: false,
             default_block: Some(AudioBlock::new(config.channels, config.block_frames)?),
             default_slot: 0,
             routing_started: false,
@@ -105,25 +107,27 @@ impl Engine {
         if self.lanes.is_empty() {
             return Err(EngineError::NoLanes);
         }
-        for channel in 0..MAX_INSTRUMENT_CHANNELS {
-            let Some(instrument) = self.channel_instruments[channel].as_ref() else {
-                continue;
-            };
-            let latency = instrument.latency();
-            let block = self.channel_blocks[channel].take().ok_or_else(|| {
-                EngineError::Worker(format!("channel {channel} has no render block"))
-            })?;
-            self.lanes.add_input(latency)?;
-            self.channel_slot[channel] = Some(self.render_blocks.len());
-            self.render_blocks.push(block);
+        if !self.isolate_channel_instruments {
+            for channel in 0..MAX_INSTRUMENT_CHANNELS {
+                let Some(instrument) = self.channel_instruments[channel].as_ref() else {
+                    continue;
+                };
+                let latency = instrument.latency();
+                let block = self.channel_blocks[channel].take().ok_or_else(|| {
+                    EngineError::Worker(format!("channel {channel} has no render block"))
+                })?;
+                self.lanes.add_input(latency)?;
+                self.channel_slot[channel] = Some(self.render_blocks.len());
+                self.render_blocks.push(block);
+            }
+            let default = self
+                .default_block
+                .take()
+                .ok_or_else(|| EngineError::Worker("default input has no block".into()))?;
+            self.lanes.add_input(0)?;
+            self.default_slot = self.render_blocks.len();
+            self.render_blocks.push(default);
         }
-        let default = self
-            .default_block
-            .take()
-            .ok_or_else(|| EngineError::Worker("default input has no block".into()))?;
-        self.lanes.add_input(0)?;
-        self.default_slot = self.render_blocks.len();
-        self.render_blocks.push(default);
         self.lanes.enable_latency_compensation()?;
         self.lanes.prepare(self.workers)?;
         self.routing_started = true;
@@ -133,6 +137,22 @@ impl Engine {
     /// True when the input list and the PDC are fixed.
     pub const fn routing_started(&self) -> bool {
         self.routing_started
+    }
+
+    /// Keep channel instruments out of the mixed output. The caller reads each
+    /// channel block with [`Self::channel_block`] and processes it separately.
+    /// Call this before routing starts.
+    pub fn set_channel_instruments_isolated(&mut self, isolated: bool) -> Result<(), EngineError> {
+        if self.routing_started {
+            return Err(EngineError::LatencyLocked);
+        }
+        self.isolate_channel_instruments = isolated;
+        Ok(())
+    }
+
+    /// The last rendered block of one channel instrument, when isolated.
+    pub fn channel_block(&self, channel: usize) -> Option<&AudioBlock> {
+        self.channel_blocks.get(channel)?.as_ref()
     }
 
     /// Device block shape.
@@ -292,8 +312,10 @@ impl Engine {
             notes,
             note_sink,
             channel_instruments,
+            channel_blocks,
             channel_slot,
             render_blocks,
+            isolate_channel_instruments,
             default_slot,
             instrument,
             workers,
@@ -318,6 +340,23 @@ impl Engine {
             match event.data {
                 EngineEvent::LaneGain { lane, gain } => lanes.set_gain(lane, gain)?,
             }
+        }
+        if *isolate_channel_instruments {
+            for (channel, instrument) in channel_instruments.iter_mut().enumerate() {
+                let Some(instrument) = instrument else {
+                    continue;
+                };
+                let block = channel_blocks
+                    .get_mut(channel)
+                    .and_then(Option::as_mut)
+                    .ok_or_else(|| {
+                        EngineError::Worker(format!("channel {channel} has no render block"))
+                    })?;
+                block.clear();
+                instrument.render(block)?;
+            }
+            lanes.render_mixed(context, output, *workers, &[])?;
+            return Ok(());
         }
         for (channel, instrument) in channel_instruments.iter_mut().enumerate() {
             let Some(instrument) = instrument else {

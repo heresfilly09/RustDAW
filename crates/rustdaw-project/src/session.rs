@@ -22,9 +22,7 @@ use crossbeam_channel::{Receiver, Sender};
 use rustdaw_effects::{Limiter, LimiterParams};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind, SineInstrument};
-use rustdaw_mixer::{
-    AuxBus, ChannelStrip, InsertChain, InsertEffect, InsertedInstrument, Send, SendBank,
-};
+use rustdaw_mixer::{AuxBus, ChannelStrip, InsertChain, InsertEffect, Send, SendBank};
 use rustdaw_playlist::automation::AutomationClip;
 use rustdaw_playlist::{Marker, Region, TimeSigMap};
 use rustdaw_plugins::{ClapProcessor, Vst3Instance};
@@ -288,18 +286,17 @@ impl PlaybackSession {
         arrangement: Arrangement,
         tempo: TempoMap,
     ) -> Result<Self, ProjectError> {
-        Self::new_with_plugin_chains(engine, bank, arrangement, tempo, Vec::new(), Vec::new())
+        Self::new_with_plugin_chains(engine, bank, arrangement, tempo, Vec::new())
     }
 
-    /// Build a stopped session with loaded plugin chains. `pattern_chains`
-    /// wrap each track's sine instrument, so pattern notes run through them.
-    /// `strip_chains` process timeline audio clips on each channel strip.
+    /// Build a stopped session with one plugin chain per channel strip. The
+    /// engine renders each instrument into an isolated channel block, and the
+    /// strip processes that block and the timeline clips together.
     pub fn new_with_plugin_chains(
         mut engine: Engine,
         bank: PatternBank,
         arrangement: Arrangement,
         tempo: TempoMap,
-        pattern_chains: Vec<(u32, InsertChain)>,
         strip_chains: Vec<(u32, InsertChain)>,
     ) -> Result<Self, ProjectError> {
         let config = engine.config();
@@ -335,24 +332,20 @@ impl PlaybackSession {
                 porta: event.porta,
             })
             .collect();
-        let loaded_plugins = pattern_chains.iter().map(|(_, chain)| chain.len()).sum();
-        let mut pattern_chains: BTreeMap<u32, InsertChain> = pattern_chains.into_iter().collect();
-        for track in 0..arrangement.track_count.min(128) {
-            let chain = pattern_chains.remove(&track).unwrap_or(
-                InsertChain::new(
-                    format!("track {track} inserts"),
-                    config.channels,
-                    config.block_frames,
-                )
-                .map_err(|error| ProjectError::Transport(error.to_string()))?,
-            );
+        let loaded_plugins = strip_chains.iter().map(|(_, chain)| chain.len()).sum();
+        let track_count = arrangement.track_count;
+        engine
+            .set_channel_instruments_isolated(true)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        for track in 0..track_count.min(128) {
+            if engine.has_channel_instrument(track as usize) {
+                continue;
+            }
             let mut sine = SineInstrument::new(config.sample_rate)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
             sine.set_gain(0.2);
-            let instrument = InsertedInstrument::new(config.sample_rate, sine, chain)
-                .map_err(|error| ProjectError::Transport(error.to_string()))?;
             engine
-                .set_channel_instrument(track as usize, instrument)
+                .set_channel_instrument(track as usize, sine)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
         }
         engine
@@ -389,7 +382,7 @@ impl PlaybackSession {
                 .map_err(|error| ProjectError::Transport(error.to_string()))?,
             );
         }
-        Ok(Self {
+        let mut session = Self {
             engine,
             transport,
             click,
@@ -438,7 +431,11 @@ impl PlaybackSession {
             limiter_enabled: false,
             limiter_ceiling_db: -0.2,
             limiter_block,
-        })
+        };
+        for track in 0..track_count.min(128) {
+            session.ensure_track_strip(track)?;
+        }
+        Ok(session)
     }
 
     /// A sender for live MIDI events. A full queue drops the newest event;
@@ -585,6 +582,19 @@ impl PlaybackSession {
         &self.audio_clips
     }
 
+    /// Replace every timeline audio clip. Playback keeps running and the next
+    /// block reads the new clip placement.
+    pub fn replace_audio_clips(
+        &mut self,
+        clips: Vec<(u32, Tick, TimelineClipSpec)>,
+    ) -> Result<(), ProjectError> {
+        self.audio_clips.clear();
+        for (track, start, spec) in clips {
+            self.add_audio_clip_source(track, start, spec)?;
+        }
+        Ok(())
+    }
+
     /// Which timeline the session plays.
     pub const fn play_mode(&self) -> PlaybackMode {
         self.mode
@@ -679,8 +689,18 @@ impl PlaybackSession {
             })
             .collect();
         self.end_tick = end_tick;
-        if !was_running {
-            self.reset_engine();
+        self.reset_engine();
+        if was_running {
+            let start = self.transport.position_tick();
+            if self.transport.loop_points().is_enabled() {
+                let end = self.transport.loop_points().end();
+                if start < end {
+                    self.schedule_range(start, end, 0, None)?;
+                }
+                self.schedule_pass(1)?;
+            } else {
+                self.schedule_range(start, self.end_tick.max(start.saturating_add(1)), 0, None)?;
+            }
         }
         Ok(())
     }
@@ -1032,6 +1052,50 @@ impl PlaybackSession {
             .external_mut()
     }
 
+    /// Load one project plugin into a live strip chain. Playback keeps running
+    /// and the new insert processes the next block.
+    pub fn add_project_plugin(
+        &mut self,
+        track: u32,
+        plugin: &PluginReferenceData,
+    ) -> Result<usize, ProjectError> {
+        self.ensure_track_strip(track)?;
+        let config = self.engine.config();
+        let effect = load_session_effect(
+            plugin,
+            config.sample_rate,
+            config.channels,
+            config.block_frames,
+        )
+        .ok_or_else(|| ProjectError::Transport(format!("cannot load plugin {}", plugin.name)))?;
+        let slot = self.channel_strips[track as usize]
+            .as_mut()
+            .ok_or_else(|| ProjectError::Transport("track strip is missing".to_string()))?
+            .inserts_mut()
+            .add(effect)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        self.loaded_plugins = self.loaded_plugins.saturating_add(1);
+        Ok(slot)
+    }
+
+    /// Remove one hosted insert from a live strip chain. Playback keeps
+    /// running and the later slots shift down.
+    pub fn remove_insert(&mut self, track: u32, slot: usize) -> bool {
+        let Some(strip) = self
+            .channel_strips
+            .get_mut(track as usize)
+            .and_then(Option::as_mut)
+        else {
+            return false;
+        };
+        if strip.inserts_mut().remove(slot).is_some() {
+            self.loaded_plugins = self.loaded_plugins.saturating_sub(1);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Set a normalized parameter on a loaded VST3 strip insert.
     pub fn set_plugin_parameter(
         &mut self,
@@ -1148,6 +1212,7 @@ impl PlaybackSession {
         self.engine
             .render_next(output)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        output.clear();
         self.apply_automation(block.start_tick as Tick)?;
         self.mix_audio_clips(output, &block, block_start)?;
         if self.recording {
@@ -1564,17 +1629,30 @@ impl PlaybackSession {
         block: &TransportBlock,
         start_sample: u64,
     ) -> Result<(), ProjectError> {
-        if self.audio_clips.is_empty() {
-            return Ok(());
-        }
         let rate = f64::from(self.transport.sample_rate());
         let seconds_per_tick = self.transport.seconds_per_tick_at(block.start_tick);
         let frames_per_tick = (rate * seconds_per_tick).max(1.0);
         let wrap = block.loop_wrap;
         let output_channels = output.channels();
         let frames = output.frames();
-        for track in self.track_blocks.iter_mut().flatten() {
-            track.clear();
+        {
+            let Self {
+                engine,
+                track_blocks,
+                ..
+            } = self;
+            for (track, block) in track_blocks.iter_mut().enumerate() {
+                let Some(block) = block.as_mut() else {
+                    continue;
+                };
+                if let Some(pattern) = engine.channel_block(track) {
+                    block
+                        .copy_from(pattern)
+                        .map_err(|error| ProjectError::Transport(error.to_string()))?;
+                } else {
+                    block.clear();
+                }
+            }
         }
         for frame in 0..frames {
             let tick = match wrap {
@@ -1708,18 +1786,15 @@ impl PlaybackSession {
     }
 }
 
-/// Chains for pattern notes and timeline audio clips, grouped by track.
-pub type ProjectPluginChains = (Vec<(u32, InsertChain)>, Vec<(u32, InsertChain)>);
-
-/// Load every inserted VST3 or CLAP reference twice: one chain wraps the
-/// track's pattern instrument and one chain runs on the channel strip that
-/// processes timeline audio clips. A module that cannot load is skipped.
+/// Load one insert chain per track. The chain lives on the channel strip and
+/// processes pattern instrument output and timeline audio clips together. A
+/// module that cannot load is skipped.
 pub fn project_plugin_chains(
     project: &Project,
     sample_rate: u32,
     channels: usize,
     frames: usize,
-) -> Result<ProjectPluginChains, ProjectError> {
+) -> Result<Vec<(u32, InsertChain)>, ProjectError> {
     let mut by_track: BTreeMap<u32, Vec<&PluginReferenceData>> = BTreeMap::new();
     for plugin in project.plugins() {
         if let (Some(track), Some(_)) = (plugin.track, plugin.insert) {
@@ -1729,31 +1804,21 @@ pub fn project_plugin_chains(
             by_track.entry(index as u32).or_default().push(plugin);
         }
     }
-    let mut pattern_chains = Vec::new();
-    let mut strip_chains = Vec::new();
+    let mut chains = Vec::new();
     for (track, mut plugins) in by_track {
         plugins.sort_by_key(|plugin| plugin.insert.unwrap_or(0));
-        let mut pattern =
-            InsertChain::new(format!("track {track} pattern inserts"), channels, frames)
-                .map_err(|error| ProjectError::Transport(error.to_string()))?;
-        let mut strip = InsertChain::new(format!("track {track} strip inserts"), channels, frames)
+        let mut chain = InsertChain::new(format!("track {track} inserts"), channels, frames)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
         for plugin in plugins {
             if let Some(effect) = load_session_effect(plugin, sample_rate, channels, frames) {
-                let _ = pattern.add(effect);
-            }
-            if let Some(effect) = load_session_effect(plugin, sample_rate, channels, frames) {
-                let _ = strip.add(effect);
+                let _ = chain.add(effect);
             }
         }
-        if !pattern.is_empty() {
-            pattern_chains.push((track, pattern));
-        }
-        if !strip.is_empty() {
-            strip_chains.push((track, strip));
+        if !chain.is_empty() {
+            chains.push((track, chain));
         }
     }
-    Ok((pattern_chains, strip_chains))
+    Ok(chains)
 }
 
 fn load_session_effect(
@@ -1840,6 +1905,7 @@ mod tests {
     use crate::Project;
     use rustdaw_engine::graph::Constant;
     use rustdaw_engine::{DeviceConfig, Lane, LaneSet, SineInstrument};
+    use rustdaw_mixer::InsertedInstrument;
     use rustdaw_playlist::automation::{AutomationMode, AutomationPoint, AutomationTarget};
     use rustdaw_playlist::automation_editor::AutomationEditor;
     use rustdaw_sequencer::note::Note;
@@ -1928,6 +1994,14 @@ mod tests {
             .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
     }
 
+    fn zero_crossings(block: &AudioBlock) -> usize {
+        block
+            .channel(0)
+            .windows(2)
+            .filter(|pair| pair[0].signum() != pair[1].signum())
+            .count()
+    }
+
     #[test]
     fn stopped_is_silent_and_play_and_stop_gate_the_engine() {
         let mut session = make_session(true);
@@ -1987,6 +2061,41 @@ mod tests {
     }
 
     #[test]
+    fn a_live_note_edit_plays_in_the_current_loop() {
+        let mut session = make_session(true);
+        session.set_loop(0, 48).unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+        }
+        let before = session.transport().position_tick();
+        assert!(before > 0);
+        let mut bank = PatternBank::new();
+        let id = bank.create("edit", 1).unwrap();
+        bank.get_mut(id)
+            .unwrap()
+            .notes
+            .add(Note::new(72, 24, 24).unwrap())
+            .unwrap();
+        let mut arrangement = Arrangement::new(1).unwrap();
+        arrangement
+            .add_clip(Clip::new(id, 0, 0, 48, 0).unwrap())
+            .unwrap();
+        session.reload_timeline(&bank, &arrangement).unwrap();
+        assert!(session.transport().position_tick() >= before);
+        let mut crossings = 0;
+        for _ in 0..14 {
+            session.render(&mut block).unwrap();
+            crossings = crossings.max(zero_crossings(&block));
+        }
+        assert!(
+            crossings >= 8,
+            "the edited note did not play in the current loop: {crossings} crossings"
+        );
+    }
+
+    #[test]
     fn the_master_limiter_clamps_loud_audio_to_the_ceiling() {
         let path = constant_wav(0.5);
         let mut session = make_stereo_session();
@@ -2037,6 +2146,86 @@ mod tests {
         }
         assert!(unlimited > 1.0, "bypassed limiter changed the level");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_external_vst3_channel_instrument_reaches_the_output() {
+        let path = std::path::PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT.vst3",
+        );
+        if !path.is_dir() {
+            eprintln!("Surge XT is not installed; skipping");
+            return;
+        }
+        let config = DeviceConfig::new(RATE, 2, FRAMES).unwrap();
+        let mut lanes = LaneSet::new(2, FRAMES).unwrap();
+        let mut lane = Lane::new("silent", 2, FRAMES).unwrap();
+        lane.add(Constant::new(0.0)).unwrap();
+        lanes.add(lane).unwrap();
+        let mut engine = Engine::new(config, lanes, 1).unwrap();
+        let instrument = rustdaw_plugins::Vst3Instrument::load(&path, RATE, FRAMES, 2).unwrap();
+        let mut chain = InsertChain::new("channel 0", 2, FRAMES).unwrap();
+        chain
+            .add(InsertEffect::limiter(
+                rustdaw_effects::Limiter::new(RATE).unwrap(),
+            ))
+            .unwrap();
+        engine
+            .set_channel_instrument(0, InsertedInstrument::new(RATE, instrument, chain).unwrap())
+            .unwrap();
+        let mut session = PlaybackSession::new(
+            engine,
+            PatternBank::new(),
+            Arrangement::new(1).unwrap(),
+            TempoMap::new(120.0).unwrap(),
+        )
+        .unwrap();
+        let midi = session.midi_sender();
+        session.handle().play();
+        let mut block = AudioBlock::new(2, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        midi.send(LiveMidiEvent {
+            channel: 0,
+            kind: LiveMidiKind::NoteOn,
+            data1: 60,
+            data2: 100,
+        })
+        .unwrap();
+        let mut peak = 0.0_f32;
+        for _ in 0..20 {
+            session.render(&mut block).unwrap();
+            peak = peak.max(block_meter(&block).0);
+        }
+        assert!(peak > 0.01, "the VST3 instrument was silent: {peak}");
+    }
+
+    #[test]
+    fn pattern_notes_run_through_the_track_strip_and_sends() {
+        let mut session = make_session(true);
+        session
+            .set_track_strip(
+                0,
+                TrackStripSettings {
+                    gain_db: -96.0,
+                    ..TrackStripSettings::default()
+                },
+            )
+            .unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        let mut dry = 0.0_f32;
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+            dry = dry.max(peak(&block));
+        }
+        assert_eq!(dry, 0.0, "the pattern bypassed the track fader");
+        session.set_send_level(0, 0, 0.5).unwrap();
+        let mut aux = 0.0_f32;
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+            aux = aux.max(session.aux_return_meter(0).unwrap().0);
+        }
+        assert!(aux > 0.0, "the pattern did not reach the send bus");
     }
 
     #[test]

@@ -291,7 +291,7 @@ fn build_session(project: &Project) -> Result<(PlaybackSession, SessionHandle), 
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
     let engine = Engine::new(config, lanes, 1)
         .map_err(|error| ProjectError::Transport(error.to_string()))?;
-    let (pattern_chains, strip_chains) = crate::session::project_plugin_chains(
+    let strip_chains = crate::session::project_plugin_chains(
         project,
         config.sample_rate,
         config.channels,
@@ -302,7 +302,6 @@ fn build_session(project: &Project) -> Result<(PlaybackSession, SessionHandle), 
         project.bank().clone(),
         project.arrangement().clone(),
         project.tempo().clone(),
-        pattern_chains,
         strip_chains,
     )?;
     project.apply_to_session(&mut session)?;
@@ -447,6 +446,71 @@ mod tests {
             (restored - 0.37).abs() < 0.01,
             "parameter restored as {restored}"
         );
+    }
+
+    #[test]
+    fn one_plugin_instance_processes_pattern_and_clip_audio() {
+        let plugin = PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !plugin.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let parameter = {
+            let source = Vst3Instance::load_with(&plugin, 48_000.0, WINDOW_BLOCK_FRAMES).unwrap();
+            source
+                .parameters()
+                .iter()
+                .find(|parameter| parameter.steps <= 0)
+                .or_else(|| source.parameters().first())
+                .unwrap()
+                .id
+        };
+        let audio = std::env::temp_dir().join(format!(
+            "rustdaw-one-instance-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let rendered = crate::RenderedAudio {
+            sample_rate: 48_000,
+            channels: 1,
+            frames: 4_000,
+            samples: vec![0.5; 4_000],
+        };
+        crate::write_wav(&audio, &rendered, crate::WavDepth::Float32).unwrap();
+        let mut project = played_project("One instance");
+        project.add_audio_clip(0, 0, &audio).unwrap();
+        project
+            .add_plugin(PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: plugin.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        let mut windows = ProjectWindows::new();
+        let id = windows.open(project).unwrap();
+        let session = windows.window_mut(id).unwrap().session_mut();
+        assert_eq!(session.loaded_plugin_count(), 1);
+        session.set_plugin_parameter(0, 0, parameter, 0.55).unwrap();
+        let restored = session.plugin_parameter(0, 0, parameter).unwrap();
+        assert!((restored - 0.55).abs() < 0.01);
+        session.handle().play();
+        let mut block = AudioBlock::new(WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES).unwrap();
+        let mut peak = 0.0_f32;
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+            peak = peak.max(block_meter(&block));
+        }
+        assert!(peak > 1e-4, "the shared plugin instance was silent");
+        std::fs::remove_file(audio).unwrap();
     }
 
     #[test]

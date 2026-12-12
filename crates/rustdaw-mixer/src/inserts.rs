@@ -391,6 +391,15 @@ impl InsertChain {
         Ok(index)
     }
 
+    /// Remove one slot and shift the later slots down. The render path reads
+    /// the new chain on the next block.
+    pub fn remove(&mut self, index: usize) -> Option<InsertSlot> {
+        if index >= self.slots.len() {
+            return None;
+        }
+        Some(self.slots.remove(index))
+    }
+
     /// Bypass or re-enable one slot.
     pub fn set_enabled(&mut self, index: usize, enabled: bool) -> Result<(), InsertError> {
         let slot = self

@@ -969,6 +969,26 @@ impl Project {
         Ok(transport)
     }
 
+    /// Every timeline audio clip as a session spec, for a live reload.
+    pub fn audio_clip_specs(&self) -> Vec<(u32, Tick, crate::TimelineClipSpec)> {
+        self.audio_clips
+            .iter()
+            .map(|clip| {
+                (
+                    clip.track,
+                    clip.start,
+                    crate::TimelineClipSpec {
+                        path: clip.path.clone(),
+                        source: Arc::clone(&clip.source),
+                        length_tick: clip.length,
+                        offset_frames: clip.offset_frames,
+                        gain: clip.gain,
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// Apply the project clock, loop, metronome and track strips to a live
     /// session. Call this before the first render.
     pub fn apply_to_session(

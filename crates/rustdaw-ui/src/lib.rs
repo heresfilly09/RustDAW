@@ -551,6 +551,17 @@ impl EditorState {
         self.sync_editor_project();
     }
 
+    /// Replace the active session's timeline clips from the editor project.
+    pub fn sync_audio_clips(&mut self) {
+        let specs = self.project.audio_clip_specs();
+        if let Some(window) = self.project_windows.active_mut() {
+            window.set_project(self.project.clone());
+            if let Err(error) = window.session_mut().replace_audio_clips(specs) {
+                self.status = error.to_string();
+            }
+        }
+    }
+
     /// Write the drawn automation curve into the project and live session.
     pub fn sync_automation(&mut self) {
         let clip = self.automation.clip().clone();
@@ -1364,24 +1375,58 @@ impl EditorState {
         match self.project.add_plugin(reference.clone()) {
             Ok(()) => {
                 self.history.commit("Load plugin", before);
-                if let Some(id) = self.project_windows.active_id() {
-                    if let Err(error) = self
-                        .project_windows
-                        .replace_project(id, self.project.clone())
+                let mut live = false;
+                if let Some(window) = self.project_windows.active_mut() {
+                    window.set_project(self.project.clone());
+                    match window
+                        .session_mut()
+                        .add_project_plugin(self.selected_track as u32, &reference)
                     {
-                        self.status = error.to_string();
-                        return;
+                        Ok(_) => live = true,
+                        Err(error) => self.status = error.to_string(),
                     }
                 }
                 self.status = format!(
-                    "Loaded {} on track {} insert {}; press Play",
+                    "Loaded {} on track {} insert {}{}",
                     plugin.name,
                     track + 1,
-                    slot + 1
+                    slot + 1,
+                    if live { " live" } else { " into the project" }
                 );
             }
             Err(error) => self.status = error.to_string(),
         }
+    }
+
+    /// Remove every hosted insert from the selected track without stopping.
+    fn remove_track_plugins(&mut self) {
+        let Some(track_index) = self
+            .project
+            .tracks()
+            .get(self.selected_track)
+            .map(|_| self.selected_track)
+        else {
+            self.status = "Select a track first".to_string();
+            return;
+        };
+        let Some(track_id) = self.project.tracks().get(track_index).map(|track| track.id) else {
+            return;
+        };
+        let ids: Vec<u64> = self
+            .project
+            .plugins()
+            .iter()
+            .filter(|plugin| plugin.track == Some(track_id))
+            .map(|plugin| plugin.id)
+            .collect();
+        for id in ids {
+            self.project.remove_plugin(id);
+        }
+        if let Some(window) = self.project_windows.active_mut() {
+            window.set_project(self.project.clone());
+            while window.session_mut().remove_insert(track_index as u32, 0) {}
+        }
+        self.status = format!("Removed inserts from track {}", track_index + 1);
     }
 
     /// Plugin scanner page.
@@ -1395,14 +1440,19 @@ impl EditorState {
             }
         });
         ui.label(&self.plugin_status);
-        ui.label(format!(
-            "Load target: track {} ({})",
-            self.selected_track + 1,
-            self.project
-                .tracks()
-                .get(self.selected_track)
-                .map_or("none", |track| track.name.as_str())
-        ));
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Load target: track {} ({})",
+                self.selected_track + 1,
+                self.project
+                    .tracks()
+                    .get(self.selected_track)
+                    .map_or("none", |track| track.name.as_str())
+            ));
+            if ui.button("Remove track inserts").clicked() {
+                self.remove_track_plugins();
+            }
+        });
         ui.separator();
         let plugins = self.plugins.clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -2059,12 +2109,8 @@ impl EditorState {
         clip.track = track;
         clip.start = start;
         self.history.commit("Move audio clip", before);
-        if let Some(window) = self.project_windows.active_mut() {
-            if let Err(error) = self.project.apply_to_session(window.session_mut()) {
-                self.status = error.to_string();
-                return;
-            }
-        }
+        self.sync_editor_project();
+        self.sync_audio_clips();
         self.status = format!("Moved audio clip {id} to track {track} at tick {start}");
     }
 
@@ -2074,12 +2120,7 @@ impl EditorState {
         match self.project.move_clip(index, track, start) {
             Ok(()) => {
                 self.history.commit("Move clip", before);
-                if let Some(window) = self.project_windows.active_mut() {
-                    if let Err(error) = self.project.apply_to_session(window.session_mut()) {
-                        self.status = error.to_string();
-                        return;
-                    }
-                }
+                self.sync_editor_project();
                 self.status = format!("Moved clip {index} to track {track} at tick {start}");
             }
             Err(error) => self.status = error.to_string(),
@@ -2299,6 +2340,8 @@ impl EditorState {
         match self.project.add_audio_clip(0, tick, &path) {
             Ok(id) => {
                 self.history.commit("Add audio clip", before);
+                self.sync_editor_project();
+                self.sync_audio_clips();
                 self.browser_status =
                     format!("Added {name} to the timeline at tick {tick} (clip {id})")
             }
@@ -2842,8 +2885,13 @@ mod tests {
                     .unwrap(),
             ];
         state.selected_track = 0;
-        state.load_plugin(0);
+        state.play_active();
+        state.advance_window_transports();
+        state.advance_window_transports();
         let id = state.project_windows.active_id().unwrap();
+        assert!(state.project_windows.window(id).unwrap().info().playing);
+        state.load_plugin(0);
+        assert!(state.project_windows.window(id).unwrap().info().playing);
         assert_eq!(
             state
                 .project_windows
@@ -2853,7 +2901,6 @@ mod tests {
                 .loaded_plugin_count(),
             1
         );
-        state.play_active();
         let mut peak = 0.0_f32;
         for _ in 0..8 {
             state.advance_window_transports();
@@ -2868,6 +2915,17 @@ mod tests {
             );
         }
         assert!(peak > 1e-4, "the browser-loaded plugin produced silence");
+        state.remove_track_plugins();
+        assert!(state.project_windows.window(id).unwrap().info().playing);
+        assert_eq!(
+            state
+                .project_windows
+                .window(id)
+                .unwrap()
+                .session()
+                .loaded_plugin_count(),
+            0
+        );
         state.stop_active();
     }
 

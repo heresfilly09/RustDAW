@@ -306,7 +306,7 @@
         {
           "name": "Audio clips",
           "status": "done",
-          "progress": "WAV/FLAC/MP3 playback through the track strip, its hosted inserts and its sends; a test lowers fader gain and a Surge XT insert test proves the clip is processed; pattern notes still use an engine instrument and bypass the strip, tracked in issue 7"
+          "progress": "WAV/FLAC/MP3 playback and pattern notes share one track strip, its hosted inserts and its sends; a test lowers fader gain and proves both sources are silenced while the send still feeds the aux, and a Surge XT insert test proves the clip is processed"
         },
         {
           "name": "Automation lanes",
@@ -526,7 +526,7 @@
         {
           "name": "Window framework",
           "status": "done",
-          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the visible editor project is the source, and Play, note edits and mixer changes sync it into the active window's project and live session; a piano-roll edit while playing reloads the schedule for a later loop pass; Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
+          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the visible editor project is the source, and Play, note edits and mixer changes sync it into the active window's project and live session; a piano-roll edit while playing resets and reschedules from the current playhead, so the note plays in the current loop pass; Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
         },
         {
           "name": "Full-chain smoke test",
@@ -541,12 +541,12 @@
         {
           "name": "Mixer view",
           "status": "done",
-          "progress": "channel strips show gain, pan, mute, solo, five send levels and insert names; each send feeds a real aux return bus that sums into the master, and timeline audio clips route through the strip, its hosted inserts and its sends; the master strip gain and lookahead limiter with its ceiling process the session output; peak/RMS meters read the active session's track, aux and master blocks"
+          "progress": "channel strips show gain, pan, mute, solo, five send levels and insert names; each send feeds a real aux return bus that sums into the master, and pattern notes plus timeline audio clips route through the same strip, hosted inserts and sends; the master strip gain and lookahead limiter with its ceiling process the session output; peak/RMS meters read the active session's track, aux and master blocks"
         },
         {
           "name": "Piano roll view",
           "status": "done",
-          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; the roll loads the selected project pattern and writes every note, velocity, move and resize back into it, and the app --editor path opens it"
+          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; the roll loads the selected project pattern and writes every note, velocity, move and resize back into it; while playing, an edit reschedules from the current playhead so it is audible in the current loop, and the app --editor path opens it"
         },
         {
           "name": "Playlist view",
@@ -556,12 +556,12 @@
         {
           "name": "Sample browser / preview",
           "status": "done",
-          "progress": "scans a folder for WAV/FLAC/MP3, decodes a preview at the device rate on a separate CPAL bus, and drags a file onto the timeline as an audio clip"
+          "progress": "scans a folder for WAV/FLAC/MP3, decodes a preview at the device rate on a separate CPAL bus, and drags a file onto the timeline as an audio clip that reloads into the playing session without a stop"
         },
         {
           "name": "Plugin browser",
           "status": "done",
-          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert, loads the VST3 or CLAP module into the pattern insert chain and the channel strip, restores its saved state blob on project open, records one undo step, and copies the live VST3 state into the project on Ctrl+S; a browser test loads Surge XT Effects, rebuilds the session and plays non-silent processed pattern audio; save/reload tests prove a changed VST3 parameter comes back from the state blob"
+          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert and swaps one instance directly into the live strip chain without stopping playback, so the same plugin processes pattern notes and clips; Remove track inserts removes the chain live, the saved state blob restores on project open, each load records one undo step, and Ctrl+S copies the live VST3 state into the project; a browser test loads Surge XT Effects while playing, proves playback continues with one loaded instance and non-silent processed pattern audio, then removes it while playback continues; save/reload tests prove a changed VST3 parameter comes back from the state blob"
         },
         {
           "name": "Keyboard shortcuts",
