@@ -21,6 +21,10 @@ use rustdaw_sequencer::rack::ChannelRack;
 use rustdaw_sequencer::step::StepSequencer;
 use rustdaw_sequencer::{PatternBank, Tick, TICKS_PER_STEP};
 
+mod settings;
+
+use settings::UiSettings;
+
 const KEY_ROWS: i32 = 128;
 
 /// One mixer strip's project values, copied before the UI borrows `self`.
@@ -128,6 +132,8 @@ pub struct EditorState {
     folder_input: String,
     /// Where Ctrl+S writes the project.
     pub save_path: String,
+    /// Saved theme and panel preferences.
+    pub settings: UiSettings,
     /// Entry under the pointer while dragging.
     sample_drag: Option<usize>,
     /// Selected browser entry.
@@ -281,6 +287,7 @@ impl EditorState {
             preview_output: None,
             folder_input,
             save_path: "rustdaw-project.json".to_string(),
+            settings: UiSettings::default(),
             sample_drag: None,
             selected_sample: None,
             browser_status:
@@ -812,6 +819,29 @@ impl EditorState {
             .map_or(0, |window| window.info().position_tick)
     }
 
+    /// Apply the dark theme and the saved accent color.
+    fn apply_theme(&self, ctx: &egui::Context) {
+        let mut visuals = egui::Visuals::dark();
+        let [red, green, blue] = self.settings.accent;
+        let accent = Color32::from_rgb(red, green, blue);
+        visuals.selection.bg_fill = accent;
+        visuals.selection.stroke = Stroke::new(1.0_f32, accent);
+        visuals.hyperlink_color = accent;
+        visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(red, green, blue, 90);
+        visuals.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(red, green, blue, 128);
+        ctx.set_visuals(visuals);
+    }
+
+    /// Copy the live panel flags into the saved settings and write the file.
+    fn save_settings(&mut self) {
+        self.settings.show_browser = self.show_browser;
+        self.settings.show_inspector = self.show_inspector;
+        self.settings.show_status = self.show_status;
+        if let Err(error) = self.settings.save() {
+            self.status = format!("Cannot save settings: {error}");
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if ui.button("Play").clicked() {
@@ -838,6 +868,19 @@ impl EditorState {
         });
         ui.horizontal(|ui| {
             self.window_menu(ui);
+            ui.menu_button("Theme", |ui| {
+                ui.label("Accent color");
+                let mut accent = self.settings.accent;
+                if ui.color_edit_button_srgb(&mut accent).changed() {
+                    self.settings.accent = accent;
+                    self.save_settings();
+                }
+                if ui.button("Reset dark theme").clicked() {
+                    self.settings.accent = UiSettings::default().accent;
+                    self.save_settings();
+                    ui.close_menu();
+                }
+            });
             ui.separator();
             if ui
                 .add_enabled(self.can_undo(), egui::Button::new("Undo"))
@@ -1367,22 +1410,37 @@ impl EditorState {
 
     /// Draw the whole window. Tests call this without an eframe backend.
     fn show(&mut self, ctx: &egui::Context) {
+        self.apply_theme(ctx);
         self.advance_window_transports();
         self.apply_shortcuts(ctx);
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             self.toolbar(ui);
         });
+        let mut width_changed = false;
         if self.show_browser {
-            egui::SidePanel::left("browser")
+            let response = egui::SidePanel::left("browser")
                 .resizable(true)
-                .default_width(240.0)
+                .default_width(self.settings.left_width)
                 .show(ctx, |ui| self.browser_panel(ui));
+            let width = response.response.rect.width();
+            if (width - self.settings.left_width).abs() > 0.5 {
+                self.settings.left_width = width;
+                width_changed = true;
+            }
         }
         if self.show_inspector {
-            egui::SidePanel::right("inspector")
+            let response = egui::SidePanel::right("inspector")
                 .resizable(true)
-                .default_width(220.0)
+                .default_width(self.settings.right_width)
                 .show(ctx, |ui| self.inspector_panel(ui));
+            let width = response.response.rect.width();
+            if (width - self.settings.right_width).abs() > 0.5 {
+                self.settings.right_width = width;
+                width_changed = true;
+            }
+        }
+        if width_changed && ctx.input(|input| input.pointer.any_released()) {
+            self.save_settings();
         }
         if self.show_status {
             egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
@@ -2409,7 +2467,15 @@ pub fn run() -> eframe::Result {
     eframe::run_native(
         "RustDAW editor",
         options,
-        Box::new(|_cc| Ok(Box::new(EditorState::demo()))),
+        Box::new(|cc| {
+            let mut state = EditorState::demo();
+            state.settings = UiSettings::load();
+            state.show_browser = state.settings.show_browser;
+            state.show_inspector = state.settings.show_inspector;
+            state.show_status = state.settings.show_status;
+            state.apply_theme(&cc.egui_ctx);
+            Ok(Box::new(state))
+        }),
     )
 }
 
@@ -2577,6 +2643,22 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| state.apply_shortcuts(ctx));
+    }
+
+    #[test]
+    fn the_theme_accent_reaches_the_egui_visuals() {
+        let mut state = EditorState::demo();
+        state.settings.accent = [12, 34, 56];
+        let ctx = egui::Context::default();
+        state.apply_theme(&ctx);
+        assert_eq!(
+            ctx.style().visuals.selection.bg_fill,
+            Color32::from_rgb(12, 34, 56)
+        );
+        assert_eq!(
+            ctx.style().visuals.hyperlink_color,
+            Color32::from_rgb(12, 34, 56)
+        );
     }
 
     #[test]

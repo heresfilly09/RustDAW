@@ -11,6 +11,8 @@ rustdaw-project = { path = "../rustdaw-project" }
 rustdaw-sequencer = { path = "../rustdaw-sequencer" }
 egui = { workspace = true }
 eframe = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [[bin]]
 name = "rustdaw-editor"

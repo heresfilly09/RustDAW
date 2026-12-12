@@ -565,7 +565,8 @@
         },
         {
           "name": "Theming",
-          "status": "not_started"
+          "status": "done",
+          "progress": "the editor starts on a dark egui Visuals theme with an FL-style amber accent; the Theme menu changes the accent with a color picker or resets it, and the choice is saved to the user profile and loaded on the next start"
         },
         {
           "name": "Dockable panels",
