@@ -2827,6 +2827,51 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_loads_surge_into_the_playing_session() {
+        let surge = std::path::PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !surge.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let mut state = EditorState::demo();
+        state.plugins =
+            vec![
+                rustdaw_plugins::PluginInfo::from_path(&surge, rustdaw_plugins::PluginKind::Vst3)
+                    .unwrap(),
+            ];
+        state.selected_track = 0;
+        state.load_plugin(0);
+        let id = state.project_windows.active_id().unwrap();
+        assert_eq!(
+            state
+                .project_windows
+                .window(id)
+                .unwrap()
+                .session()
+                .loaded_plugin_count(),
+            1
+        );
+        state.play_active();
+        let mut peak = 0.0_f32;
+        for _ in 0..8 {
+            state.advance_window_transports();
+            peak = peak.max(
+                state
+                    .project_windows
+                    .window(id)
+                    .unwrap()
+                    .session()
+                    .master_meter()
+                    .0,
+            );
+        }
+        assert!(peak > 1e-4, "the browser-loaded plugin produced silence");
+        state.stop_active();
+    }
+
+    #[test]
     fn saving_the_editor_captures_the_live_vst3_state() {
         let surge = std::path::PathBuf::from(
             r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
