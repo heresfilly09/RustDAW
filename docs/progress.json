@@ -471,7 +471,7 @@
         {
           "name": "Audio export",
           "status": "done",
-          "progress": "File > Export Audio runs a background offline render with progress; WAV 16/24/32 and MP3 use the live strip, instrument, insert, master gain and limiter path"
+          "progress": "File > Export Audio runs a background offline render with progress; WAV 16/24/32 and MP3 use the live strip, sends, instrument, insert, master gain and limiter path"
         },
         {
           "name": "MP3 export",

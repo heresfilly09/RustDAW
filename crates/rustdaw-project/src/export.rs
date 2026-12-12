@@ -27,7 +27,7 @@ use hound::{SampleFormat, WavSpec, WavWriter};
 use rustdaw_effects::{Limiter, LimiterParams};
 use rustdaw_engine::graph::{BlockContext, Constant, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Instrument, Lane, LaneSet, SineInstrument};
-use rustdaw_mixer::ChannelStrip;
+use rustdaw_mixer::{AuxBus, ChannelStrip, Send, SendBank};
 use rustdaw_sequencer::playback::PlaybackScheduler;
 use rustdaw_sequencer::Tick;
 use shine_rs::{encode_pcm_to_mp3, Mp3EncoderConfig, StereoMode};
@@ -280,6 +280,16 @@ pub fn render_project_with_progress(
         .map_err(|error| ProjectError::Encode(error.to_string()))?;
     let mut master_block = AudioBlock::new(config.channels, config.block_frames)
         .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    let mut aux_buses = (0..5)
+        .map(|bus| {
+            AuxBus::new(
+                format!("aux {}", bus + 1),
+                config.channels,
+                config.block_frames,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
 
     let frames = usize::try_from(target)
         .map_err(|_| ProjectError::Encode("render is too long".to_string()))?;
@@ -299,6 +309,7 @@ pub fn render_project_with_progress(
             cursor.saturating_sub(latency),
             &mut block,
             &mut strip_block,
+            &mut aux_buses,
             &engine,
         )?;
         if master.gain_db != 0.0 {
@@ -429,6 +440,7 @@ struct ExportClip {
 struct ExportTrack {
     strip: ChannelStrip,
     block: AudioBlock,
+    sends: Option<SendBank>,
 }
 
 /// Load every timeline audio clip at the export rate and build one strip for
@@ -490,13 +502,35 @@ fn schedule_audio_clips(
         strip.set_solo(track.solo);
         let block = AudioBlock::new(options.channels, options.block_frames)
             .map_err(|error| ProjectError::Encode(error.to_string()))?;
-        tracks.push(Some(ExportTrack { strip, block }));
+        let sends = project
+            .mixer()
+            .channels
+            .iter()
+            .find(|channel| channel.track == track.id)
+            .map(|channel| {
+                let mut bank = SendBank::new();
+                for (bus, level) in channel.sends.iter().enumerate() {
+                    bank.add(
+                        Send::new(bus, *level, true)
+                            .map_err(|error| ProjectError::Encode(error.to_string()))?,
+                    )
+                    .map_err(|error| ProjectError::Encode(error.to_string()))?;
+                }
+                Ok::<_, ProjectError>(bank)
+            })
+            .transpose()?;
+        tracks.push(Some(ExportTrack {
+            strip,
+            block,
+            sends,
+        }));
     }
     Ok((clips, tracks))
 }
 
 /// Mix timeline clips into per-track blocks, run each channel strip and add
-/// the result to the rendered master block.
+/// the dry result and its aux returns to the rendered master block.
+#[allow(clippy::too_many_arguments)]
 fn mix_audio_clips(
     clips: &[ExportClip],
     tracks: &mut [Option<ExportTrack>],
@@ -504,10 +538,14 @@ fn mix_audio_clips(
     start_sample: u64,
     output: &mut AudioBlock,
     strip_block: &mut AudioBlock,
+    aux_buses: &mut [AuxBus],
     engine: &Engine,
 ) -> Result<(), ProjectError> {
     let channels = output.channels();
     let frames = output.frames();
+    for bus in aux_buses.iter_mut() {
+        bus.clear();
+    }
     for (index, track) in tracks.iter_mut().enumerate() {
         let Some(track) = track else {
             continue;
@@ -550,6 +588,14 @@ fn mix_audio_clips(
             .map_err(|error| ProjectError::Encode(error.to_string()))?;
         output
             .add_from(strip_block)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        if let Some(bank) = track.sends.as_ref() {
+            bank.route(&track.block, strip_block, aux_buses)
+                .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        }
+    }
+    for bus in aux_buses.iter() {
+        bus.render(output)
             .map_err(|error| ProjectError::Encode(error.to_string()))?;
     }
     Ok(())
@@ -862,6 +908,35 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 4);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn track_sends_are_in_the_offline_render() {
+        let project = project();
+        let options = ExportOptions {
+            channels: 2,
+            end_tick: 96,
+            ..ExportOptions::default()
+        };
+        let dry = render_project(&project, options, Vec::new()).unwrap();
+        let mut wet = project.clone();
+        let mixer = wet.mixer_mut();
+        if let Some(channel) = mixer.channels.iter_mut().find(|channel| channel.track == 1) {
+            channel.sends[0] = 0.5;
+        } else {
+            mixer.channels.push(crate::MixerChannelData {
+                track: 1,
+                sends: [0.5, 0.0, 0.0, 0.0, 0.0],
+            });
+        }
+        let sent = render_project(&wet, options, Vec::new()).unwrap();
+        assert!(dry.peak() > 1e-4);
+        assert!(
+            sent.peak() > dry.peak() * 1.2,
+            "send did not add the aux return: {} vs {}",
+            sent.peak(),
+            dry.peak()
+        );
     }
 
     #[test]
