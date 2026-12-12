@@ -245,6 +245,8 @@ pub struct PlaybackSession {
     next_audio_clip_id: u64,
     channel_strips: Vec<Option<ChannelStrip>>,
     track_blocks: Vec<Option<AudioBlock>>,
+    track_meters: Vec<(f32, f32)>,
+    master_meter: (f32, f32),
     strip_block: AudioBlock,
 }
 
@@ -343,6 +345,8 @@ impl PlaybackSession {
             next_audio_clip_id: 1,
             channel_strips: Vec::new(),
             track_blocks: Vec::new(),
+            track_meters: Vec::new(),
+            master_meter: (0.0, 0.0),
             strip_block,
         })
     }
@@ -763,6 +767,7 @@ impl PlaybackSession {
         while self.channel_strips.len() <= track {
             self.channel_strips.push(None);
             self.track_blocks.push(None);
+            self.track_meters.push((0.0, 0.0));
         }
         if self.channel_strips[track].is_none() {
             let strip = ChannelStrip::new(
@@ -777,6 +782,17 @@ impl PlaybackSession {
             self.track_blocks[track] = Some(block);
         }
         Ok(())
+    }
+
+    /// Peak and RMS of one track's last rendered block. The value is zero
+    /// until the track has an audio clip and a rendered block.
+    pub fn track_meter(&self, track: u32) -> Option<(f32, f32)> {
+        self.track_meters.get(track as usize).copied()
+    }
+
+    /// Peak and RMS of the last rendered master block.
+    pub const fn master_meter(&self) -> (f32, f32) {
+        self.master_meter
     }
 
     /// Audio takes captured by the session, oldest first.
@@ -841,6 +857,7 @@ impl PlaybackSession {
             self.record_midi_block(block_start, block_start + output.frames() as u64)?;
         }
         self.mix_clicks(output, &block)?;
+        self.master_meter = block_meter(output);
         if block.loop_wrap.is_some() {
             self.pass = self.pass.saturating_add(1);
             self.schedule_pass(self.pass + 1)?;
@@ -1280,6 +1297,7 @@ impl PlaybackSession {
         let Self {
             channel_strips,
             track_blocks,
+            track_meters,
             strip_block,
             ..
         } = self;
@@ -1296,6 +1314,9 @@ impl PlaybackSession {
             strip
                 .process(&context, Inputs::direct(&source), strip_block)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            if let Some(slot) = track_meters.get_mut(track) {
+                *slot = block_meter(strip_block);
+            }
             output
                 .add_from(strip_block)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
@@ -1380,6 +1401,26 @@ fn live_note_off(key: u8, id: u64, track: u32) -> NoteEvent {
         porta: false,
         note_id: id,
     }
+}
+
+/// Peak and RMS of one planar block.
+fn block_meter(block: &AudioBlock) -> (f32, f32) {
+    let mut peak = 0.0_f32;
+    let mut sum = 0.0_f64;
+    let mut count = 0_usize;
+    for channel in 0..block.channels() {
+        for &sample in block.channel(channel) {
+            peak = peak.max(sample.abs());
+            sum += f64::from(sample) * f64::from(sample);
+            count += 1;
+        }
+    }
+    let rms = if count == 0 {
+        0.0
+    } else {
+        (sum / count as f64).sqrt() as f32
+    };
+    (peak, rms)
 }
 
 #[cfg(test)]
@@ -1716,6 +1757,37 @@ mod tests {
             restored > first * 0.9,
             "the fader did not return after the envelope"
         );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn track_and_master_meters_follow_a_rendered_audio_clip() {
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-meter-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let audio = crate::RenderedAudio {
+            sample_rate: RATE,
+            channels: 1,
+            frames: 48_000,
+            samples: vec![0.5; 48_000],
+        };
+        crate::write_wav(&path, &audio, crate::WavDepth::Float32).unwrap();
+        let mut session = make_session(false);
+        session.add_audio_clip(0, 0, &path).unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        session.render(&mut block).unwrap();
+        let (track_peak, track_rms) = session.track_meter(0).unwrap();
+        let (master_peak, master_rms) = session.master_meter();
+        assert!(track_peak > 0.1, "the track meter stayed silent");
+        assert!(track_rms > 0.1, "the track RMS stayed silent");
+        assert!(master_peak >= track_peak, "the master lost the clip");
+        assert!(master_rms > 0.1, "the master RMS stayed silent");
         std::fs::remove_file(path).unwrap();
     }
 

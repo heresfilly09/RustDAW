@@ -535,7 +535,8 @@
         },
         {
           "name": "Mixer view",
-          "status": "not_started"
+          "status": "done",
+          "progress": "channel strips show gain, pan, mute, solo, five sends and insert names; the master strip shows gain, limiter and ceiling; peak/RMS meters read the active session's rendered track and master blocks"
         },
         {
           "name": "Piano roll view",

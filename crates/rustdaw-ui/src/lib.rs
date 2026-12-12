@@ -23,6 +23,9 @@ use rustdaw_sequencer::{PatternBank, Tick, TICKS_PER_STEP};
 
 const KEY_ROWS: i32 = 128;
 
+/// One mixer strip's project values, copied before the UI borrows `self`.
+type MixerTrackRow = (usize, u32, String, String, f32, i8, bool, bool);
+
 /// Point under a pointer in the automation lane, with an 8 pixel tick radius
 /// and a 0.05 value radius.
 fn automation_hit(editor: &AutomationEditor, local: Vec2, size: Vec2) -> Option<usize> {
@@ -128,6 +131,10 @@ pub struct EditorState {
     pub show_status: bool,
     /// Track selected in the inspector and mixer.
     pub selected_track: usize,
+    /// Peak of the last master block.
+    pub master_peak: f32,
+    /// RMS of the last master block.
+    pub master_rms: f32,
     /// Status line text.
     pub status: String,
     /// Undo and redo snapshots of the editable models.
@@ -262,6 +269,8 @@ impl EditorState {
             show_inspector: true,
             show_status: true,
             selected_track: 0,
+            master_peak: 0.0,
+            master_rms: 0.0,
             status:
                 "Click a note to select it. Drag a note to move, drag its right edge to resize."
                     .to_string(),
@@ -546,8 +555,16 @@ impl EditorState {
             .into_iter()
             .map(|info| info.id)
             .collect();
+        let active = self.project_windows.active_id();
         for id in ids {
             let _ = self.project_windows.render(id, &mut self.window_block);
+            if active == Some(id) {
+                if let Some(window) = self.project_windows.window(id) {
+                    let (peak, rms) = window.session().master_meter();
+                    self.master_peak = peak;
+                    self.master_rms = rms;
+                }
+            }
         }
     }
 
@@ -873,10 +890,245 @@ impl EditorState {
         }
     }
 
-    /// Center view for the mixer. The strips arrive in the next step.
+    /// Set one track's fader, pan, mute and solo in the project and the
+    /// active window's session.
+    fn set_track_mixer(&mut self, index: usize, gain_db: f32, pan: i8, mute: bool, solo: bool) {
+        let Some(track) = self.project.track_mut(index) else {
+            return;
+        };
+        track.gain_db = gain_db.clamp(-96.0, 24.0);
+        track.pan = pan.clamp(-64, 64);
+        track.mute = mute;
+        track.solo = solo;
+        let settings = rustdaw_project::TrackStripSettings {
+            gain_db: track.gain_db,
+            pan: track.pan,
+            mute,
+            solo,
+        };
+        if let Some(window) = self.project_windows.active_mut() {
+            if let Some(track) = window.project_mut().track_mut(index) {
+                track.gain_db = settings.gain_db;
+                track.pan = settings.pan;
+                track.mute = settings.mute;
+                track.solo = settings.solo;
+            }
+            if let Err(error) = window.session_mut().set_track_strip(index as u32, settings) {
+                self.status = error.to_string();
+            }
+        }
+    }
+
+    /// Set one send level on a track's mixer strip.
+    fn set_send(&mut self, track_index: usize, bus: usize, value: f32) {
+        let Some(track_id) = self.project.tracks().get(track_index).map(|track| track.id) else {
+            return;
+        };
+        let value = value.clamp(0.0, 1.0);
+        let channels = &mut self.project.mixer_mut().channels;
+        if let Some(channel) = channels
+            .iter_mut()
+            .find(|channel| channel.track == track_id)
+        {
+            channel.sends[bus] = value;
+        } else {
+            let mut sends = [0.0_f32; 5];
+            sends[bus] = value;
+            channels.push(rustdaw_project::MixerChannelData {
+                track: track_id,
+                sends,
+            });
+        }
+    }
+
+    /// Set the project master gain.
+    fn set_master_gain(&mut self, gain_db: f32) {
+        let gain_db = gain_db.clamp(-96.0, 12.0);
+        self.project.mixer_mut().master.gain_db = gain_db;
+        if let Some(window) = self.project_windows.active_mut() {
+            window.project_mut().mixer_mut().master.gain_db = gain_db;
+        }
+    }
+
+    /// Set the project master limiter.
+    fn set_master_limiter(&mut self, enabled: bool) {
+        self.project.mixer_mut().master.limiter_enabled = enabled;
+        if let Some(window) = self.project_windows.active_mut() {
+            window.project_mut().mixer_mut().master.limiter_enabled = enabled;
+        }
+    }
+
+    /// Draw one peak and RMS meter.
+    fn meter_bar(ui: &mut egui::Ui, peak: f32, rms: f32) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 92.0), Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(24, 28, 36));
+        let peak_height = rect.height() * peak.clamp(0.0, 1.0);
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(rect.left(), rect.bottom() - peak_height),
+                Pos2::new(rect.right(), rect.bottom()),
+            ),
+            2.0,
+            Color32::from_rgb(89, 205, 144),
+        );
+        let rms_height = rect.height() * rms.clamp(0.0, 1.0);
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(rect.left() + 6.0, rect.bottom() - rms_height),
+                Pos2::new(rect.right() - 6.0, rect.bottom()),
+            ),
+            1.0,
+            Color32::from_rgb(255, 184, 76),
+        );
+        painter.text(
+            Pos2::new(rect.left(), rect.top() - 12.0),
+            Align2::LEFT_TOP,
+            format!("{:.0}%", peak * 100.0),
+            FontId::monospace(8.0),
+            Color32::from_rgb(170, 180, 195),
+        );
+    }
+
+    /// Channel strips, sends and the master bus.
     fn mixer_view(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Mixer");
-        ui.label("Channel strips, sends and the master bus are drawn here.");
+        let tracks: Vec<MixerTrackRow> = self
+            .project
+            .tracks()
+            .iter()
+            .enumerate()
+            .map(|(index, track)| {
+                (
+                    index,
+                    track.id,
+                    track.name.clone(),
+                    track.instrument.clone(),
+                    track.gain_db,
+                    track.pan,
+                    track.mute,
+                    track.solo,
+                )
+            })
+            .collect();
+        let master = self.project.mixer().master;
+        egui::ScrollArea::horizontal().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (index, track_id, name, instrument, gain_db, pan, mute, solo) in tracks {
+                    let (peak, rms) = self
+                        .project_windows
+                        .active()
+                        .and_then(|window| window.session().track_meter(index as u32))
+                        .unwrap_or((0.0, 0.0));
+                    let sends = self
+                        .project
+                        .mixer()
+                        .channels
+                        .iter()
+                        .find(|channel| channel.track == track_id)
+                        .map_or([0.0_f32; 5], |channel| channel.sends);
+                    let inserts: Vec<String> = self
+                        .project
+                        .plugins()
+                        .iter()
+                        .filter(|plugin| plugin.track == Some(index as u32))
+                        .map(|plugin| {
+                            format!(
+                                "{}: {}",
+                                plugin.insert.map_or(0, |slot| slot + 1),
+                                plugin.name
+                            )
+                        })
+                        .collect();
+                    ui.vertical(|ui| {
+                        ui.set_width(136.0);
+                        ui.label(egui::RichText::new(&name).strong());
+                        ui.label(instrument);
+                        ui.horizontal(|ui| {
+                            Self::meter_bar(ui, peak, rms);
+                            ui.vertical(|ui| {
+                                let mut gain = gain_db;
+                                let gain_response = ui.add(
+                                    egui::Slider::new(&mut gain, -60.0..=12.0)
+                                        .text("Gain")
+                                        .fixed_decimals(1),
+                                );
+                                if gain_response.drag_started() {
+                                    self.commit("Mixer gain");
+                                }
+                                if gain_response.changed() {
+                                    self.set_track_mixer(index, gain, pan, mute, solo);
+                                }
+                                let mut pan_value = i32::from(pan);
+                                let pan_response =
+                                    ui.add(egui::Slider::new(&mut pan_value, -64..=64).text("Pan"));
+                                if pan_response.drag_started() {
+                                    self.commit("Mixer pan");
+                                }
+                                if pan_response.changed() {
+                                    self.set_track_mixer(index, gain, pan_value as i8, mute, solo);
+                                }
+                                ui.horizontal(|ui| {
+                                    if ui.selectable_label(mute, "Mute").clicked() {
+                                        self.commit("Mixer mute");
+                                        self.set_track_mixer(index, gain, pan, !mute, solo);
+                                    }
+                                    if ui.selectable_label(solo, "Solo").clicked() {
+                                        self.commit("Mixer solo");
+                                        self.set_track_mixer(index, gain, pan, mute, !solo);
+                                    }
+                                });
+                            });
+                        });
+                        ui.label("Sends");
+                        for (bus, value) in sends.iter().enumerate() {
+                            let mut level = *value;
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut level, 0.0..=1.0)
+                                        .text(format!("A{}", bus + 1))
+                                        .fixed_decimals(2),
+                                )
+                                .changed()
+                            {
+                                self.set_send(index, bus, level);
+                            }
+                        }
+                        ui.label("Inserts");
+                        if inserts.is_empty() {
+                            ui.label("empty");
+                        }
+                        for insert in inserts {
+                            ui.label(insert);
+                        }
+                    });
+                    ui.separator();
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(150.0);
+                    ui.label(egui::RichText::new("Master").strong());
+                    Self::meter_bar(ui, self.master_peak, self.master_rms);
+                    let mut gain = master.gain_db;
+                    let response = ui.add(
+                        egui::Slider::new(&mut gain, -60.0..=12.0)
+                            .text("Gain")
+                            .fixed_decimals(1),
+                    );
+                    if response.drag_started() {
+                        self.commit("Master gain");
+                    }
+                    if response.changed() {
+                        self.set_master_gain(gain);
+                    }
+                    let mut limiter = master.limiter_enabled;
+                    if ui.checkbox(&mut limiter, "Limiter").changed() {
+                        self.commit("Master limiter");
+                        self.set_master_limiter(limiter);
+                    }
+                    ui.label(format!("Ceiling {:.1} dB", master.limiter_ceiling_db));
+                    ui.label("Returns A1-A5 are the five send buses.");
+                });
+            });
+        });
     }
 
     /// Draw the whole window. Tests call this without an eframe backend.
@@ -1844,6 +2096,33 @@ mod tests {
         });
         assert_eq!(state.rack.len(), 2);
         assert!(!state.project.arrangement().clips().is_empty());
+    }
+
+    #[test]
+    fn mixer_controls_reach_the_project_and_the_active_session() {
+        let mut state = EditorState::demo();
+        state.set_track_mixer(0, -6.0, 12, true, false);
+        let track_id = state.project.tracks()[0].id;
+        assert_eq!(state.project.tracks()[0].gain_db, -6.0);
+        assert_eq!(state.project.tracks()[0].pan, 12);
+        assert!(state.project.tracks()[0].mute);
+        let window_track = &state.project_windows.active().unwrap().project().tracks()[0];
+        assert_eq!(window_track.gain_db, -6.0);
+        assert_eq!(window_track.pan, 12);
+        assert!(window_track.mute);
+        state.set_send(0, 2, 0.5);
+        let channel = state
+            .project
+            .mixer()
+            .channels
+            .iter()
+            .find(|channel| channel.track == track_id)
+            .unwrap();
+        assert_eq!(channel.sends[2], 0.5);
+        state.set_master_gain(-3.0);
+        assert_eq!(state.project.mixer().master.gain_db, -3.0);
+        state.set_master_limiter(false);
+        assert!(!state.project.mixer().master.limiter_enabled);
     }
 
     #[test]
