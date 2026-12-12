@@ -450,6 +450,60 @@ mod tests {
     }
 
     #[test]
+    fn a_timeline_clip_runs_through_a_hosted_strip_insert() {
+        let plugin = PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !plugin.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let audio = std::env::temp_dir().join(format!(
+            "rustdaw-strip-insert-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let rendered = crate::RenderedAudio {
+            sample_rate: 48_000,
+            channels: 1,
+            frames: 2_000,
+            samples: vec![0.5; 2_000],
+        };
+        crate::write_wav(&audio, &rendered, crate::WavDepth::Float32).unwrap();
+        let mut project = project("Strip insert", 120.0);
+        project.add_audio_clip(0, 0, &audio).unwrap();
+        project
+            .add_plugin(PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: plugin.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        let mut windows = ProjectWindows::new();
+        let id = windows.open(project).unwrap();
+        assert_eq!(
+            windows.window(id).unwrap().session().loaded_plugin_count(),
+            1
+        );
+        windows.window(id).unwrap().handle().play();
+        let mut block = AudioBlock::new(WINDOW_CHANNELS, WINDOW_BLOCK_FRAMES).unwrap();
+        let mut peak = 0.0_f32;
+        for _ in 0..4 {
+            windows.render(id, &mut block).unwrap();
+            peak = peak.max(block_meter(&block));
+        }
+        assert!(peak > 1e-4, "the strip insert output was silent: {peak}");
+        std::fs::remove_file(audio).unwrap();
+    }
+
+    #[test]
     fn replacing_a_window_project_rebuilds_its_session() {
         let mut windows = ProjectWindows::new();
         let id = windows.open(project("First", 120.0)).unwrap();

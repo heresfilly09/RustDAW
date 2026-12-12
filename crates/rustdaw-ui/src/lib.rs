@@ -2885,6 +2885,15 @@ mod tests {
         assert_eq!(window_track.gain_db, -6.0);
         assert_eq!(window_track.pan, 12);
         assert!(window_track.mute);
+        assert_eq!(
+            state
+                .project_windows
+                .active()
+                .unwrap()
+                .session()
+                .track_gain_db(0),
+            Some(-6.0)
+        );
         state.set_send(0, 2, 0.5);
         let channel = state
             .project

@@ -306,7 +306,7 @@
         {
           "name": "Audio clips",
           "status": "done",
-          "progress": "WAV/FLAC/MP3 playback through track strip"
+          "progress": "WAV/FLAC/MP3 playback through the track strip, its hosted inserts and its sends; a test lowers fader gain and a Surge XT insert test proves the clip is processed"
         },
         {
           "name": "Automation lanes",
