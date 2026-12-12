@@ -802,6 +802,11 @@ impl Project {
         &self.plugins
     }
 
+    /// Plugin references, for saving live host state.
+    pub fn plugins_mut(&mut self) -> &mut [PluginReferenceData] {
+        &mut self.plugins
+    }
+
     /// Remove and return one plugin reference. The insert slot is not
     /// cleared by this call; the caller owns the live host.
     pub fn remove_plugin(&mut self, id: u64) -> Option<PluginReferenceData> {

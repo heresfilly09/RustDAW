@@ -306,7 +306,7 @@
         {
           "name": "Audio clips",
           "status": "done",
-          "progress": "WAV/FLAC/MP3 playback through the track strip, its hosted inserts and its sends; a test lowers fader gain and a Surge XT insert test proves the clip is processed"
+          "progress": "WAV/FLAC/MP3 playback through the track strip, its hosted inserts and its sends; a test lowers fader gain and a Surge XT insert test proves the clip is processed; pattern notes still use an engine instrument and bypass the strip, tracked in issue 7"
         },
         {
           "name": "Automation lanes",
@@ -526,12 +526,12 @@
         {
           "name": "Window framework",
           "status": "done",
-          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the visible editor project is the source, and Play, note edits and mixer changes sync it into the active window's project and live session; a piano-roll edit while playing reloads the schedule for the next loop pass; Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
+          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the visible editor project is the source, and Play, note edits and mixer changes sync it into the active window's project and live session; a piano-roll edit while playing reloads the schedule for a later loop pass; Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
         },
         {
           "name": "Full-chain smoke test",
           "status": "done",
-          "progress": "one headless editor test loads pattern notes, a Surge XT insert, a send, a volume curve and an audio clip, calls Play and checks the device block the CPAL callback receives: non-silent master, one loaded plugin and a live aux return; it does not open a physical device"
+          "progress": "one headless editor test loads pattern notes, a Surge XT insert, a send, a volume curve and an audio clip, calls Play and checks the device block the CPAL callback receives: non-silent master, one loaded plugin and a live aux return; it does not open a physical device, and issue 6 tracks hardware verification"
         },
         {
           "name": "Main layout",
@@ -561,7 +561,7 @@
         {
           "name": "Plugin browser",
           "status": "done",
-          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert, loads the VST3 or CLAP module into the pattern insert chain and the channel strip, restores its saved state blob on project open, and records one undo step; a Surge XT Effects test proves processed pattern audio is non-silent, and a save/reload test proves a changed VST3 parameter comes back from the state blob"
+          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert, loads the VST3 or CLAP module into the pattern insert chain and the channel strip, restores its saved state blob on project open, records one undo step, and copies the live VST3 state into the project on Ctrl+S; a Surge XT Effects test proves processed pattern audio is non-silent, and save/reload tests prove a changed VST3 parameter comes back from the state blob"
         },
         {
           "name": "Keyboard shortcuts",

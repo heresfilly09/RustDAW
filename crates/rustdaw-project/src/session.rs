@@ -1956,7 +1956,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_edit_reloads_the_next_loop_pass() {
+    fn a_live_edit_reloads_the_running_schedule() {
         let mut session = make_session(true);
         session.set_loop(0, 48).unwrap();
         session.handle().play();

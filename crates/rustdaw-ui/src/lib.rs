@@ -456,8 +456,44 @@ impl EditorState {
         }
     }
 
+    /// Copy the live VST3 state from the active session into the project.
+    fn capture_plugin_states(&mut self) {
+        let states: Vec<(u64, Vec<u8>)> = {
+            let Some(window) = self.project_windows.active() else {
+                return;
+            };
+            self.project
+                .plugins()
+                .iter()
+                .filter_map(|plugin| {
+                    let track = self
+                        .project
+                        .tracks()
+                        .iter()
+                        .position(|track| Some(track.id) == plugin.track)?;
+                    let slot = usize::from(plugin.insert?);
+                    Some((
+                        plugin.id,
+                        window.session().plugin_state(track as u32, slot)?,
+                    ))
+                })
+                .collect()
+        };
+        for (id, state) in states {
+            if let Some(plugin) = self
+                .project
+                .plugins_mut()
+                .iter_mut()
+                .find(|plugin| plugin.id == id)
+            {
+                plugin.state = state;
+            }
+        }
+    }
+
     /// Save the editor project to `save_path`.
     fn save_project(&mut self) {
+        self.capture_plugin_states();
         let path = self.save_path.clone();
         match self.project.save(&path) {
             Ok(()) => self.status = format!("Saved {path}"),
@@ -1328,11 +1364,17 @@ impl EditorState {
         match self.project.add_plugin(reference.clone()) {
             Ok(()) => {
                 self.history.commit("Load plugin", before);
-                if let Some(window) = self.project_windows.active_mut() {
-                    let _ = window.project_mut().add_plugin(reference);
+                if let Some(id) = self.project_windows.active_id() {
+                    if let Err(error) = self
+                        .project_windows
+                        .replace_project(id, self.project.clone())
+                    {
+                        self.status = error.to_string();
+                        return;
+                    }
                 }
                 self.status = format!(
-                    "Loaded {} on track {} insert {}",
+                    "Loaded {} on track {} insert {}; press Play",
                     plugin.name,
                     track + 1,
                     slot + 1
@@ -2782,6 +2824,77 @@ mod tests {
         assert!(aux > 0.0, "the send return stayed silent");
         state.stop_active();
         std::fs::remove_file(audio).unwrap();
+    }
+
+    #[test]
+    fn saving_the_editor_captures_the_live_vst3_state() {
+        let surge = std::path::PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !surge.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let parameter = {
+            let plugin = rustdaw_plugins::Vst3Instance::load_with(&surge, 48_000.0, 512).unwrap();
+            plugin
+                .parameters()
+                .iter()
+                .find(|parameter| parameter.steps <= 0)
+                .or_else(|| plugin.parameters().first())
+                .unwrap()
+                .id
+        };
+        let mut state = EditorState::demo();
+        state
+            .project
+            .add_plugin(rustdaw_project::PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: surge.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        let id = state.project_windows.active_id().unwrap();
+        state
+            .project_windows
+            .replace_project(id, state.project.clone())
+            .unwrap();
+        state
+            .project_windows
+            .window_mut(id)
+            .unwrap()
+            .session_mut()
+            .set_plugin_parameter(0, 0, parameter, 0.42)
+            .unwrap();
+        let file = std::env::temp_dir().join(format!(
+            "rustdaw-save-state-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        state.save_path = file.display().to_string();
+        state.save_project();
+        let loaded = rustdaw_project::Project::load(&file).unwrap();
+        std::fs::remove_file(file).unwrap();
+        assert!(!loaded.plugins()[0].state.is_empty());
+        let mut windows = rustdaw_project::ProjectWindows::new();
+        let loaded_id = windows.open(loaded).unwrap();
+        let restored = windows
+            .window(loaded_id)
+            .unwrap()
+            .session()
+            .plugin_parameter(0, 0, parameter)
+            .unwrap();
+        assert!(
+            (restored - 0.42).abs() < 0.01,
+            "saved parameter restored as {restored}"
+        );
     }
 
     #[test]
