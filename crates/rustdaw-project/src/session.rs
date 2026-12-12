@@ -651,11 +651,7 @@ impl PlaybackSession {
         bank: &PatternBank,
         arrangement: &Arrangement,
     ) -> Result<(), ProjectError> {
-        if self.running {
-            return Err(ProjectError::Transport(
-                "stop before reloading the arrangement".to_string(),
-            ));
-        }
+        let was_running = self.running;
         self.arrangement = arrangement.clone();
         self.mode = PlaybackMode::Song;
         let end_tick = arrangement
@@ -683,8 +679,16 @@ impl PlaybackSession {
             })
             .collect();
         self.end_tick = end_tick;
-        self.reset_engine();
+        if !was_running {
+            self.reset_engine();
+        }
         Ok(())
+    }
+
+    /// Keys in the current note schedule. A live edit replaces this schedule,
+    /// and the engine queues it on the next loop pass.
+    pub fn scheduled_note_keys(&self) -> impl Iterator<Item = u8> + '_ {
+        self.notes.iter().map(|note| note.key)
     }
 
     /// Install the track ids and automation clips. Parameter 0 is track gain
@@ -695,11 +699,6 @@ impl PlaybackSession {
         track_ids: Vec<u32>,
         automations: Vec<AutomationClip>,
     ) -> Result<(), ProjectError> {
-        if self.running {
-            return Err(ProjectError::Transport(
-                "stop before changing automation".to_string(),
-            ));
-        }
         self.automation_bases = (0..track_ids.len())
             .map(|track| {
                 self.channel_strips
@@ -1875,6 +1874,37 @@ mod tests {
         handle.play();
         session.render(&mut block).unwrap();
         assert!(peak(&block) > 0.01);
+    }
+
+    #[test]
+    fn a_live_edit_reloads_the_next_loop_pass() {
+        let mut session = make_session(true);
+        session.set_loop(0, 48).unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(1, FRAMES).unwrap();
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+        }
+        let mut bank = PatternBank::new();
+        let id = bank.create("edit", 1).unwrap();
+        bank.get_mut(id)
+            .unwrap()
+            .notes
+            .add(Note::new(72, 0, 24).unwrap())
+            .unwrap();
+        let mut arrangement = Arrangement::new(1).unwrap();
+        arrangement
+            .add_clip(Clip::new(id, 0, 0, 48, 0).unwrap())
+            .unwrap();
+        session.reload_timeline(&bank, &arrangement).unwrap();
+        assert!(session.transport().is_running());
+        assert!(session.scheduled_note_keys().any(|key| key == 72));
+        let mut heard = 0.0_f32;
+        for _ in 0..32 {
+            session.render(&mut block).unwrap();
+            heard = heard.max(peak(&block));
+        }
+        assert!(heard > 0.001, "the edited loop stayed silent");
     }
 
     #[test]

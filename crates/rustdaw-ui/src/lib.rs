@@ -508,6 +508,23 @@ impl EditorState {
         for note in notes {
             let _ = pattern.notes.add(note);
         }
+        self.sync_editor_project();
+    }
+
+    /// Make the editor project the active window's project and reload the
+    /// live session schedule. A running loop uses the new notes on its next
+    /// pass; a stopped session rebuilds its queue immediately.
+    pub fn sync_editor_project(&mut self) {
+        let Some(window) = self.project_windows.active_mut() else {
+            return;
+        };
+        window.set_project(self.project.clone());
+        if let Err(error) = window
+            .session_mut()
+            .reload_timeline(self.project.bank(), self.project.arrangement())
+        {
+            self.status = error.to_string();
+        }
     }
 
     /// Add a note at the first visible tick on key 60.
@@ -2771,6 +2788,33 @@ mod tests {
         let notes = state.project.bank().get(id).unwrap().notes.len();
         assert_eq!(state.pattern_id, Some(id));
         assert_eq!(state.editor.notes().len(), notes);
+    }
+
+    #[test]
+    fn a_piano_roll_edit_reaches_the_active_window_while_playing() {
+        let mut state = EditorState::demo();
+        let id = state.project_windows.active_id().unwrap();
+        state.play_active();
+        state.advance_window_transports();
+        assert!(state.project_windows.window(id).unwrap().info().playing);
+        let pattern = state.pattern_id.unwrap();
+        state
+            .editor
+            .add_note(Note::new(72, 0, 24).unwrap())
+            .unwrap();
+        state.sync_editor_to_pattern();
+        let window = state.project_windows.window(id).unwrap();
+        assert!(window
+            .project()
+            .bank()
+            .get(pattern)
+            .unwrap()
+            .notes
+            .iter()
+            .any(|note| note.key == 72));
+        assert!(window.session().scheduled_note_keys().any(|key| key == 72));
+        assert!(window.info().playing);
+        state.stop_active();
     }
 
     #[test]

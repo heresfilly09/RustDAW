@@ -526,7 +526,7 @@
         {
           "name": "Window framework",
           "status": "done",
-          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; Play replaces the active window project with the visible editor project and drives its Engine and PlaybackSession, Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
+          "progress": "eframe opens the rustdaw-ui editor and repaints every 16 ms; the visible editor project is the source, and Play, note edits and mixer changes sync it into the active window's project and live session; a piano-roll edit while playing reloads the schedule for the next loop pass; Space pauses without moving the playhead, and cargo run -p rustdaw-app -- --editor launches it"
         },
         {
           "name": "Main layout",

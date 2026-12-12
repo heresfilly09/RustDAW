@@ -60,6 +60,13 @@ impl ProjectWindow {
         &mut self.project
     }
 
+    /// Replace the visible project without rebuilding the session. The caller
+    /// then reloads the session timeline so the change is heard at the next
+    /// loop pass.
+    pub fn set_project(&mut self, project: Project) {
+        self.project = project;
+    }
+
     /// The playback session.
     pub const fn session(&self) -> &PlaybackSession {
         &self.session
