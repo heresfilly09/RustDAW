@@ -83,6 +83,7 @@ struct NoteSnapshot {
     rack: ChannelRack,
     bank: PatternBank,
     project: Project,
+    pattern_id: Option<u32>,
 }
 
 /// Editor state, independent of the window backend.
@@ -103,6 +104,8 @@ pub struct EditorState {
     pub rack: ChannelRack,
     /// Pattern bank for burn-to-pattern.
     pub bank: PatternBank,
+    /// Pattern that the piano roll edits.
+    pub pattern_id: Option<u32>,
     /// Folder of WAV, FLAC and MP3 files.
     pub browser: SampleBrowser,
     /// Demo project that receives dragged samples.
@@ -244,7 +247,7 @@ impl EditorState {
             .open_empty("Sketch", 90.0)
             .expect("sketch project window");
         let window_block = rustdaw_engine::AudioBlock::new(2, 512).expect("window block");
-        Self {
+        let mut state = Self {
             view,
             editor,
             velocity,
@@ -253,6 +256,7 @@ impl EditorState {
             automation: AutomationEditor::new(automation),
             rack,
             bank: PatternBank::new(),
+            pattern_id: None,
             browser,
             project,
             project_windows,
@@ -278,7 +282,9 @@ impl EditorState {
             drag: None,
             automation_drag: None,
             automation_before: None,
-        }
+        };
+        state.load_pattern_into_editor(rack_pattern);
+        state
     }
 
     fn snapshot(&self) -> NoteSnapshot {
@@ -291,6 +297,7 @@ impl EditorState {
             rack: self.rack.clone(),
             bank: self.bank.clone(),
             project: self.project.clone(),
+            pattern_id: self.pattern_id,
         }
     }
 
@@ -308,6 +315,7 @@ impl EditorState {
         self.rack = snapshot.rack;
         self.bank = snapshot.bank;
         self.project = snapshot.project;
+        self.pattern_id = snapshot.pattern_id;
     }
 
     /// True when an undo step waits.
@@ -386,6 +394,36 @@ impl EditorState {
         self.velocity.capture(self.editor.notes());
     }
 
+    /// Fill the piano roll from one project pattern.
+    fn load_pattern_into_editor(&mut self, id: u32) {
+        let Some(pattern) = self.project.bank().get(id).cloned() else {
+            self.status = format!("Pattern {id} is missing");
+            return;
+        };
+        let mut editor = NoteEditor::new();
+        for note in pattern.notes.iter() {
+            let _ = editor.add_note(note.clone());
+        }
+        self.editor = editor;
+        self.pattern_id = Some(id);
+        self.refresh_velocity();
+    }
+
+    /// Write the piano-roll notes back into the selected pattern.
+    fn sync_editor_to_pattern(&mut self) {
+        let Some(id) = self.pattern_id else {
+            return;
+        };
+        let notes: Vec<Note> = self.editor.notes().iter().cloned().collect();
+        let Some(pattern) = self.project.bank_mut().get_mut(id) else {
+            return;
+        };
+        pattern.clear_notes();
+        for note in notes {
+            let _ = pattern.notes.add(note);
+        }
+    }
+
     /// Add a note at the first visible tick on key 60.
     fn add_note(&mut self) {
         let tick = self.view.scroll_tick;
@@ -393,6 +431,7 @@ impl EditorState {
         match self.editor.add_note(Note::new(60, tick, 24).expect("note")) {
             Ok(_) => {
                 self.history.commit("Add note", before);
+                self.sync_editor_to_pattern();
                 self.status = "Added a C4 note".to_string();
             }
             Err(error) => self.status = error.to_string(),
@@ -405,6 +444,7 @@ impl EditorState {
             self.commit("Delete notes");
         }
         let removed = self.editor.delete_selected();
+        self.sync_editor_to_pattern();
         self.status = format!("Deleted {removed} note(s)");
         self.refresh_velocity();
     }
@@ -414,6 +454,7 @@ impl EditorState {
             self.commit("Duplicate notes");
         }
         let added = self.editor.duplicate_selected(24, 0);
+        self.sync_editor_to_pattern();
         self.status = format!("Duplicated {added} note(s)");
         self.refresh_velocity();
     }
@@ -423,6 +464,7 @@ impl EditorState {
             self.commit("Transpose notes");
         }
         let moved = self.editor.transpose(12);
+        self.sync_editor_to_pattern();
         self.status = format!("Transposed {moved} note(s) up an octave");
         self.refresh_velocity();
     }
@@ -432,6 +474,7 @@ impl EditorState {
             self.commit("Resize notes");
         }
         let changed = self.editor.resize_selected(12);
+        self.sync_editor_to_pattern();
         self.status = format!("Resized {changed} note(s) by one sixteenth");
         self.refresh_velocity();
     }
@@ -441,6 +484,7 @@ impl EditorState {
             self.commit("Move notes");
         }
         let moved = self.editor.move_selected(24, 0);
+        self.sync_editor_to_pattern();
         self.status = format!("Moved {moved} note(s) one sixteenth");
         self.refresh_velocity();
     }
@@ -503,6 +547,7 @@ impl EditorState {
                 self.status = format!("Resized {changed} note(s)");
             }
         }
+        self.sync_editor_to_pattern();
         self.refresh_velocity();
     }
 
@@ -530,6 +575,7 @@ impl EditorState {
             .clamp(1.0, 127.0) as u8;
         self.select_note(index);
         if self.editor.set_selected_velocity(value).is_ok() {
+            self.sync_editor_to_pattern();
             self.refresh_velocity();
             self.status = format!("Velocity {value}");
         }
@@ -1375,6 +1421,7 @@ impl EditorState {
         };
         let steps = loaded.length / TICKS_PER_STEP;
         self.rack.load_pattern(&loaded);
+        self.load_pattern_into_editor(pattern);
         self.status = format!(
             "Editing pattern {pattern} ({} steps, {} channels)",
             steps,
@@ -1415,6 +1462,7 @@ impl EditorState {
             match result {
                 Ok(written) => {
                     self.history.commit("Write rack to pattern", before);
+                    self.load_pattern_into_editor(id);
                     self.status = format!("Wrote {written} step(s) to pattern {id}");
                 }
                 Err(error) => self.status = error.to_string(),
@@ -1436,6 +1484,7 @@ impl EditorState {
         match placed {
             Ok(index) => {
                 self.history.commit("Burn rack pattern", before);
+                self.load_pattern_into_editor(id);
                 self.status =
                     format!("Burned the rack into pattern {id} at tick {start} (clip {index})");
             }
@@ -2096,6 +2145,33 @@ mod tests {
         });
         assert_eq!(state.rack.len(), 2);
         assert!(!state.project.arrangement().clips().is_empty());
+    }
+
+    #[test]
+    fn piano_roll_edits_reach_the_selected_pattern() {
+        let mut state = EditorState::demo();
+        let id = state.pattern_id.expect("the piano roll edits a pattern");
+        let before = state.project.bank().get(id).unwrap().notes.len();
+        assert_eq!(state.editor.notes().len(), before);
+        state.view.scroll_tick = 200;
+        state.add_note();
+        assert_eq!(
+            state.project.bank().get(id).unwrap().notes.len(),
+            before + 1
+        );
+        state.select_note(0);
+        state.delete_selected();
+        assert_eq!(state.project.bank().get(id).unwrap().notes.len(), before);
+    }
+
+    #[test]
+    fn loading_a_pattern_fills_the_piano_roll() {
+        let mut state = EditorState::demo();
+        let id = state.project.bank().patterns()[0].id;
+        state.load_pattern_into_editor(id);
+        let notes = state.project.bank().get(id).unwrap().notes.len();
+        assert_eq!(state.pattern_id, Some(id));
+        assert_eq!(state.editor.notes().len(), notes);
     }
 
     #[test]

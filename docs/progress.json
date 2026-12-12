@@ -541,7 +541,7 @@
         {
           "name": "Piano roll view",
           "status": "done",
-          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; the app --editor path opens it"
+          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; the roll loads the selected project pattern and writes every note, velocity, move and resize back into it, and the app --editor path opens it"
         },
         {
           "name": "Playlist view",
