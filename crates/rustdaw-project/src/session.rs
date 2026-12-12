@@ -1008,6 +1008,75 @@ impl PlaybackSession {
         self.aux_meters.get(bus).copied()
     }
 
+    fn strip_vst3_mut(
+        &mut self,
+        track: u32,
+        slot: usize,
+    ) -> Option<&mut rustdaw_plugins::Vst3Instance> {
+        self.channel_strips
+            .get_mut(track as usize)?
+            .as_mut()?
+            .inserts_mut()
+            .slot_mut(slot)?
+            .effect_mut()
+            .external_mut()
+    }
+
+    /// Set a normalized parameter on a loaded VST3 strip insert.
+    pub fn set_plugin_parameter(
+        &mut self,
+        track: u32,
+        slot: usize,
+        parameter: u32,
+        value: f64,
+    ) -> Result<(), ProjectError> {
+        self.ensure_track_strip(track)?;
+        let plugin = self
+            .strip_vst3_mut(track, slot)
+            .ok_or_else(|| ProjectError::Transport("no VST3 insert in that slot".to_string()))?;
+        plugin
+            .set_parameter(parameter, value)
+            .map_err(|error| ProjectError::Transport(error.to_string()))
+    }
+
+    /// Read a normalized parameter from a loaded VST3 strip insert.
+    pub fn plugin_parameter(&self, track: u32, slot: usize, parameter: u32) -> Option<f64> {
+        let strip = self.channel_strips.get(track as usize)?.as_ref()?;
+        let plugin = strip
+            .inserts()
+            .slot(slot)?
+            .effect()
+            .external_ref::<rustdaw_plugins::Vst3Instance>()?;
+        plugin.parameter(parameter)
+    }
+
+    /// Save the VST3 state blob from a strip insert.
+    pub fn plugin_state(&self, track: u32, slot: usize) -> Option<Vec<u8>> {
+        let strip = self.channel_strips.get(track as usize)?.as_ref()?;
+        let plugin = strip
+            .inserts()
+            .slot(slot)?
+            .effect()
+            .external_ref::<rustdaw_plugins::Vst3Instance>()?;
+        plugin.save_plugin_state().ok()
+    }
+
+    /// Restore a VST3 state blob on a strip insert.
+    pub fn set_plugin_state(
+        &mut self,
+        track: u32,
+        slot: usize,
+        state: &[u8],
+    ) -> Result<(), ProjectError> {
+        self.ensure_track_strip(track)?;
+        let plugin = self
+            .strip_vst3_mut(track, slot)
+            .ok_or_else(|| ProjectError::Transport("no VST3 insert in that slot".to_string()))?;
+        plugin
+            .load_plugin_state(state)
+            .map_err(|error| ProjectError::Transport(error.to_string()))
+    }
+
     /// Audio takes captured by the session, oldest first.
     pub fn audio_takes(&self) -> &[Take] {
         self.audio.takes()

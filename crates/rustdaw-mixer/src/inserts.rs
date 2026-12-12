@@ -18,11 +18,32 @@ use rustdaw_effects::{
     Chorus, Compressor, ConvolutionReverb, Delay, Distortion, Flanger, Limiter, ParametricEq,
     Phaser, Reverb,
 };
+use std::any::Any;
+
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, EngineError, Instrument};
 
 /// Insert slots that one chain holds.
 pub const MAX_INSERTS: usize = 8;
+
+/// A processor from another crate that can be recovered by type, so the host
+/// can read parameters and state from a loaded VST3.
+pub trait HostedProcessor: Processor {
+    /// The processor as `Any`, for a checked downcast.
+    fn as_any(&self) -> &dyn Any;
+    /// The processor as `Any`, for a checked mutable downcast.
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+impl<T: Processor + 'static> HostedProcessor for T {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
 
 /// One built-in effect in an insert slot.
 pub enum InsertEffect {
@@ -47,7 +68,7 @@ pub enum InsertEffect {
     /// Partitioned convolution reverb.
     Convolution(Box<ConvolutionReverb>),
     /// A processor supplied by another crate, such as a hosted VST3.
-    External(Box<dyn Processor>),
+    External(Box<dyn HostedProcessor>),
 }
 
 impl InsertEffect {
@@ -104,6 +125,22 @@ impl InsertEffect {
     /// Wrap a processor from another crate, such as a hosted VST3.
     pub fn external(processor: impl Processor + 'static) -> Self {
         Self::External(Box::new(processor))
+    }
+
+    /// Recover a hosted processor by type, for parameter and state access.
+    pub fn external_mut<T: Processor + 'static>(&mut self) -> Option<&mut T> {
+        match self {
+            Self::External(processor) => processor.as_any_mut().downcast_mut::<T>(),
+            _ => None,
+        }
+    }
+
+    /// Read a hosted processor by type, for parameter and state access.
+    pub fn external_ref<T: Processor + 'static>(&self) -> Option<&T> {
+        match self {
+            Self::External(processor) => processor.as_any().downcast_ref::<T>(),
+            _ => None,
+        }
     }
 
     /// Clear delay, reverb and filter state without removing the effect.

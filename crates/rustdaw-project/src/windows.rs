@@ -318,6 +318,7 @@ fn unknown(id: u64) -> ProjectError {
 mod tests {
     use super::*;
     use crate::PluginReferenceData;
+    use rustdaw_plugins::Vst3Instance;
     use rustdaw_sequencer::note::Note;
     use rustdaw_sequencer::pattern::Clip;
     use rustdaw_sequencer::BAR_TICKS;
@@ -389,6 +390,63 @@ mod tests {
             }
         }
         peak
+    }
+
+    #[test]
+    fn a_saved_plugin_state_restores_its_parameter_on_load() {
+        let path = PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !path.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let mut source = Vst3Instance::load_with(&path, 48_000.0, WINDOW_BLOCK_FRAMES).unwrap();
+        let parameter = source
+            .parameters()
+            .iter()
+            .find(|parameter| parameter.steps <= 0)
+            .or_else(|| source.parameters().first())
+            .expect("Surge XT has a parameter")
+            .id;
+        source.set_parameter(parameter, 0.37).unwrap();
+        let state = source.save_plugin_state().unwrap();
+
+        let mut project = played_project("Saved plugin");
+        project
+            .add_plugin(PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: path.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state,
+            })
+            .unwrap();
+        let file = std::env::temp_dir().join(format!(
+            "rustdaw-plugin-state-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        project.save(&file).unwrap();
+        let loaded = Project::load(&file).unwrap();
+        std::fs::remove_file(file).unwrap();
+
+        let mut windows = ProjectWindows::new();
+        let id = windows.open(loaded).unwrap();
+        let session = windows.window(id).unwrap().session();
+        assert_eq!(session.loaded_plugin_count(), 1);
+        let restored = session
+            .plugin_parameter(0, 0, parameter)
+            .expect("the hosted VST3 parameter");
+        assert!(
+            (restored - 0.37).abs() < 0.01,
+            "parameter restored as {restored}"
+        );
     }
 
     #[test]
