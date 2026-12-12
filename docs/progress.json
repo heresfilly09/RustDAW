@@ -560,7 +560,8 @@
         },
         {
           "name": "Keyboard shortcuts",
-          "status": "not_started"
+          "status": "done",
+          "progress": "Space plays or pauses the active project, Escape stops, R records, Ctrl+S saves the project, F5/F6/F7 switch to playlist, piano roll and mixer, and Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y undo and redo; a focused text field keeps its keys"
         },
         {
           "name": "Theming",

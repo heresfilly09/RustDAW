@@ -126,6 +126,8 @@ pub struct EditorState {
     preview_output: Option<PreviewOutput>,
     /// Folder text field.
     folder_input: String,
+    /// Where Ctrl+S writes the project.
+    pub save_path: String,
     /// Entry under the pointer while dragging.
     sample_drag: Option<usize>,
     /// Selected browser entry.
@@ -278,6 +280,7 @@ impl EditorState {
             window_block,
             preview_output: None,
             folder_input,
+            save_path: "rustdaw-project.json".to_string(),
             sample_drag: None,
             selected_sample: None,
             browser_status:
@@ -373,7 +376,7 @@ impl EditorState {
         true
     }
 
-    /// Handle Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Call once per frame.
+    /// Handle the editor shortcuts. Call once per frame.
     pub fn apply_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.wants_keyboard_input() {
             return;
@@ -388,6 +391,56 @@ impl EditorState {
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Z)) {
             self.undo();
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
+            self.save_project();
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F5)) {
+            self.tab = EditorTab::Playlist;
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F6)) {
+            self.tab = EditorTab::PianoRoll;
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F7)) {
+            self.tab = EditorTab::Mixer;
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            self.toggle_play();
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.stop_active();
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::R)) {
+            self.record_active();
+        }
+    }
+
+    /// Play or stop the active project window.
+    fn toggle_play(&mut self) {
+        let playing = self
+            .project_windows
+            .active()
+            .is_some_and(|window| window.info().playing);
+        if playing {
+            self.stop_active();
+        } else {
+            self.play_active();
+        }
+    }
+
+    /// Save the editor project to `save_path`.
+    fn save_project(&mut self) {
+        let path = self.save_path.clone();
+        match self.project.save(&path) {
+            Ok(()) => self.status = format!("Saved {path}"),
+            Err(error) => self.status = format!("Save failed: {error}"),
         }
     }
 
@@ -2524,6 +2577,42 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| state.apply_shortcuts(ctx));
+    }
+
+    #[test]
+    fn the_shortcuts_play_stop_switch_views_and_save() {
+        let mut state = EditorState::demo();
+        let id = state.project_windows.active_id().unwrap();
+        press_key(&mut state, egui::Key::Space, egui::Modifiers::NONE);
+        state.advance_window_transports();
+        assert!(state.project_windows.window(id).unwrap().info().playing);
+        press_key(&mut state, egui::Key::Space, egui::Modifiers::NONE);
+        state.advance_window_transports();
+        assert!(!state.project_windows.window(id).unwrap().info().playing);
+        press_key(&mut state, egui::Key::F5, egui::Modifiers::NONE);
+        assert_eq!(state.tab, EditorTab::Playlist);
+        press_key(&mut state, egui::Key::F6, egui::Modifiers::NONE);
+        assert_eq!(state.tab, EditorTab::PianoRoll);
+        press_key(&mut state, egui::Key::F7, egui::Modifiers::NONE);
+        assert_eq!(state.tab, EditorTab::Mixer);
+        press_key(&mut state, egui::Key::R, egui::Modifiers::NONE);
+        state.advance_window_transports();
+        assert!(state.project_windows.window(id).unwrap().info().recording);
+        press_key(&mut state, egui::Key::Escape, egui::Modifiers::NONE);
+        state.advance_window_transports();
+        assert!(!state.project_windows.window(id).unwrap().info().recording);
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-ui-save-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        state.save_path = path.display().to_string();
+        press_key(&mut state, egui::Key::S, egui::Modifiers::CTRL);
+        assert!(path.is_file(), "Ctrl+S did not write the project");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
