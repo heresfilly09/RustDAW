@@ -705,8 +705,8 @@ impl PlaybackSession {
         Ok(())
     }
 
-    /// Keys in the current note schedule. A live edit replaces this schedule,
-    /// and the engine queues it on the next loop pass.
+    /// Keys in the current note schedule. A live edit replaces this schedule
+    /// from the current playhead, so it plays in the current loop pass.
     pub fn scheduled_note_keys(&self) -> impl Iterator<Item = u8> + '_ {
         self.notes.iter().map(|note| note.key)
     }
@@ -1068,11 +1068,12 @@ impl PlaybackSession {
             config.block_frames,
         )
         .ok_or_else(|| ProjectError::Transport(format!("cannot load plugin {}", plugin.name)))?;
+        let index = plugin.insert.map_or(usize::MAX, usize::from);
         let slot = self.channel_strips[track as usize]
             .as_mut()
             .ok_or_else(|| ProjectError::Transport("track strip is missing".to_string()))?
             .inserts_mut()
-            .add(effect)
+            .insert(index, effect)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
         self.loaded_plugins = self.loaded_plugins.saturating_add(1);
         Ok(slot)

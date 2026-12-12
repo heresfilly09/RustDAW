@@ -25,7 +25,7 @@ use flacenc::component::BitRepr;
 use flacenc::error::Verify;
 use hound::{SampleFormat, WavSpec, WavWriter};
 use rustdaw_engine::graph::{BlockContext, Constant, Inputs, Processor};
-use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Instrument, Lane, LaneSet};
+use rustdaw_engine::{AudioBlock, DeviceConfig, Engine, Instrument, Lane, LaneSet, SineInstrument};
 use rustdaw_mixer::ChannelStrip;
 use rustdaw_sequencer::playback::PlaybackScheduler;
 use rustdaw_sequencer::Tick;
@@ -190,7 +190,17 @@ pub fn render_project(
         .map_err(|error| ProjectError::Encode(error.to_string()))?;
     let mut engine =
         Engine::new(config, lanes, 1).map_err(|error| ProjectError::Encode(error.to_string()))?;
-    engine.set_sine_instrument(0.2);
+    engine
+        .set_channel_instruments_isolated(true)
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    for track in 0..project.tracks().len() {
+        let mut sine = SineInstrument::new(config.sample_rate)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        sine.set_gain(0.2);
+        engine
+            .set_channel_instrument(track, sine)
+            .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    }
     for (channel, instrument) in instruments {
         engine
             .set_channel_instrument(channel as usize, instrument)
@@ -203,7 +213,13 @@ pub fn render_project(
     let target = end_sample.saturating_add(tail).saturating_add(latency);
 
     schedule_audible(&mut engine, &scheduler, project, end_tick)?;
-    let (clips, mut tracks) = schedule_audio_clips(project, &scheduler, &options)?;
+    let chains = crate::session::project_plugin_chains(
+        project,
+        config.sample_rate,
+        config.channels,
+        config.block_frames,
+    )?;
+    let (clips, mut tracks) = schedule_audio_clips(project, &scheduler, &options, chains)?;
     let any_solo = project.tracks().iter().any(|track| track.solo);
     let mut strip_block = AudioBlock::new(config.channels, config.block_frames)
         .map_err(|error| ProjectError::Encode(error.to_string()))?;
@@ -226,7 +242,7 @@ pub fn render_project(
             cursor.saturating_sub(latency),
             &mut block,
             &mut strip_block,
-            config.sample_rate,
+            &engine,
         )?;
         let take = usize::try_from((target - cursor).min(config.block_frames as u64))
             .unwrap_or(config.block_frames);
@@ -287,9 +303,6 @@ fn schedule_audible(
         if track.mute || (any_solo && !track.solo) {
             continue;
         }
-        let gain = 10.0_f32.powf(track.gain_db / 20.0);
-        let velocity = ((f32::from(event.velocity) * gain).round()).clamp(1.0, 127.0) as u8;
-        let pan = (i16::from(event.pan) + i16::from(track.pan)).clamp(-64, 64) as i8;
         let on_sample = scheduler.sample_at(event.tick);
         let end = event.tick.saturating_add(event.length);
         let off_sample = scheduler.sample_at(end).max(on_sample + 1);
@@ -299,8 +312,8 @@ fn schedule_audible(
             track: event.track,
             pattern: event.pattern,
             key: event.key,
-            velocity,
-            pan,
+            velocity: event.velocity,
+            pan: event.pan,
             pitch: event.pitch,
             slide: event.slide,
             porta: event.porta,
@@ -343,6 +356,7 @@ fn schedule_audio_clips(
     project: &Project,
     scheduler: &PlaybackScheduler,
     options: &ExportOptions,
+    chains: Vec<(u32, rustdaw_mixer::InsertChain)>,
 ) -> Result<(Vec<ExportClip>, Vec<Option<ExportTrack>>), ProjectError> {
     let mut clips = Vec::with_capacity(project.audio_clips().len());
     for clip in project.audio_clips() {
@@ -371,11 +385,20 @@ fn schedule_audio_clips(
             source,
         });
     }
+    let mut chains: std::collections::BTreeMap<u32, rustdaw_mixer::InsertChain> =
+        chains.into_iter().collect();
     let mut tracks = Vec::with_capacity(project.tracks().len());
-    for track in project.tracks() {
-        let mut strip =
-            ChannelStrip::new(track.name.clone(), options.channels, options.block_frames)
-                .map_err(|error| ProjectError::Encode(error.to_string()))?;
+    for (index, track) in project.tracks().iter().enumerate() {
+        let mut strip = match chains.remove(&(index as u32)) {
+            Some(chain) => ChannelStrip::new_with_inserts(
+                track.name.clone(),
+                options.channels,
+                options.block_frames,
+                chain,
+            ),
+            None => ChannelStrip::new(track.name.clone(), options.channels, options.block_frames),
+        }
+        .map_err(|error| ProjectError::Encode(error.to_string()))?;
         strip
             .set_gain_db(track.gain_db)
             .map_err(|error| ProjectError::Encode(error.to_string()))?;
@@ -400,15 +423,21 @@ fn mix_audio_clips(
     start_sample: u64,
     output: &mut AudioBlock,
     strip_block: &mut AudioBlock,
-    sample_rate: u32,
+    engine: &Engine,
 ) -> Result<(), ProjectError> {
-    if clips.is_empty() {
-        return Ok(());
-    }
     let channels = output.channels();
     let frames = output.frames();
-    for track in tracks.iter_mut().flatten() {
+    for (index, track) in tracks.iter_mut().enumerate() {
+        let Some(track) = track else {
+            continue;
+        };
         track.block.clear();
+        if let Some(pattern) = engine.channel_block(index) {
+            track
+                .block
+                .copy_from(pattern)
+                .map_err(|error| ProjectError::Encode(error.to_string()))?;
+        }
     }
     for frame in 0..frames {
         let sample = start_sample + frame as u64;
@@ -429,7 +458,7 @@ fn mix_audio_clips(
             }
         }
     }
-    let context = BlockContext::new(sample_rate, frames, start_sample);
+    let context = BlockContext::new(engine.config().sample_rate, frames, start_sample);
     for track in tracks.iter_mut().flatten() {
         track.strip.set_any_solo(any_solo);
         strip_block.clear();

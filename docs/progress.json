@@ -104,7 +104,7 @@
         {
           "name": "Voice class inventory",
           "status": "done",
-          "progress": "LiveVoice and VoiceMixer render all six classes through AudioBlock; 131 mixer tests pass"
+          "progress": "LiveVoice and VoiceMixer render all six classes through AudioBlock; 133 mixer tests pass"
         },
         {
           "name": "Channel sample object",
@@ -461,7 +461,7 @@
         {
           "name": "Audio export",
           "status": "done",
-          "progress": "patterns + timeline audio clips through track strips"
+          "progress": "patterns + timeline audio clips through track strips and hosted inserts"
         },
         {
           "name": "MP3 export",
@@ -561,7 +561,7 @@
         {
           "name": "Plugin browser",
           "status": "done",
-          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert and swaps one instance directly into the live strip chain without stopping playback, so the same plugin processes pattern notes and clips; Remove track inserts removes the chain live, the saved state blob restores on project open, each load records one undo step, and Ctrl+S copies the live VST3 state into the project; a browser test loads Surge XT Effects while playing, proves playback continues with one loaded instance and non-silent processed pattern audio, then removes it while playback continues; save/reload tests prove a changed VST3 parameter comes back from the state blob"
+          "progress": "a scan folder lists VST3 and CLAP modules with name, type and path using the isolated cached probe; a click adds a plugin on the selected track's first free insert and swaps one instance directly into the live strip chain without stopping playback, so the same plugin processes pattern notes and clips; Remove last insert and Remove track inserts remove live with undo, the saved state blob restores on project open, each load records one undo step, and Ctrl+S copies the live VST3 state into the project; a browser test loads Surge XT Effects while playing, proves playback continues with one loaded instance and non-silent processed pattern audio, then removes it while playback continues; save/reload tests prove a changed VST3 parameter comes back from the state blob"
         },
         {
           "name": "Keyboard shortcuts",

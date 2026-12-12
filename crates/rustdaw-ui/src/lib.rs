@@ -581,8 +581,9 @@ impl EditorState {
     }
 
     /// Make the editor project the active window's project and reload the
-    /// live session schedule. A running loop uses the new notes on its next
-    /// pass; a stopped session rebuilds its queue immediately.
+    /// live session schedule. A running loop reschedules from the current
+    /// playhead, so an edit is audible in the current pass; a stopped session
+    /// rebuilds its queue immediately.
     pub fn sync_editor_project(&mut self) {
         let Some(window) = self.project_windows.active_mut() else {
             return;
@@ -1419,14 +1420,61 @@ impl EditorState {
             .filter(|plugin| plugin.track == Some(track_id))
             .map(|plugin| plugin.id)
             .collect();
+        if ids.is_empty() {
+            self.status = format!("Track {} has no inserts", track_index + 1);
+            return;
+        }
+        let before = self.snapshot();
         for id in ids {
             self.project.remove_plugin(id);
         }
+        self.history.commit("Remove inserts", before);
         if let Some(window) = self.project_windows.active_mut() {
             window.set_project(self.project.clone());
             while window.session_mut().remove_insert(track_index as u32, 0) {}
         }
         self.status = format!("Removed inserts from track {}", track_index + 1);
+    }
+
+    /// Remove the highest hosted insert on the selected track without stopping.
+    fn remove_last_insert(&mut self) {
+        let Some(track_index) = self
+            .project
+            .tracks()
+            .get(self.selected_track)
+            .map(|_| self.selected_track)
+        else {
+            self.status = "Select a track first".to_string();
+            return;
+        };
+        let Some(track_id) = self.project.tracks().get(track_index).map(|track| track.id) else {
+            return;
+        };
+        let Some(plugin) = self
+            .project
+            .plugins()
+            .iter()
+            .filter(|plugin| plugin.track == Some(track_id))
+            .max_by_key(|plugin| plugin.insert.unwrap_or(0))
+            .map(|plugin| (plugin.id, plugin.insert.unwrap_or(0)))
+        else {
+            self.status = format!("Track {} has no inserts", track_index + 1);
+            return;
+        };
+        let before = self.snapshot();
+        self.project.remove_plugin(plugin.0);
+        self.history.commit("Remove insert", before);
+        if let Some(window) = self.project_windows.active_mut() {
+            window.set_project(self.project.clone());
+            window
+                .session_mut()
+                .remove_insert(track_index as u32, usize::from(plugin.1));
+        }
+        self.status = format!(
+            "Removed insert {} on track {}",
+            plugin.1 + 1,
+            track_index + 1
+        );
     }
 
     /// Plugin scanner page.
@@ -1449,6 +1497,9 @@ impl EditorState {
                     .get(self.selected_track)
                     .map_or("none", |track| track.name.as_str())
             ));
+            if ui.button("Remove last insert").clicked() {
+                self.remove_last_insert();
+            }
             if ui.button("Remove track inserts").clicked() {
                 self.remove_track_plugins();
             }
@@ -2915,7 +2966,7 @@ mod tests {
             );
         }
         assert!(peak > 1e-4, "the browser-loaded plugin produced silence");
-        state.remove_track_plugins();
+        state.remove_last_insert();
         assert!(state.project_windows.window(id).unwrap().info().playing);
         assert_eq!(
             state
@@ -2925,6 +2976,23 @@ mod tests {
                 .session()
                 .loaded_plugin_count(),
             0
+        );
+        let mut after = 0.0_f32;
+        for _ in 0..4 {
+            state.advance_window_transports();
+            after = after.max(
+                state
+                    .project_windows
+                    .window(id)
+                    .unwrap()
+                    .session()
+                    .master_meter()
+                    .0,
+            );
+        }
+        assert!(
+            after > 1e-4,
+            "playback went silent after the insert removal"
         );
         state.stop_active();
     }

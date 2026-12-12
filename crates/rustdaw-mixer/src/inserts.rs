@@ -383,11 +383,17 @@ impl InsertChain {
 
     /// Append a slot. The new slot keeps the returned index.
     pub fn add(&mut self, effect: InsertEffect) -> Result<usize, InsertError> {
+        self.insert(self.slots.len(), effect)
+    }
+
+    /// Insert a slot at `index`, shifting later slots up. An index past the
+    /// end appends the slot.
+    pub fn insert(&mut self, index: usize, effect: InsertEffect) -> Result<usize, InsertError> {
         if self.slots.len() == MAX_INSERTS {
             return Err(InsertError::InsertLimit { limit: MAX_INSERTS });
         }
-        let index = self.slots.len();
-        self.slots.push(InsertSlot::new(effect));
+        let index = index.min(self.slots.len());
+        self.slots.insert(index, InsertSlot::new(effect));
         Ok(index)
     }
 
@@ -586,6 +592,29 @@ mod tests {
             ))
             .unwrap();
         chain
+    }
+
+    #[test]
+    fn insert_shifts_later_slots() {
+        let mut chain = chain();
+        chain
+            .add(InsertEffect::eq(ParametricEq::new(RATE).unwrap()))
+            .unwrap();
+        chain
+            .add(InsertEffect::compressor(Compressor::new(RATE).unwrap()))
+            .unwrap();
+        assert_eq!(
+            chain
+                .insert(1, InsertEffect::limiter(Limiter::new(RATE).unwrap()))
+                .unwrap(),
+            1
+        );
+        let kinds: Vec<&str> = chain
+            .slots()
+            .iter()
+            .map(|slot| slot.effect().kind())
+            .collect();
+        assert_eq!(kinds, ["eq", "limiter", "compressor"]);
     }
 
     #[test]
