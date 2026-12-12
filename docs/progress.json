@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-12-11",
+  "lastUpdated": "2026-12-12",
   "categories": [
     {
       "name": "Reverse Engineering",
@@ -224,7 +224,7 @@
         {
           "name": "GUI hosting",
           "status": "done",
-          "progress": "GenericEditor and a real Win32 parameter window open from the live VST3 parameter list; mouse release applies queued edits to the instance. The vendor IPlugView is not embedded"
+          "progress": "Vst3EditorWindow embeds the vendor IPlugView in a native Win32 parent and resizes to its preferred size; Surge XT creates its own child window. The generic parameter window stays as a fallback"
         }
       ]
     },

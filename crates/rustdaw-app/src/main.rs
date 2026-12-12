@@ -44,7 +44,7 @@ const DEFAULT_SECONDS: f32 = 12.0;
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;
 
-const USAGE: &str = "use --editor, --instrument <name>, --seconds <number>, --midi <port>, --audio-clip <path>, --vst3-effect <path>, --sandbox-effect <path>, --vst3-instrument <path>, --no-loop, --no-click, --list or --list-midi";
+const USAGE: &str = "use --editor, --plugin-editor <path>, --instrument <name>, --seconds <number>, --midi <port>, --audio-clip <path>, --vst3-effect <path>, --sandbox-effect <path>, --vst3-instrument <path>, --no-loop, --no-click, --list or --list-midi";
 
 /// What the demo does for this run.
 #[derive(Debug)]
@@ -55,6 +55,8 @@ enum Command {
     ListMidi,
     /// Open the piano-roll and step editor.
     Editor,
+    /// Open one VST3 plugin's own editor window.
+    PluginEditor(String),
     /// Play the demo clip.
     Play(Options),
 }
@@ -90,6 +92,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Editor => rustdaw_ui::run().map_err(|error| anyhow!("editor: {error}")),
+        Command::PluginEditor(path) => open_plugin_editor(&path),
         Command::Play(options) => play(options),
     }
 }
@@ -132,6 +135,15 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
             "--list" => return Ok(Command::List),
             "--list-midi" => return Ok(Command::ListMidi),
             "--editor" => return Ok(Command::Editor),
+            "--plugin-editor" => {
+                let path = args
+                    .next()
+                    .context("--plugin-editor needs a VST3 bundle or module path")?;
+                if path.is_empty() {
+                    bail!("--plugin-editor needs a path");
+                }
+                return Ok(Command::PluginEditor(path));
+            }
             "--midi" => {
                 let value = args.next().context("--midi needs a port index")?;
                 midi_port = Some(
@@ -190,6 +202,28 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
         vst3_instrument,
         audio_clip,
     }))
+}
+
+#[cfg(windows)]
+fn open_plugin_editor(path: &str) -> Result<()> {
+    let instance = Vst3Instance::load(Path::new(path))
+        .with_context(|| format!("cannot load VST3 plugin {path}"))?;
+    let mut window = rustdaw_plugins::Vst3EditorWindow::open(&instance)
+        .with_context(|| format!("cannot open the editor for {path}"))?;
+    let size = window.size()?;
+    println!(
+        "VST3 editor for {path}: {}x{}, window {}",
+        size.width,
+        size.height,
+        window.hwnd()
+    );
+    window.run();
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn open_plugin_editor(_path: &str) -> Result<()> {
+    bail!("the vendor VST3 editor window is Windows-only")
 }
 
 fn play(options: Options) -> Result<()> {
@@ -526,7 +560,7 @@ mod tests {
     fn options(args: &[&str]) -> Options {
         match parse(args).unwrap() {
             Command::Play(options) => options,
-            Command::List | Command::ListMidi | Command::Editor => {
+            Command::List | Command::ListMidi | Command::Editor | Command::PluginEditor(_) => {
                 panic!("expected a play command")
             }
         }
@@ -579,6 +613,12 @@ mod tests {
         assert!(matches!(parse(&["--list"]), Ok(Command::List)));
         assert!(matches!(parse(&["--list-midi"]), Ok(Command::ListMidi)));
         assert!(matches!(parse(&["--editor"]), Ok(Command::Editor)));
+        assert!(matches!(
+            parse(&["--plugin-editor", "effect.vst3"]),
+            Ok(Command::PluginEditor(path)) if path == "effect.vst3"
+        ));
+        assert!(parse(&["--plugin-editor"]).is_err());
+        assert!(parse(&["--plugin-editor", ""]).is_err());
         assert!(parse(&["--instrument", "bogus"]).is_err());
         assert!(parse(&["--wat"]).is_err());
         assert_eq!(options(&["--instrument", "drums"]).instrument, "drums");

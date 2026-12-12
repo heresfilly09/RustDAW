@@ -31,6 +31,7 @@ use std::sync::OnceLock;
 
 use libloading::Library;
 
+use crate::gui::EditorSize;
 use crate::process::ProcessContext;
 use crate::scan::inner_module;
 use crate::PluginError;
@@ -95,6 +96,17 @@ const IID_EDIT_CONTROLLER: [u8; 16] = [
 #[cfg(not(windows))]
 const IID_EDIT_CONTROLLER: [u8; 16] = [
     0xDC, 0xD7, 0xBB, 0xE3, 0x77, 0x42, 0x44, 0x8D, 0xA8, 0x74, 0xAA, 0xCC, 0x97, 0x9C, 0x75, 0x9E,
+];
+
+/// `IPlugView` interface id, from the public VST3 SDK. The plugin returns a
+/// view from `IEditController::createView` with this identity.
+#[cfg(windows)]
+pub const IID_PLUG_VIEW: [u8; 16] = [
+    0x07, 0x25, 0xC3, 0x5B, 0x60, 0xD0, 0xEA, 0x49, 0xA6, 0x15, 0x1B, 0x52, 0x2B, 0x75, 0x5B, 0x29,
+];
+#[cfg(not(windows))]
+pub const IID_PLUG_VIEW: [u8; 16] = [
+    0x5B, 0xC3, 0x25, 0x07, 0xD0, 0x60, 0x49, 0xEA, 0xA6, 0x15, 0x1B, 0x52, 0x2B, 0x75, 0x5B, 0x29,
 ];
 #[cfg(windows)]
 const IID_BSTREAM: [u8; 16] = [
@@ -502,6 +514,224 @@ struct ConnectionPointVtbl {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewRect {
+    /// Left edge.
+    pub left: i32,
+    /// Top edge.
+    pub top: i32,
+    /// Right edge, exclusive.
+    pub right: i32,
+    /// Bottom edge, exclusive.
+    pub bottom: i32,
+}
+
+impl ViewRect {
+    /// Width in pixels, or zero when the rect is empty.
+    pub const fn width(&self) -> i32 {
+        self.right - self.left
+    }
+
+    /// Height in pixels, or zero when the rect is empty.
+    pub const fn height(&self) -> i32 {
+        self.bottom - self.top
+    }
+}
+
+/// Every `IPlugView` slot after `FUnknown`: platform check, attach, remove,
+/// input, geometry, focus, frame, resize and constraint check.
+#[repr(C)]
+#[allow(dead_code)]
+struct PlugViewVtbl {
+    query_interface: QueryInterface,
+    add_ref: AddRef,
+    release: Release,
+    is_platform_type_supported: unsafe extern "system" fn(*mut c_void, *const u8) -> TResult,
+    attached: unsafe extern "system" fn(*mut c_void, *mut c_void, *const u8) -> TResult,
+    removed: unsafe extern "system" fn(*mut c_void) -> TResult,
+    on_wheel: unsafe extern "system" fn(*mut c_void, f32) -> TResult,
+    on_key_down: unsafe extern "system" fn(*mut c_void, u16, i16, i16) -> TResult,
+    on_key_up: unsafe extern "system" fn(*mut c_void, u16, i16, i16) -> TResult,
+    get_size: unsafe extern "system" fn(*mut c_void, *mut ViewRect) -> TResult,
+    on_size: unsafe extern "system" fn(*mut c_void, *mut ViewRect) -> TResult,
+    on_focus: unsafe extern "system" fn(*mut c_void, u8) -> TResult,
+    set_frame: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
+    can_resize: unsafe extern "system" fn(*mut c_void) -> TResult,
+    check_size_constraint: unsafe extern "system" fn(*mut c_void, *mut ViewRect) -> TResult,
+}
+
+/// One vendor `IPlugView`, owned by the host. The view is removed from its
+/// parent before the reference is released.
+#[derive(Debug)]
+pub struct PluginView {
+    raw: NonNull<c_void>,
+    attached: Cell<bool>,
+}
+
+impl PluginView {
+    /// # Safety
+    ///
+    /// `raw` must be a live `IPlugView` with one reference owned by the caller.
+    unsafe fn from_raw(raw: *mut c_void) -> Result<Self, PluginError> {
+        NonNull::new(raw)
+            .map(|raw| Self {
+                raw,
+                attached: Cell::new(false),
+            })
+            .ok_or_else(|| PluginError::Editor("plugin returned a null view".into()))
+    }
+
+    /// Raw interface pointer, for the host frame callback.
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.raw.as_ptr()
+    }
+
+    /// True while the view is attached to a parent window.
+    pub fn is_attached(&self) -> bool {
+        self.attached.get()
+    }
+
+    /// Ask the plugin whether it supports one platform type string.
+    pub fn is_platform_type_supported(&self, platform: &str) -> bool {
+        let Ok(platform) = std::ffi::CString::new(platform) else {
+            return false;
+        };
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<PlugViewVtbl>(object) };
+        // SAFETY: `object` is a live view and the string is NUL-terminated.
+        (unsafe { ((*table).is_platform_type_supported)(object, platform.as_ptr().cast::<u8>()) })
+            == K_RESULT_OK
+    }
+
+    /// Attach the view to a parent window handle and return its size.
+    pub fn attach(&mut self, parent: u64) -> Result<EditorSize, PluginError> {
+        if self.attached.get() {
+            return Err(PluginError::Editor("view is already attached".into()));
+        }
+        if parent == 0 {
+            return Err(PluginError::Editor("parent handle is zero".into()));
+        }
+        if !self.is_platform_type_supported(crate::gui::PLATFORM_WINDOW) {
+            return Err(PluginError::Editor(
+                "plugin does not support HWND views".into(),
+            ));
+        }
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<PlugViewVtbl>(object) };
+        let platform = c"HWND";
+        // SAFETY: `object` is a live view and the parent is a real window.
+        let result = unsafe {
+            ((*table).attached)(
+                object,
+                parent as usize as *mut c_void,
+                platform.as_ptr().cast::<u8>(),
+            )
+        };
+        if result != K_RESULT_OK {
+            return Err(PluginError::Editor(format!(
+                "IPlugView::attached returned {result}"
+            )));
+        }
+        self.attached.set(true);
+        self.size()
+    }
+
+    /// Size the plugin reports for its view.
+    pub fn size(&self) -> Result<EditorSize, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<PlugViewVtbl>(object) };
+        let mut rect = ViewRect::default();
+        // SAFETY: `object` is a live view and `rect` is writable.
+        let result = unsafe { ((*table).get_size)(object, &mut rect) };
+        if result != K_RESULT_OK {
+            return Err(PluginError::Editor(format!(
+                "IPlugView::getSize returned {result}"
+            )));
+        }
+        EditorSize::new(
+            u32::try_from(rect.width()).map_err(|_| PluginError::Editor("view width".into()))?,
+            u32::try_from(rect.height()).map_err(|_| PluginError::Editor("view height".into()))?,
+        )
+    }
+
+    /// True when the plugin lets the host resize the view.
+    pub fn can_resize(&self) -> bool {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<PlugViewVtbl>(object) };
+        // SAFETY: `object` is a live view.
+        unsafe { ((*table).can_resize)(object) == K_RESULT_OK }
+    }
+
+    /// Tell the plugin that its view has a new size.
+    pub fn on_size(&mut self, size: EditorSize) -> Result<(), PluginError> {
+        let mut rect = ViewRect {
+            left: 0,
+            top: 0,
+            right: size.width as i32,
+            bottom: size.height as i32,
+        };
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<PlugViewVtbl>(object) };
+        // SAFETY: `object` is a live view and `rect` is readable and writable.
+        let result = unsafe { ((*table).on_size)(object, &mut rect) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Editor(format!(
+                "IPlugView::onSize returned {result}"
+            )))
+        }
+    }
+
+    /// Give the view a host frame, or clear it with a null pointer.
+    ///
+    /// # Safety
+    ///
+    /// `frame` must be null or a live `IPlugFrame` that outlives the view.
+    pub unsafe fn set_frame(&mut self, frame: *mut c_void) -> Result<(), PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<PlugViewVtbl>(object) };
+        // SAFETY: the caller guarantees the frame lifetime.
+        let result = unsafe { ((*table).set_frame)(object, frame) };
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Editor(format!(
+                "IPlugView::setFrame returned {result}"
+            )))
+        }
+    }
+
+    /// Ask the plugin to destroy its platform view. Safe to call twice.
+    pub fn removed(&mut self) -> Result<(), PluginError> {
+        if !self.attached.get() {
+            return Ok(());
+        }
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<PlugViewVtbl>(object) };
+        // SAFETY: `object` is a live attached view.
+        let result = unsafe { ((*table).removed)(object) };
+        self.attached.set(false);
+        if result == K_RESULT_OK {
+            Ok(())
+        } else {
+            Err(PluginError::Editor(format!(
+                "IPlugView::removed returned {result}"
+            )))
+        }
+    }
+}
+
+impl Drop for PluginView {
+    fn drop(&mut self) {
+        let _ = self.removed();
+        // SAFETY: the view holds one reference. Every slot of an interface
+        // starts with `FUnknown::release`.
+        unsafe { release(self.raw.as_ptr()) };
+    }
+}
+
+#[repr(C)]
 #[allow(dead_code)]
 struct ControllerVtbl {
     query_interface: QueryInterface,
@@ -524,6 +754,19 @@ struct ControllerVtbl {
     set_param_normalized: unsafe extern "system" fn(*mut c_void, u32, f64) -> TResult,
     set_component_handler: unsafe extern "system" fn(*mut c_void, *mut c_void) -> TResult,
     create_view: unsafe extern "system" fn(*mut c_void, *const u8) -> *mut c_void,
+}
+
+impl Controller {
+    /// Create the vendor `IPlugView` for type `editor`.
+    fn create_view(&self) -> Result<PluginView, PluginError> {
+        let object = self.raw.as_ptr();
+        let table = unsafe { vtbl::<ControllerVtbl>(object) };
+        // SAFETY: `object` is a live controller and the type string is
+        // NUL-terminated.
+        let raw = unsafe { ((*table).create_view)(object, c"editor".as_ptr().cast::<u8>()) };
+        // SAFETY: `createView` returns one `IPlugView` reference or null.
+        unsafe { PluginView::from_raw(raw) }
+    }
 }
 
 /// One parameter reported by the edit controller.
@@ -2002,6 +2245,16 @@ impl Vst3Instance {
     /// Parameters enumerated from the edit controller.
     pub fn parameters(&self) -> &[Vst3ParamInfo] {
         &self.params
+    }
+
+    /// Create the vendor `IPlugView` for the plugin editor. The instance must
+    /// outlive the returned view and the window that hosts it.
+    pub fn create_editor_view(&self) -> Result<PluginView, PluginError> {
+        let controller = self
+            .controller
+            .as_ref()
+            .ok_or_else(|| PluginError::Editor("plugin has no edit controller".into()))?;
+        controller.create_view()
     }
 
     /// Current normalized value of one parameter.

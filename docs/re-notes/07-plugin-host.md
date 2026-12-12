@@ -372,6 +372,14 @@ The Rust model:
   resizes only when open and resizable, focuses only when open, and applies a
   content scale of 0.5 to 4.0 by scaling the current size.
 - Refusals are `PluginError::Editor`.
+- `PluginView` wraps a real `IPlugView`: it checks `isPlatformTypeSupported`,
+  calls `attached` with the parent `HWND`, reads `getSize`, forwards `onSize`
+  and `onFocus`, gives the view an `IPlugFrame`, and calls `removed` before it
+  releases the view.
+- `Vst3EditorWindow` creates the native parent window, attaches the vendor
+  view to it, sizes the client area to the preferred size and runs the Win32
+  message loop. The plugin creates its own child window and draws its own
+  controls.
 
 The class shapes and slot counts are confirmed. The exact slot roles are not
 named in the image; the callback order is the VST3 specification, so it is

@@ -21,6 +21,7 @@ pub mod process;
 pub mod sandbox;
 pub mod scan;
 pub mod state;
+pub mod view_window;
 pub mod vst3;
 
 pub use async_host::AsyncSandboxedVst3;
@@ -43,6 +44,8 @@ pub use scan::{
     ScanOptions,
 };
 pub use state::{ByteStream, PluginState, SeekMode, StateContainer, StateEntry};
+#[cfg(windows)]
+pub use view_window::Vst3EditorWindow;
 pub use vst3::{Vst3Instance, Vst3MidiNote, Vst3ParamInfo};
 
 use core::fmt;
