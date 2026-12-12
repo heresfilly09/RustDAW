@@ -21,7 +21,9 @@ use std::sync::Arc;
 use crossbeam_channel::{Receiver, Sender};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind, SineInstrument};
-use rustdaw_mixer::{ChannelStrip, InsertChain, InsertEffect, InsertedInstrument};
+use rustdaw_mixer::{
+    AuxBus, ChannelStrip, InsertChain, InsertEffect, InsertedInstrument, Send, SendBank,
+};
 use rustdaw_playlist::automation::AutomationClip;
 use rustdaw_playlist::{Marker, Region, TimeSigMap};
 use rustdaw_plugins::{ClapProcessor, Vst3Instance};
@@ -265,6 +267,10 @@ pub struct PlaybackSession {
     strip_block: AudioBlock,
     strip_chains: BTreeMap<u32, InsertChain>,
     loaded_plugins: usize,
+    send_banks: Vec<Option<SendBank>>,
+    send_levels: Vec<[f32; 5]>,
+    aux_buses: Vec<AuxBus>,
+    aux_meters: Vec<(f32, f32)>,
 }
 
 impl PlaybackSession {
@@ -363,6 +369,17 @@ impl PlaybackSession {
         let (midi_sender, midi_events) = crossbeam_channel::bounded(1_024);
         let strip_block = AudioBlock::new(config.channels, config.block_frames)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let mut aux_buses = Vec::with_capacity(5);
+        for bus in 0..5 {
+            aux_buses.push(
+                AuxBus::new(
+                    format!("aux {}", bus + 1),
+                    config.channels,
+                    config.block_frames,
+                )
+                .map_err(|error| ProjectError::Transport(error.to_string()))?,
+            );
+        }
         Ok(Self {
             engine,
             transport,
@@ -404,6 +421,10 @@ impl PlaybackSession {
             strip_block,
             strip_chains: strip_chains.into_iter().collect(),
             loaded_plugins,
+            send_banks: Vec::new(),
+            send_levels: Vec::new(),
+            aux_buses,
+            aux_meters: vec![(0.0, 0.0); 5],
         })
     }
 
@@ -824,6 +845,8 @@ impl PlaybackSession {
             self.channel_strips.push(None);
             self.track_blocks.push(None);
             self.track_meters.push((0.0, 0.0));
+            self.send_banks.push(None);
+            self.send_levels.push([0.0; 5]);
         }
         if self.channel_strips[track].is_none() {
             let strip = match self.strip_chains.remove(&(track as u32)) {
@@ -878,6 +901,60 @@ impl PlaybackSession {
     /// Number of plugin inserts loaded from project references.
     pub const fn loaded_plugin_count(&self) -> usize {
         self.loaded_plugins
+    }
+
+    /// Set one of the five send levels on a track. The send taps the track
+    /// before its fader and feeds the matching aux return bus.
+    pub fn set_send_level(
+        &mut self,
+        track: u32,
+        slot: usize,
+        level: f32,
+    ) -> Result<(), ProjectError> {
+        if slot >= 5 {
+            return Err(ProjectError::Transport(format!(
+                "send slot {slot} is outside 0..=4"
+            )));
+        }
+        if !level.is_finite() || !(0.0..=1.0).contains(&level) {
+            return Err(ProjectError::Transport(format!(
+                "send level {level} is outside 0..=1"
+            )));
+        }
+        self.ensure_track_strip(track)?;
+        self.send_levels[track as usize][slot] = level;
+        if self.send_banks[track as usize].is_none() {
+            let mut bank = SendBank::new();
+            for (bus, level) in self.send_levels[track as usize].iter().enumerate() {
+                let send = Send::new(bus, *level, true)
+                    .map_err(|error| ProjectError::Transport(error.to_string()))?;
+                bank.add(send)
+                    .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            }
+            self.send_banks[track as usize] = Some(bank);
+        }
+        let bank = self.send_banks[track as usize]
+            .as_mut()
+            .ok_or_else(|| ProjectError::Transport("send bank is missing".to_string()))?;
+        bank.set(
+            slot,
+            Send::new(slot, level, true)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?,
+        )
+        .map_err(|error| ProjectError::Transport(error.to_string()))
+    }
+
+    /// One send level on a track.
+    pub fn send_level(&self, track: u32, slot: usize) -> Option<f32> {
+        self.send_levels
+            .get(track as usize)
+            .and_then(|levels| levels.get(slot))
+            .copied()
+    }
+
+    /// Peak and RMS of one aux return, before it sums into the master.
+    pub fn aux_return_meter(&self, bus: usize) -> Option<(f32, f32)> {
+        self.aux_meters.get(bus).copied()
     }
 
     /// Audio takes captured by the session, oldest first.
@@ -1395,10 +1472,16 @@ impl PlaybackSession {
             .flatten()
             .any(ChannelStrip::is_soloed);
         let context = BlockContext::new(self.engine.config().sample_rate, frames, start_sample);
+        for bus in &mut self.aux_buses {
+            bus.clear();
+        }
         let Self {
             channel_strips,
             track_blocks,
             track_meters,
+            send_banks,
+            aux_buses,
+            aux_meters,
             strip_block,
             ..
         } = self;
@@ -1418,9 +1501,20 @@ impl PlaybackSession {
             if let Some(slot) = track_meters.get_mut(track) {
                 *slot = block_meter(strip_block);
             }
+            if let Some(bank) = send_banks.get(track).and_then(Option::as_ref) {
+                bank.route(track_block, strip_block, aux_buses)
+                    .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            }
             output
                 .add_from(strip_block)
                 .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        }
+        for (index, bus) in aux_buses.iter().enumerate() {
+            bus.render(output)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            if let Some(meter) = aux_meters.get_mut(index) {
+                *meter = block_meter(bus.input());
+            }
         }
         Ok(())
     }
@@ -1717,6 +1811,34 @@ mod tests {
         handle.play();
         session.render(&mut block).unwrap();
         assert!(peak(&block) > 0.01);
+    }
+
+    #[test]
+    fn a_send_feeds_an_aux_return_bus() {
+        let path = constant_wav(0.5);
+        let mut session = make_stereo_session();
+        session.add_audio_clip(0, 0, &path).unwrap();
+        session
+            .set_track_strip(
+                0,
+                TrackStripSettings {
+                    gain_db: -96.0,
+                    pan: 0,
+                    mute: false,
+                    solo: false,
+                },
+            )
+            .unwrap();
+        session.set_send_level(0, 0, 0.5).unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(2, FRAMES).unwrap();
+        let mut return_peak = 0.0_f32;
+        for _ in 0..4 {
+            session.render(&mut block).unwrap();
+            return_peak = return_peak.max(session.aux_return_meter(0).unwrap().0);
+        }
+        assert!(return_peak > 0.0, "the aux return stayed silent");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

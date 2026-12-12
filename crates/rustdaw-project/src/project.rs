@@ -995,6 +995,18 @@ impl Project {
             )?;
         }
         session.set_master_gain_db(self.mixer.master.gain_db)?;
+        for channel in &self.mixer.channels {
+            let Some(index) = self
+                .tracks
+                .iter()
+                .position(|track| track.id == channel.track)
+            else {
+                continue;
+            };
+            for (slot, level) in channel.sends.iter().enumerate() {
+                session.set_send_level(index as u32, slot, *level)?;
+            }
+        }
         for clip in &self.audio_clips {
             session.add_audio_clip_source(
                 clip.track,

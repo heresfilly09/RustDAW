@@ -536,7 +536,7 @@
         {
           "name": "Mixer view",
           "status": "done",
-          "progress": "channel strips show gain, pan, mute, solo, five stored send levels and insert names; the master strip shows gain, limiter and ceiling, and its gain reaches the session output; peak/RMS meters read the active session's rendered track and master blocks"
+          "progress": "channel strips show gain, pan, mute, solo, five send levels and insert names; each send feeds a real aux return bus that sums into the master, and timeline audio clips route through the strip and its inserts; the master strip gain reaches the session output; peak/RMS meters read the active session's track, aux and master blocks"
         },
         {
           "name": "Piano roll view",

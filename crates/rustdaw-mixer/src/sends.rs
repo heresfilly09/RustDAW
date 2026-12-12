@@ -264,6 +264,11 @@ impl AuxBus {
         self.mute = mute;
     }
 
+    /// The accumulated send input for this block.
+    pub const fn input(&self) -> &AudioBlock {
+        &self.input
+    }
+
     /// Clear the accumulated sends before a new block.
     pub fn clear(&mut self) {
         self.input.clear();

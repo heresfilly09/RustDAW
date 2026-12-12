@@ -1169,6 +1169,14 @@ impl EditorState {
                 sends,
             });
         }
+        if let Some(window) = self.project_windows.active_mut() {
+            if let Err(error) = window
+                .session_mut()
+                .set_send_level(track_index as u32, bus, value)
+            {
+                self.status = error.to_string();
+            }
+        }
     }
 
     /// Set the project master gain.
@@ -1387,7 +1395,7 @@ impl EditorState {
                         .project
                         .plugins()
                         .iter()
-                        .filter(|plugin| plugin.track == Some(index as u32))
+                        .filter(|plugin| plugin.track == Some(track_id))
                         .map(|plugin| {
                             format!(
                                 "{}: {}",
@@ -2759,6 +2767,15 @@ mod tests {
             .find(|channel| channel.track == track_id)
             .unwrap();
         assert_eq!(channel.sends[2], 0.5);
+        assert_eq!(
+            state
+                .project_windows
+                .active()
+                .unwrap()
+                .session()
+                .send_level(0, 2),
+            Some(0.5)
+        );
         state.set_master_gain(-3.0);
         assert_eq!(state.project.mixer().master.gain_db, -3.0);
         assert_eq!(
