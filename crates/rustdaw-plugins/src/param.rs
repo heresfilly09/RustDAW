@@ -228,6 +228,90 @@ impl ParamQueue {
     }
 }
 
+/// Drives one live VST3 parameter from a normalized sample lane.
+///
+/// `apply` reads one lane point and calls `Vst3Instance::set_parameter` when
+/// the value changed. The lane lookup is a binary search over a `Vec`, so the
+/// block path allocates nothing. The host calls `apply_block` before it hands
+/// the block to the plugin; a value change lands at the block boundary.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimelineParamAutomation {
+    lane: AutomationLane,
+    last_value: Option<f32>,
+    applied: u64,
+}
+
+impl TimelineParamAutomation {
+    /// Build an automation driver for a lane. The lane target is the VST3
+    /// parameter id.
+    pub fn new(lane: AutomationLane) -> Self {
+        Self {
+            lane,
+            last_value: None,
+            applied: 0,
+        }
+    }
+
+    /// Parameter id that this lane drives.
+    pub const fn target(&self) -> u32 {
+        self.lane.target()
+    }
+
+    /// The lane.
+    pub const fn lane(&self) -> &AutomationLane {
+        &self.lane
+    }
+
+    /// Replace the lane. The change cache is cleared, so the first block
+    /// writes even when the first value matches the old one.
+    pub fn set_lane(&mut self, lane: AutomationLane) {
+        self.lane = lane;
+        self.last_value = None;
+    }
+
+    /// Number of parameter writes sent to a plugin.
+    pub const fn applied(&self) -> u64 {
+        self.applied
+    }
+
+    /// Forget the last written value. The next block writes again.
+    pub fn reset(&mut self) {
+        self.last_value = None;
+    }
+
+    /// Apply the lane at an absolute sample. Returns the normalized value, or
+    /// `None` when the lane has no point. A missing parameter is an error.
+    pub fn apply(
+        &mut self,
+        plugin: &mut crate::vst3::Vst3Instance,
+        sample: u64,
+    ) -> Result<Option<f32>, PluginError> {
+        let Some(value) = self.lane.value_at(sample) else {
+            return Ok(None);
+        };
+        if self.last_value == Some(value) {
+            return Ok(Some(value));
+        }
+        plugin.set_parameter(self.lane.target(), f64::from(value))?;
+        self.last_value = Some(value);
+        self.applied = self.applied.saturating_add(1);
+        Ok(Some(value))
+    }
+
+    /// Apply one point at the start of a block. `frames` must be non-zero.
+    pub fn apply_block(
+        &mut self,
+        plugin: &mut crate::vst3::Vst3Instance,
+        start_sample: u64,
+        frames: usize,
+    ) -> Result<Option<f32>, PluginError> {
+        if frames == 0 {
+            return Ok(None);
+        }
+        self.apply(plugin, start_sample)
+    }
+}
+
 /// A normalized automation lane in absolute samples.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AutomationLane {

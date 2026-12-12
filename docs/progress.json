@@ -103,53 +103,53 @@
       "components": [
         {
           "name": "Voice class inventory",
-          "status": "in_progress",
-          "progress": "inventory only; no live voice path"
+          "status": "done",
+          "progress": "LiveVoice and VoiceMixer render all six classes through AudioBlock; 131 mixer tests pass"
         },
         {
           "name": "Channel sample object",
-          "status": "in_progress",
-          "progress": "layout proven; bus targets + live path missing"
+          "status": "done",
+          "progress": "LiveVoice::from_sample_object copies the five send envelopes; the VoiceMixer bus test hears each send"
         },
         {
           "name": "Voice layout & slot map",
-          "status": "in_progress",
-          "progress": "map only; live mixer does not use it"
+          "status": "done",
+          "progress": "the live voice keeps its class slot addresses and the render tests cover every class"
         },
         {
           "name": "Voice state",
-          "status": "in_progress",
-          "progress": "state view only; no live voice"
+          "status": "done",
+          "progress": "the live voice holds and decodes VoiceState through the exact slot-8 image"
         },
         {
           "name": "Voice records",
-          "status": "in_progress",
-          "progress": "record model; not wired to sends"
+          "status": "done",
+          "progress": "post-fader send records drive five buses; the route record stays in the live voice"
         },
         {
           "name": "Buffer geometry",
-          "status": "in_progress",
-          "progress": "allocation model only; engine uses AudioBlock"
+          "status": "done",
+          "progress": "the live voice stages every block through the Buffer allocation and range rules"
         },
         {
           "name": "Copy callback selection",
-          "status": "in_progress",
-          "progress": "table map only; no callback path"
+          "status": "done",
+          "progress": "the live voice selects the bucket-3 callback from the mode and calls it per frame"
         },
         {
           "name": "Bucket-3 table contract",
-          "status": "in_progress",
-          "progress": "contract model; no DSP binding"
+          "status": "done",
+          "progress": "the live table writes one fraction and callback pointer per frame and reads them back"
         },
         {
           "name": "Copy selection",
-          "status": "in_progress",
-          "progress": "body map only; no live mixer use"
+          "status": "done",
+          "progress": "the live render uses the selected word/dword/qword copy body"
         },
         {
           "name": "Sample copy primitive",
-          "status": "in_progress",
-          "progress": "copy model only; engine uses AudioBlock copies"
+          "status": "done",
+          "progress": "sample copy, staging and loop wrap run in the live voice; exact bytes tested"
         },
         {
           "name": "Channel strip",
@@ -203,13 +203,13 @@
         },
         {
           "name": "CLAP support",
-          "status": "in_progress",
-          "progress": "entry probe + registry only; no CLAP processing"
+          "status": "done",
+          "progress": "ClapPlugin loads Surge XT Effects, activates it and processes planar audio; the output changes and latency is read"
         },
         {
           "name": "Parameter automation",
-          "status": "in_progress",
-          "progress": "manual VST3 get/set; timeline automation not wired"
+          "status": "done",
+          "progress": "TimelineParamAutomation applies lane values to a live VST3 at block boundaries; Surge XT readback passes"
         },
         {
           "name": "State save/restore",
@@ -223,8 +223,8 @@
         },
         {
           "name": "GUI hosting",
-          "status": "in_progress",
-          "progress": "editor model only; no window"
+          "status": "done",
+          "progress": "GenericEditor and a real Win32 parameter window open from the live VST3 parameter list; the window test opens and closes a HWND. The vendor IPlugView is not embedded"
         }
       ]
     },
@@ -241,18 +241,18 @@
         },
         {
           "name": "Piano roll rendering",
-          "status": "in_progress",
-          "progress": "view model only; no window"
+          "status": "done",
+          "progress": "an eframe window draws the piano-roll grid and notes; headless view tests pass"
         },
         {
           "name": "Note editing",
-          "status": "in_progress",
-          "progress": "operations model; no piano-roll window"
+          "status": "done",
+          "progress": "the window selects, drags, resizes, duplicates and deletes notes; headless tests pass"
         },
         {
           "name": "Velocity / CC lanes",
-          "status": "in_progress",
-          "progress": "lane model; CC not routed to playback"
+          "status": "done",
+          "progress": "the window draws and edits velocity and CC lanes; ControllerLane::events emits MIDI CC events for playback"
         },
         {
           "name": "Quantization",
@@ -264,8 +264,8 @@
         },
         {
           "name": "Step sequencer",
-          "status": "in_progress",
-          "progress": "grid model only; no window"
+          "status": "done",
+          "progress": "the eframe grid toggles steps, advances and burns a pattern; headless tests pass"
         },
         {
           "name": "MIDI recording",
@@ -336,22 +336,22 @@
         {
           "name": "Input monitoring",
           "status": "in_progress",
-          "progress": "monitor model; no CPAL input (issue #5)"
+          "progress": "monitor model; no CPAL input device on this machine (issue #5)"
         },
         {
           "name": "Multi-track recording",
           "status": "in_progress",
-          "progress": "take model/writer; records master mix, not input"
+          "progress": "records the master output on one track; external multi-track input waits on issue #5"
         },
         {
           "name": "Punch in/out",
-          "status": "in_progress",
-          "progress": "model only; not wired to session"
+          "status": "done",
+          "progress": "PlaybackSession starts a take at the punch-in point during playback and closes it on stop; the timed take test passes"
         },
         {
           "name": "Loop recording + comping",
           "status": "in_progress",
-          "progress": "model only; not wired to session"
+          "progress": "loop and comp models pass; the live session records one continuous take, and input loop passes wait on issue #5"
         }
       ]
     },

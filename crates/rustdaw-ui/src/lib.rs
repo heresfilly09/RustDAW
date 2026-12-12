@@ -1,1 +1,688 @@
 #![forbid(unsafe_code)]
+//! RustDAW editor window.
+//!
+//! The window draws the existing sequencer models: `PianoRollView` geometry,
+//! `NoteEditor` operations, `VelocityLane`, `ControllerLane` and
+//! `StepSequencer`. It is deliberately a thin view. The model tests below run
+//! headless and the binary only adds the eframe loop.
+
+use eframe::egui;
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use rustdaw_sequencer::lanes::{ControllerLane, VelocityLane};
+use rustdaw_sequencer::note::Note;
+use rustdaw_sequencer::piano_roll::{NoteEditor, PianoRollView, Rect as ModelRect};
+use rustdaw_sequencer::step::StepSequencer;
+use rustdaw_sequencer::{PatternBank, Tick, TICKS_PER_STEP};
+
+const KEY_ROWS: i32 = 128;
+
+/// Which editor page is visible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorTab {
+    /// Piano roll and its velocity and controller lanes.
+    PianoRoll,
+    /// Step sequencer grid.
+    Steps,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragKind {
+    Move,
+    Resize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DragState {
+    kind: DragKind,
+    start: Vec2,
+}
+
+/// Editor state, independent of the window backend.
+pub struct EditorState {
+    /// Visible piano-roll range.
+    pub view: PianoRollView,
+    /// Notes and selection.
+    pub editor: NoteEditor,
+    /// Last captured velocities.
+    pub velocity: VelocityLane,
+    /// Controller 1 lane.
+    pub cc: ControllerLane,
+    /// Step grid.
+    pub steps: StepSequencer,
+    /// Pattern bank for burn-to-pattern.
+    pub bank: PatternBank,
+    /// Active page.
+    pub tab: EditorTab,
+    /// Status line text.
+    pub status: String,
+    drag: Option<DragState>,
+}
+
+impl EditorState {
+    /// Build the demo pattern used by the window and the tests.
+    pub fn demo() -> Self {
+        let mut view = PianoRollView::new(900.0, 340.0);
+        view.tick_width = 1.2;
+        view.scroll_y = 520.0;
+        let mut editor = NoteEditor::new();
+        for (key, tick, length) in [
+            (60_u8, 0_i64, 24_i64),
+            (64, 24, 24),
+            (67, 48, 24),
+            (72, 72, 24),
+            (60, 96, 48),
+            (67, 96, 48),
+        ] {
+            if let Ok(note) = Note::new(key, tick, length) {
+                let _ = editor.add_note(note);
+            }
+        }
+        let mut velocity = VelocityLane::new();
+        velocity.capture(editor.notes());
+        let mut cc = ControllerLane::new(1).expect("controller 1");
+        let _ = cc.add(0, 0);
+        let _ = cc.add(48, 64);
+        let _ = cc.add(96, 127);
+        let mut steps = StepSequencer::new();
+        for key in [36_u8, 38, 42, 39] {
+            let _ = steps.add_row(key);
+        }
+        for (row, columns) in [
+            (0_usize, [0_usize, 4, 8, 12].as_slice()),
+            (1, [4, 12].as_slice()),
+            (2, [0, 2, 4, 6, 8, 10, 12, 14].as_slice()),
+            (3, [7].as_slice()),
+        ] {
+            for step in columns {
+                let _ = steps.set_step(row, *step, true);
+            }
+        }
+        Self {
+            view,
+            editor,
+            velocity,
+            cc,
+            steps,
+            bank: PatternBank::new(),
+            tab: EditorTab::PianoRoll,
+            status:
+                "Click a note to select it. Drag a note to move, drag its right edge to resize."
+                    .to_string(),
+            drag: None,
+        }
+    }
+
+    /// Select one note by index.
+    pub fn select_note(&mut self, index: usize) {
+        let Some(note) = self.editor.notes().get(index) else {
+            return;
+        };
+        let note = note.clone();
+        let rect = self.view.note_rect(&note);
+        let hit = ModelRect::new(rect.x + 1.0, rect.y + 1.0, 1.0, 1.0);
+        self.editor.select_in_rect(&self.view, hit);
+    }
+
+    fn selected_count(&self) -> usize {
+        self.editor.selection().len()
+    }
+
+    fn refresh_velocity(&mut self) {
+        self.velocity.capture(self.editor.notes());
+    }
+
+    /// Add a note at the first visible tick on key 60.
+    fn add_note(&mut self) {
+        let tick = self.view.scroll_tick;
+        match self.editor.add_note(Note::new(60, tick, 24).expect("note")) {
+            Ok(_) => self.status = "Added a C4 note".to_string(),
+            Err(error) => self.status = error.to_string(),
+        }
+        self.refresh_velocity();
+    }
+
+    fn delete_selected(&mut self) {
+        let removed = self.editor.delete_selected();
+        self.status = format!("Deleted {removed} note(s)");
+        self.refresh_velocity();
+    }
+
+    fn duplicate_selected(&mut self) {
+        let added = self.editor.duplicate_selected(24, 0);
+        self.status = format!("Duplicated {added} note(s)");
+        self.refresh_velocity();
+    }
+
+    fn transpose_selected(&mut self) {
+        let moved = self.editor.transpose(12);
+        self.status = format!("Transposed {moved} note(s) up an octave");
+        self.refresh_velocity();
+    }
+
+    fn resize_selected(&mut self) {
+        let changed = self.editor.resize_selected(12);
+        self.status = format!("Resized {changed} note(s) by one sixteenth");
+        self.refresh_velocity();
+    }
+
+    fn move_selected(&mut self) {
+        let moved = self.editor.move_selected(24, 0);
+        self.status = format!("Moved {moved} note(s) one sixteenth");
+        self.refresh_velocity();
+    }
+
+    /// Drag handling for a note under the pointer. The drag is applied on
+    /// release so the model sees one edit, not one edit per frame.
+    fn begin_drag(&mut self, pointer: Pos2, origin: Pos2) {
+        let local: Vec2 = pointer - origin;
+        let Some(index) = self.editor.hit_test(&self.view, local.x, local.y) else {
+            self.drag = None;
+            return;
+        };
+        if let Some(note) = self.editor.notes().get(index) {
+            let rect = self.view.note_rect(note);
+            self.drag = Some(DragState {
+                kind: if local.x >= rect.x + rect.width - 6.0 {
+                    DragKind::Resize
+                } else {
+                    DragKind::Move
+                },
+                start: local,
+            });
+            self.select_note(index);
+            self.status = format!(
+                "{} note {}",
+                if self.drag.is_some_and(|drag| drag.kind == DragKind::Resize) {
+                    "Resizing"
+                } else {
+                    "Moving"
+                },
+                index + 1
+            );
+        }
+    }
+
+    fn finish_drag(&mut self, pointer: Option<Pos2>, origin: Pos2) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        let Some(pointer) = pointer else {
+            return;
+        };
+        let local: Vec2 = pointer - origin;
+        let dx = local.x - drag.start.x;
+        let dy = local.y - drag.start.y;
+        let dtick = (dx / self.view.tick_width.max(1.0)).round() as Tick;
+        let dkey = -(dy / self.view.row_height.max(1.0)).round() as i32;
+        match drag.kind {
+            DragKind::Move => {
+                let moved = self.editor.move_selected(dtick, dkey);
+                self.status = format!("Moved {moved} note(s)");
+            }
+            DragKind::Resize => {
+                let changed = self.editor.resize_selected(dtick);
+                self.status = format!("Resized {changed} note(s)");
+            }
+        }
+        self.refresh_velocity();
+    }
+
+    fn velocity_input(&mut self, local: Vec2, width: f32, height: f32) {
+        let notes = self.editor.notes();
+        let mut best: Option<(usize, f32)> = None;
+        for (index, note) in notes.iter().enumerate() {
+            let x = self.view.tick_x(note.start);
+            if x < 0.0 || x > width {
+                continue;
+            }
+            let distance = (x - local.x).abs();
+            if best.is_none_or(|(_, known)| distance < known) {
+                best = Some((index, distance));
+            }
+        }
+        let Some((index, distance)) = best else {
+            return;
+        };
+        if distance > 12.0 {
+            return;
+        }
+        let value = ((1.0 - (local.y / height.clamp(1.0, f32::MAX))).clamp(0.0, 1.0) * 127.0)
+            .round()
+            .clamp(1.0, 127.0) as u8;
+        self.select_note(index);
+        if self.editor.set_selected_velocity(value).is_ok() {
+            self.refresh_velocity();
+            self.status = format!("Velocity {value}");
+        }
+    }
+
+    fn cc_input(&mut self, local: Vec2, _width: f32, height: f32) {
+        let tick = self.view.tick_at(local.x.max(0.0)).max(0);
+        let value =
+            ((1.0 - (local.y / height.clamp(1.0, f32::MAX))).clamp(0.0, 1.0) * 127.0).round() as u8;
+        if self.cc.add(tick, value).is_ok() {
+            self.status = format!("CC {} = {value} at tick {tick}", self.cc.controller());
+        }
+    }
+
+    /// Draw the toolbar.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(self.tab == EditorTab::PianoRoll, "Piano roll")
+                .clicked()
+            {
+                self.tab = EditorTab::PianoRoll;
+            }
+            if ui
+                .selectable_label(self.tab == EditorTab::Steps, "Step sequencer")
+                .clicked()
+            {
+                self.tab = EditorTab::Steps;
+            }
+            ui.separator();
+            if ui.button("Add").clicked() {
+                self.add_note();
+            }
+            if ui.button("Delete").clicked() {
+                self.delete_selected();
+            }
+            if ui.button("Duplicate").clicked() {
+                self.duplicate_selected();
+            }
+            if ui.button("Move +1/16").clicked() {
+                self.move_selected();
+            }
+            if ui.button("Resize +1/16").clicked() {
+                self.resize_selected();
+            }
+            if ui.button("Transpose +12").clicked() {
+                self.transpose_selected();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "{} note(s), {} selected",
+                self.editor.notes().len(),
+                self.selected_count()
+            ));
+            ui.separator();
+            ui.label(&self.status);
+        });
+    }
+
+    fn piano_roll(&mut self, ui: &mut egui::Ui) {
+        let width = ui.available_width().max(720.0);
+        let height = 340.0;
+        self.view.width = width;
+        self.view.height = height;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+        let origin = rect.min;
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(22, 24, 30));
+
+        let scroll = ui.input(|input| input.raw_scroll_delta);
+        if response.hovered() && scroll != Vec2::ZERO {
+            self.view
+                .scroll_by((scroll.x / self.view.tick_width) as Tick, -scroll.y);
+        }
+
+        let row = self.view.row_height.max(1.0);
+        for key in 0..KEY_ROWS {
+            let y = origin.y + self.view.key_y(key as u8);
+            if y + row < rect.top() || y > rect.bottom() {
+                continue;
+            }
+            let black = rustdaw_sequencer::note::is_black_key(key as u8);
+            let fill = if black {
+                Color32::from_rgb(28, 30, 38)
+            } else {
+                Color32::from_rgb(35, 38, 47)
+            };
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(width, row - 1.0)),
+                0.0,
+                fill,
+            );
+            if key % 12 == 0 {
+                painter.text(
+                    Pos2::new(origin.x + 4.0, y + 1.0),
+                    Align2::LEFT_TOP,
+                    format!("C{}", key / 12 - 1),
+                    FontId::monospace(9.0),
+                    Color32::from_rgb(150, 155, 170),
+                );
+            }
+        }
+
+        let first_tick = self.view.tick_at(0.0);
+        let last_tick = self.view.tick_at(width);
+        let mut tick = first_tick.div_euclid(TICKS_PER_STEP) * TICKS_PER_STEP;
+        while tick <= last_tick {
+            if tick >= 0 {
+                let x = origin.x + self.view.tick_x(tick);
+                let strong = tick % (TICKS_PER_STEP * 4) == 0;
+                painter.line_segment(
+                    [Pos2::new(x, origin.y), Pos2::new(x, origin.y + height)],
+                    Stroke::new(
+                        if strong { 1.0_f32 } else { 0.5_f32 },
+                        if strong {
+                            Color32::from_rgb(65, 70, 86)
+                        } else {
+                            Color32::from_rgb(44, 47, 57)
+                        },
+                    ),
+                );
+            }
+            tick += TICKS_PER_STEP;
+        }
+
+        let selected: Vec<bool> = {
+            let selection = self.editor.selection();
+            (0..self.editor.notes().len())
+                .map(|index| selection.contains(&index))
+                .collect()
+        };
+        for (index, note) in self.editor.notes().iter().enumerate() {
+            let note_rect = self.view.note_rect(note);
+            let screen = Rect::from_min_size(
+                Pos2::new(origin.x + note_rect.x, origin.y + note_rect.y),
+                Vec2::new(note_rect.width, note_rect.height),
+            );
+            if !screen.intersects(rect) {
+                continue;
+            }
+            let color = if selected.get(index).copied().unwrap_or(false) {
+                Color32::from_rgb(255, 184, 76)
+            } else {
+                Color32::from_rgb(76, 160, 255)
+            };
+            painter.rect_filled(screen, 2.0, color);
+            painter.rect_stroke(
+                screen,
+                2.0,
+                Stroke::new(1.0_f32, Color32::from_rgb(12, 16, 24)),
+            );
+        }
+
+        if response.drag_started() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                self.begin_drag(pointer, origin);
+            }
+        }
+        if response.drag_stopped() {
+            let pointer = ui.input(|input| input.pointer.interact_pos());
+            self.finish_drag(pointer, origin);
+        } else if response.clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let local = pointer - origin;
+                if let Some(index) = self.editor.hit_test(&self.view, local.x, local.y) {
+                    self.select_note(index);
+                    self.status = format!("Selected note {}", index + 1);
+                }
+            }
+        }
+    }
+
+    fn velocity_lane(&mut self, ui: &mut egui::Ui) {
+        self.refresh_velocity();
+        let width = ui.available_width().max(720.0);
+        let height = 64.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(18, 20, 26));
+        let origin = rect.min;
+        let values = self.velocity.values().to_vec();
+        for (index, note) in self.editor.notes().iter().enumerate() {
+            let x = origin.x + self.view.tick_x(note.start);
+            if x < rect.left() || x > rect.right() {
+                continue;
+            }
+            let value = values.get(index).copied().unwrap_or(note.velocity);
+            let bar = height * f32::from(value) / 127.0;
+            painter.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(x, rect.bottom() - bar),
+                    Pos2::new(x + 5.0, rect.bottom() - 1.0),
+                ),
+                1.0,
+                Color32::from_rgb(89, 205, 144),
+            );
+        }
+        painter.text(
+            Pos2::new(origin.x + 4.0, origin.y + 2.0),
+            Align2::LEFT_TOP,
+            "Velocity",
+            FontId::monospace(9.0),
+            Color32::from_rgb(160, 170, 185),
+        );
+        if response.clicked() || response.dragged() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                self.velocity_input(pointer - origin, width, height);
+            }
+        }
+    }
+
+    fn cc_lane(&mut self, ui: &mut egui::Ui) {
+        let width = ui.available_width().max(720.0);
+        let height = 72.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(18, 20, 26));
+        let origin = rect.min;
+        let mut previous: Option<Pos2> = None;
+        for (tick, value) in self.cc.points() {
+            let x = origin.x + self.view.tick_x(*tick);
+            let y = rect.bottom() - height * f32::from(*value) / 127.0;
+            let point = Pos2::new(x, y);
+            if let Some(previous) = previous {
+                painter.line_segment(
+                    [previous, point],
+                    Stroke::new(1.0_f32, Color32::from_rgb(232, 128, 90)),
+                );
+            }
+            painter.circle_filled(point, 2.5, Color32::from_rgb(255, 170, 120));
+            previous = Some(point);
+        }
+        painter.text(
+            Pos2::new(origin.x + 4.0, origin.y + 2.0),
+            Align2::LEFT_TOP,
+            format!("CC {}", self.cc.controller()),
+            FontId::monospace(9.0),
+            Color32::from_rgb(160, 170, 185),
+        );
+        if response.clicked() || response.dragged() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                self.cc_input(pointer - origin, width, height);
+            }
+        }
+    }
+
+    fn step_grid(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Slider::new(&mut self.steps.shuffle, 0.0..=1.0)
+                    .text("Shuffle")
+                    .fixed_decimals(2),
+            );
+            if ui.button("Next step").clicked() {
+                self.steps.advance();
+            }
+            if ui.button("Burn to pattern").clicked() {
+                match self.steps.burn_to_pattern(&mut self.bank, "steps") {
+                    Ok(id) => {
+                        let notes = self.bank.get(id).map_or(0, |pattern| pattern.notes.len());
+                        self.status = format!("Burned step grid to pattern {id} ({notes} notes)");
+                    }
+                    Err(error) => self.status = error.to_string(),
+                }
+            }
+        });
+        let cell = Vec2::new(30.0, 26.0);
+        let label_width = 54.0;
+        let rows = self.steps.rows.len();
+        let size = Vec2::new(
+            label_width + self.steps.steps as f32 * cell.x,
+            rows as f32 * cell.y + 8.0,
+        );
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 2.0, Color32::from_rgb(18, 20, 26));
+        for (row, data) in self.steps.rows.iter().enumerate() {
+            let y = rect.top() + row as f32 * cell.y;
+            painter.text(
+                Pos2::new(rect.left() + 4.0, y + 4.0),
+                Align2::LEFT_TOP,
+                format!("{}", data.key),
+                FontId::monospace(10.0),
+                Color32::from_rgb(180, 185, 200),
+            );
+            for (step, value) in data.steps.iter().enumerate() {
+                let x = rect.left() + label_width + step as f32 * cell.x;
+                let cell_rect =
+                    Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell.x - 2.0, cell.y - 2.0));
+                let fill = if step == self.steps.current {
+                    Color32::from_rgb(92, 70, 30)
+                } else if value.on {
+                    Color32::from_rgb(255, 184, 76)
+                } else if step % 4 == 0 {
+                    Color32::from_rgb(48, 52, 64)
+                } else {
+                    Color32::from_rgb(34, 37, 46)
+                };
+                painter.rect_filled(cell_rect, 2.0, fill);
+            }
+        }
+        if response.clicked() {
+            if let Some(pointer) = response.interact_pointer_pos() {
+                let local = pointer - rect.min;
+                if local.x >= label_width {
+                    let step = ((local.x - label_width) / cell.x).floor() as usize;
+                    let row = (local.y / cell.y).floor() as usize;
+                    if row < rows && step < self.steps.steps {
+                        match self.steps.toggle(row, step) {
+                            Ok(on) => {
+                                self.status = format!(
+                                    "Step {} row {} is {}",
+                                    step + 1,
+                                    row + 1,
+                                    if on { "on" } else { "off" }
+                                );
+                            }
+                            Err(error) => self.status = error.to_string(),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for EditorState {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            self.toolbar(ui);
+        });
+        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
+            EditorTab::PianoRoll => {
+                self.piano_roll(ui);
+                self.velocity_lane(ui);
+                self.cc_lane(ui);
+            }
+            EditorTab::Steps => self.step_grid(ui),
+        });
+    }
+}
+
+/// Run the editor window.
+pub fn run() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1100.0, 720.0])
+            .with_min_inner_size([760.0, 540.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "RustDAW editor",
+        options,
+        Box::new(|_cc| Ok(Box::new(EditorState::demo()))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_has_roll_notes_lanes_and_steps() {
+        let mut state = EditorState::demo();
+        assert!(state.editor.notes().len() >= 6);
+        assert!(!state.velocity.is_empty());
+        assert!(state.cc.value_at(48) == Some(64));
+        assert_eq!(state.steps.rows.len(), 4);
+        assert_eq!(state.steps.steps, 16);
+        let visible = state.view.visible(state.editor.notes());
+        assert!(!visible.is_empty());
+        state.select_note(0);
+        assert_eq!(state.selected_count(), 1);
+    }
+
+    #[test]
+    fn note_editing_selects_moves_resizes_and_duplicates() {
+        let mut state = EditorState::demo();
+        let before = state.editor.notes().len();
+        state.select_note(0);
+        assert_eq!(state.editor.move_selected(24, 2), 1);
+        state.select_note(0);
+        assert_eq!(state.editor.resize_selected(12), 1);
+        state.select_note(0);
+        let length = state.editor.notes().get(0).map(|note| note.length);
+        assert!(length.is_some_and(|length| length >= 36));
+        state.select_note(0);
+        assert_eq!(state.editor.duplicate_selected(48, 0), 1);
+        assert_eq!(state.editor.notes().len(), before + 1);
+        state.select_note(0);
+        assert_eq!(state.editor.delete_selected(), 1);
+        assert_eq!(state.editor.notes().len(), before);
+    }
+
+    #[test]
+    fn velocity_lane_tracks_selected_note_velocity() {
+        let mut state = EditorState::demo();
+        state.select_note(1);
+        assert_eq!(state.editor.set_selected_velocity(42), Ok(1));
+        state.refresh_velocity();
+        assert_eq!(state.velocity.values()[1], 42);
+        state.velocity.set(1, 99).unwrap();
+        assert_eq!(state.velocity.values()[1], 99);
+    }
+
+    #[test]
+    fn cc_lane_adds_ordered_points() {
+        let mut state = EditorState::demo();
+        state.cc.add(200, 20).unwrap();
+        state.cc.add(150, 60).unwrap();
+        assert_eq!(state.cc.value_at(160), Some(60));
+        assert_eq!(state.cc.value_at(250), Some(20));
+    }
+
+    #[test]
+    fn step_grid_toggles_and_burns_a_pattern() {
+        let mut state = EditorState::demo();
+        assert!(state.steps.toggle(0, 1).unwrap());
+        assert!(state.steps.row(0).unwrap().steps[1].on);
+        let before = state.bank.len();
+        let id = state
+            .steps
+            .burn_to_pattern(&mut state.bank, "test")
+            .unwrap();
+        assert_eq!(state.bank.len(), before + 1);
+        assert!(state
+            .bank
+            .get(id)
+            .is_some_and(|pattern| !pattern.notes.is_empty()));
+    }
+}

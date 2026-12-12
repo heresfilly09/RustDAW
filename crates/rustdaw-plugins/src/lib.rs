@@ -24,10 +24,14 @@ pub mod state;
 pub mod vst3;
 
 pub use async_host::AsyncSandboxedVst3;
-pub use clap::{ClapEntry, ClapFeature, ClapPluginInfo, ClapRegistry, ClapVersion};
-pub use gui::{EditorHost, EditorSize, EditorState, PluginEditor};
+pub use clap::{ClapEntry, ClapFeature, ClapPlugin, ClapPluginInfo, ClapRegistry, ClapVersion};
+#[cfg(windows)]
+pub use gui::GenericEditorWindow;
+pub use gui::{EditorHost, EditorSize, EditorState, GenericEditor, PluginEditor};
 pub use host::HostedPlugin;
-pub use param::{AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet};
+pub use param::{
+    AutomationLane, ParamChange, ParamInfo, ParamQueue, ParamSet, TimelineParamAutomation,
+};
 pub use process::{Chain, PluginProcessor, ProcessContext, Vst3Instrument};
 pub use sandbox::{
     worker_binary, BridgeChannel, BridgeKind, BridgeMessage, Sandbox, SandboxMode, SandboxPolicy,

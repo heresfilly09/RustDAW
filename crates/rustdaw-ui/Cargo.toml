@@ -4,3 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rustdaw-sequencer = { path = "../rustdaw-sequencer" }
+egui = { workspace = true }
+eframe = { workspace = true }
+
+[[bin]]
+name = "rustdaw-editor"
+path = "src/main.rs"

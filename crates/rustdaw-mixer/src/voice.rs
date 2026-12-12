@@ -6,6 +6,8 @@
 //!
 //! Source: `docs/re-notes/05-mixer-voices.md` sections 3, 4, 5 and 6.
 
+pub mod live;
+
 use crate::buffer::Buffer;
 use crate::layout::{Slot, VoiceKind};
 use crate::records::{

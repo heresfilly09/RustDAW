@@ -73,6 +73,37 @@ impl ControllerLane {
         }
     }
 
+    /// Resolve the points that fall in `from..to` as MIDI controller events
+    /// on one channel. The transport can send these events to a plugin or an
+    /// instrument together with the pattern notes.
+    pub fn events(
+        &self,
+        from: Tick,
+        to: Tick,
+        channel: u8,
+    ) -> Result<Vec<crate::MidiEvent>, SequencerError> {
+        if from < 0 {
+            return Err(SequencerError::InvalidTick(from));
+        }
+        if channel > 15 {
+            return Err(SequencerError::InvalidChannel(channel));
+        }
+        let mut out = Vec::new();
+        for (tick, value) in self.points.iter().copied() {
+            if tick >= from && tick < to {
+                out.push(crate::MidiEvent::new(
+                    tick,
+                    channel,
+                    crate::MidiMessage::ControlChange {
+                        controller: self.controller,
+                        value,
+                    },
+                )?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Drop every point.
     pub fn clear(&mut self) {
         self.points.clear();
@@ -179,6 +210,26 @@ mod tests {
         assert_eq!(lane.value_at(999), Some(80));
         lane.clear();
         assert!(lane.is_empty());
+    }
+
+    #[test]
+    fn controller_lane_emits_midi_events_for_playback() {
+        let mut lane = ControllerLane::new(11).unwrap();
+        lane.add(10, 20).unwrap();
+        lane.add(20, 80).unwrap();
+        let events = lane.events(10, 20, 3).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].tick, 10);
+        assert_eq!(events[0].channel, 3);
+        assert_eq!(
+            events[0].message,
+            crate::MidiMessage::ControlChange {
+                controller: 11,
+                value: 20
+            }
+        );
+        assert_eq!(lane.events(0, 10, 0).unwrap().len(), 0);
+        assert!(lane.events(0, 1, 16).is_err());
     }
 
     #[test]

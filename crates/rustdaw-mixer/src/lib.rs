@@ -49,6 +49,7 @@ pub use meter::{Meter, MeterError, MeterReading, MAX_METER_CHANNELS};
 pub use records::{RouteRecord, SendRecord, SendSource, ROUTE_RECORD_SIZE, SEND_RECORD_COUNT};
 pub use resampler::{apply_resampler_defaults, ResamplerClass, RESAMPLER_CLASS};
 pub use sends::{AuxBus, Send, SendBank, SendError, MAX_SENDS};
+pub use voice::live::{LiveVoice, VoiceMixer};
 pub use voice::{
     AudioClipInit, AutomationClipInit, GenPlugInit, HybridInit, MixVoice, VoiceState,
     AUTOMATION_MAX, NO_HANDLE,
