@@ -459,6 +459,11 @@
           "progress": "patterns, plugins, audio clips + automation persist"
         },
         {
+          "name": "FLP project import",
+          "status": "done",
+          "progress": "chunk reader + tempo, patterns, notes, channel gain/pan, playlist clips and plugin names; File > Import FLP; fixture and real FL Studio demo tests"
+        },
+        {
           "name": "Audio export",
           "status": "done",
           "progress": "patterns + timeline audio clips through track strips and hosted inserts"

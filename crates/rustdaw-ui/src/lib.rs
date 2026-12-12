@@ -145,6 +145,10 @@ pub struct EditorState {
     folder_input: String,
     /// Where Ctrl+S writes the project.
     pub save_path: String,
+    /// Path typed in the FLP import dialog.
+    flp_path: String,
+    /// True while the FLP import dialog is open.
+    flp_dialog: bool,
     /// Saved theme and panel preferences.
     pub settings: UiSettings,
     /// Entry under the pointer while dragging.
@@ -309,6 +313,8 @@ impl EditorState {
             preview_output: None,
             folder_input,
             save_path: "rustdaw-project.json".to_string(),
+            flp_path: String::new(),
+            flp_dialog: false,
             settings: UiSettings::default(),
             sample_drag: None,
             selected_sample: None,
@@ -500,6 +506,93 @@ impl EditorState {
                 .find(|plugin| plugin.id == id)
             {
                 plugin.state = state;
+            }
+        }
+    }
+
+    /// Import an FL Studio project, replace the visible project, and load the
+    /// first imported pattern into the piano roll.
+    fn import_flp_file(&mut self) {
+        let path = self.flp_path.trim().to_string();
+        if path.is_empty() {
+            self.status = "Type the path of a .flp file".to_string();
+            return;
+        }
+        let import = match rustdaw_project::import_flp(&path) {
+            Ok(import) => import,
+            Err(error) => {
+                self.status = error.to_string();
+                return;
+            }
+        };
+        let before = self.snapshot();
+        let warnings = import.warnings.len();
+        self.project = import.project;
+        self.bank = self.project.bank().clone();
+        self.audio = None;
+        self.pattern_id = None;
+        self.editor = NoteEditor::new();
+        if let Some(id) = self
+            .project
+            .bank()
+            .patterns()
+            .first()
+            .map(|pattern| pattern.id)
+        {
+            self.load_pattern_into_editor(id);
+        }
+        self.history.commit("Import FLP", before);
+        if let Some(id) = self.project_windows.active_id() {
+            if let Err(error) = self
+                .project_windows
+                .replace_project(id, self.project.clone())
+            {
+                self.status = error.to_string();
+                return;
+            }
+        }
+        self.flp_dialog = false;
+        self.tab = EditorTab::Playlist;
+        self.status = format!(
+            "Imported {}: {} track(s), {} pattern(s), {} clip(s){}.",
+            path,
+            self.project.tracks().len(),
+            self.project.bank().patterns().len(),
+            self.project.arrangement().clips().len(),
+            if warnings == 0 {
+                String::new()
+            } else {
+                format!(", {warnings} warning(s)")
+            }
+        );
+    }
+
+    /// Native file dialogs. They use typed paths, so no extra GUI dependency.
+    fn file_dialogs(&mut self, ctx: &egui::Context) {
+        if self.flp_dialog {
+            let mut open = true;
+            egui::Window::new("Import FLP")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.label("FL Studio project (.flp)");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.flp_path)
+                            .desired_width(460.0)
+                            .hint_text(r"C:\Projects\song.flp"),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Import").clicked() {
+                            self.import_flp_file();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.flp_dialog = false;
+                        }
+                    });
+                });
+            if !open {
+                self.flp_dialog = false;
             }
         }
     }
@@ -1115,6 +1208,16 @@ impl EditorState {
             ui.label(format!("{} track(s)", self.project.tracks().len()));
         });
         ui.horizontal(|ui| {
+            ui.menu_button("File", |ui| {
+                if ui.button("Import FLP...").clicked() {
+                    self.flp_dialog = true;
+                    ui.close_menu();
+                }
+                if ui.button("Save project").clicked() {
+                    self.save_project();
+                    ui.close_menu();
+                }
+            });
             self.window_menu(ui);
             ui.menu_button("View", |ui| {
                 let mut changed = false;
@@ -1990,6 +2093,7 @@ impl EditorState {
             EditorTab::Mixer => self.mixer_view(ui),
             EditorTab::Plugins => self.plugin_browser(ui),
         });
+        self.file_dialogs(ctx);
     }
 
     fn piano_roll(&mut self, ui: &mut egui::Ui) {

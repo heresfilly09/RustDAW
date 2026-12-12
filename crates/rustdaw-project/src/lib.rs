@@ -18,6 +18,7 @@
 pub mod audio_clip;
 pub mod browser;
 pub mod export;
+pub mod flp;
 pub mod history;
 pub mod loop_points;
 pub mod metronome;
@@ -32,6 +33,7 @@ pub use audio_clip::AudioClip;
 pub use export::{
     render_project, write_flac, write_mp3, write_wav, ExportOptions, RenderedAudio, WavDepth,
 };
+pub use flp::{import_flp, import_flp_bytes, FlpImport};
 pub use loop_points::LoopPoints;
 pub use metronome::{Click, ClickVoice, Metronome};
 pub use midi::{
@@ -73,6 +75,8 @@ pub enum ProjectError {
     Record(String),
     /// An audio file could not be decoded or resampled.
     Audio(String),
+    /// An FL Studio project file is malformed or uses an unsupported chunk.
+    Flp(String),
 }
 
 impl fmt::Display for ProjectError {
@@ -88,6 +92,7 @@ impl fmt::Display for ProjectError {
             Self::Midi(message) => write!(f, "MIDI error: {message}"),
             Self::Record(message) => write!(f, "recording error: {message}"),
             Self::Audio(message) => write!(f, "audio clip error: {message}"),
+            Self::Flp(message) => write!(f, "FLP error: {message}"),
         }
     }
 }
