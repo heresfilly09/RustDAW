@@ -8,8 +8,9 @@
 //! per frame. The fraction is the live pan; the pointer records the selected
 //! callback address.
 //!
-//! A [`VoiceMixer`] sums voices and their five post-fader sends. It is a safe,
-//! allocation-free render path after construction.
+//! A [`VoiceMixer`] sums voices and their five post-fader sends. It is a safe
+//! render path with no allocation after the first block of a block shape, when
+//! the table and staging buffers are sized.
 
 use rustdaw_engine::AudioBlock;
 
@@ -307,17 +308,18 @@ impl LiveVoice {
             let layout = table_layout(mode);
             self.table.clear();
             self.table.resize(layout.total, 0);
-            for index in 0..frames {
-                let fraction_at = layout.fractions + index * 8;
-                let pointer_at = layout.pointers + index * 8;
-                self.table[fraction_at..fraction_at + 8]
-                    .copy_from_slice(&f64::from(self.pan).to_le_bytes());
-                self.table[pointer_at..pointer_at + 8]
-                    .copy_from_slice(&(u64::from(self.callback.address)).to_le_bytes());
-            }
             let geometry = self.buffer.geometry();
             self.staging
                 .resize(geometry.staging_elements.saturating_mul(4), 0);
+        }
+        let layout = table_layout(mode);
+        for index in 0..frames {
+            let fraction_at = layout.fractions + index * 8;
+            let pointer_at = layout.pointers + index * 8;
+            self.table[fraction_at..fraction_at + 8]
+                .copy_from_slice(&f64::from(self.pan).to_le_bytes());
+            self.table[pointer_at..pointer_at + 8]
+                .copy_from_slice(&(u64::from(self.callback.address)).to_le_bytes());
         }
         Ok(())
     }
@@ -540,6 +542,19 @@ mod tests {
         let frame = voice.table_frame(0).unwrap();
         assert_eq!(frame.fraction, 0.5);
         assert_eq!(frame.pointer, u64::from(voice.callback().address));
+    }
+
+    #[test]
+    fn a_pan_change_after_the_first_block_is_heard() {
+        let mut voice = LiveVoice::new(VoiceKind::Base, vec![1.0; 2 * FRAMES]).unwrap();
+        let mut block = AudioBlock::new(2, FRAMES).unwrap();
+        voice.render_block(&mut block).unwrap();
+        assert!((block.channel(0)[0] - 1.0).abs() < 1e-6);
+        voice.set_pan(1.0).unwrap();
+        voice.render_block(&mut block).unwrap();
+        assert!(block.channel(0)[0].abs() < 1e-6);
+        assert!((block.channel(1)[0] - 1.0).abs() < 1e-6);
+        assert_eq!(voice.table_frame(0).unwrap().fraction, 1.0);
     }
 
     #[test]

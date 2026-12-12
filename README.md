@@ -68,7 +68,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Voice state | ![Done](https://img.shields.io/badge/-Done-brightgreen) | live state | `MixVoice` models the 13-field slot-8 reset, four initializers and a typed `VoiceState` view; the live voice holds the image and decodes the state |
 | Voice records | ![Done](https://img.shields.io/badge/-Done-brightgreen) | live sends | Five 0x24-byte send-envelope states and the 0x30-byte route record round-trip byte-exact; the post-fader records drive the five live buses |
 | Buffer geometry | ![Done](https://img.shields.io/badge/-Done-brightgreen) | live staging | The `TResampler` `Buffer` fields, rounded allocation and range rules drive the live voice staging path; exact geometry is tested per block shape |
-| Copy callback selection | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 3/3 live | The mode-to-bucket rule and all 24 table slots are mapped from `0x27D360`; the live voice selects the bucket-3 callback for its mode and calls it per frame |
+| Copy callback selection | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 3/3 live | The mode-to-bucket rule and all 24 table slots are mapped from `0x27D360`; the live voice selects the bucket-3 callback for its mode and records its address in the frame table. Staging runs the selected copy body |
 | Bucket-3 table contract | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 8/8 live | All eight bucket-3 callback contracts are documented; the live table writes one fraction and one callback pointer per frame and reads them back |
 | Copy selection | ![Done](https://img.shields.io/badge/-Done-brightgreen) | 3/3 live | The word, dword and qword copy bodies are mapped, and the live render selects the body from the source mode instead of always using one width |
 | Sample copy primitive | ![Done](https://img.shields.io/badge/-Done-brightgreen) | live copy | Word, dword and qword copy plus staging and loop wrap run in `LiveVoice::render_block`; exact bytes and the wrap position are tested |
@@ -90,7 +90,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Plugin parameter automation | ![Done](https://img.shields.io/badge/-Done-brightgreen) | timeline to live VST3 | `TimelineParamAutomation` reads an `AutomationLane` at each block boundary and calls `Vst3Instance::set_parameter` only when the value changes. A Surge XT test reads back 0.2, 0.52 and 0.8 at the lane points |
 | Plugin state save/restore | ![Done](https://img.shields.io/badge/-Done-brightgreen) | real VST3 state | `Vst3Instance::save_plugin_state` calls `IComponent::getState` and `IEditController::getState` through a host `IBStream`, writes a versioned blob, and restores both. A Surge XT parameter changed from 0.5 to 0.75 survived a bincode project save/load and restored at 0.75 |
 | Plugin sandboxing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | async child process | `AsyncSandboxedVst3` loads a real VST3 in `rustdaw-plugin-worker`, starts before the module handshake, and sends blocks through a bounded queue with `try_send`; `--sandbox-effect` uses this route. A test proves every block returns in under 50 ms and the effect still produces signal. A hung worker is killed after the 250 ms timeout. The bridge adds one block of latency and reports it to PDC |
-| Plugin GUI hosting | ![Done](https://img.shields.io/badge/-Done-brightgreen) | generic Win32 window | `GenericEditor` builds rows from the live VST3 parameter list, and `GenericEditorWindow` opens a native window with painting, drag, wheel and Escape handling. Surge XT's 14 parameters load, and the window test opens and closes a HWND. The vendor IPlugView is not embedded |
+| Plugin GUI hosting | ![Done](https://img.shields.io/badge/-Done-brightgreen) | generic Win32 window | `GenericEditorWindow` opens a native window from the live VST3 parameter list and applies queued edits to the instance on mouse release. Surge XT's 14 parameters load, and the window test opens and closes a HWND with a live instance. The vendor IPlugView is not embedded |
 
 ### Sequencer & Piano Roll
 
@@ -103,7 +103,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Velocity / CC lanes | ![Done](https://img.shields.io/badge/-Done-brightgreen) | window + MIDI events | The window draws and edits the velocity bars and CC curve. `ControllerLane::events` emits ordered `MidiMessage::ControlChange` events for playback, and the lane tests check the range and channel |
 | Quantization | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TPRQuantizeForm` 2224 B / 115 slots; grid, strength, start/end/duration scopes and groove template |
 | Pattern system | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TPLArrangement` 138400 B; patterns with lowest free id, clips with offset/trim, overlap refusal and note resolution |
-| Step sequencer | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe grid | `rustdaw-ui` draws the 16-step grid, toggles cells, advances the playhead, sets shuffle and burns the grid to a pattern. Headless tests pass; live step playback is not wired to the transport |
+| Step sequencer | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe grid | `rustdaw-ui` draws the 16-step grid, toggles cells, advances the playhead, sets shuffle and burns the grid to a pattern, which the existing pattern playback can play. Headless tests pass |
 | MIDI recording | ![Done](https://img.shields.io/badge/-Done-brightgreen) | live take | `TMidiRecorder` 176 B, `TMidiLoopRecorder` 120 B; note pairing, takes, loop wrap, quantize on stop, blend/replace commit. `PlaybackSession` also captures live note-on/off, velocity, channel, control changes and pitch bend in `LiveMidiTake` |
 | Playback scheduler | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `PlaybackScheduler` maps ticks through `TempoMap` to samples; `schedule_into` feeds `Engine::schedule_note`; engine sink test renders one clip in 47 blocks |
 | Sine instrument | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `SineInstrument` starts a sine voice on note-on and gates it on note-off; fixed voice storage, clipped output; one-note and overlapping-note clip samples match the expected sines |
@@ -181,10 +181,10 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
-| Window framework | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | egui, iced, or custom wgpu |
+| Window framework | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe | `rustdaw-ui` opens a native eframe window; `cargo run -p rustdaw-app -- --editor` launches it from the app binary |
 | Main layout (toolbar, browser, editors) | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Mixer view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
-| Piano roll view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
+| Piano roll view | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe grid | `rustdaw-ui` draws the piano-roll grid, notes, velocity bars and CC curve from `PianoRollView`; the app `--editor` path opens it, and headless tests cover the view |
 | Playlist view | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Plugin browser / scanner UI | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |
 | Keyboard shortcuts | ![Not Started](https://img.shields.io/badge/-Not%20Started-lightgrey) | | |

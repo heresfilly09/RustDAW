@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use rustdaw_effects::{Limiter, ParametricEq};
 use rustdaw_engine::graph::Constant;
 use rustdaw_engine::{CpalDevice, DeviceConfig, Engine, Lane, LaneSet, SineInstrument};
@@ -44,7 +44,7 @@ const DEFAULT_SECONDS: f32 = 12.0;
 /// Longest play time that `--seconds` accepts.
 const MAX_SECONDS: f32 = 3_600.0;
 
-const USAGE: &str = "use --instrument <name>, --seconds <number>, --midi <port>, --audio-clip <path>, --vst3-effect <path>, --sandbox-effect <path>, --vst3-instrument <path>, --no-loop, --no-click, --list or --list-midi";
+const USAGE: &str = "use --editor, --instrument <name>, --seconds <number>, --midi <port>, --audio-clip <path>, --vst3-effect <path>, --sandbox-effect <path>, --vst3-instrument <path>, --no-loop, --no-click, --list or --list-midi";
 
 /// What the demo does for this run.
 #[derive(Debug)]
@@ -53,6 +53,8 @@ enum Command {
     List,
     /// Print the MIDI input ports.
     ListMidi,
+    /// Open the piano-roll and step editor.
+    Editor,
     /// Play the demo clip.
     Play(Options),
 }
@@ -87,6 +89,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::Editor => rustdaw_ui::run().map_err(|error| anyhow!("editor: {error}")),
         Command::Play(options) => play(options),
     }
 }
@@ -128,6 +131,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command> {
             "--no-click" => click = false,
             "--list" => return Ok(Command::List),
             "--list-midi" => return Ok(Command::ListMidi),
+            "--editor" => return Ok(Command::Editor),
             "--midi" => {
                 let value = args.next().context("--midi needs a port index")?;
                 midi_port = Some(
@@ -522,7 +526,9 @@ mod tests {
     fn options(args: &[&str]) -> Options {
         match parse(args).unwrap() {
             Command::Play(options) => options,
-            Command::List | Command::ListMidi => panic!("expected a play command"),
+            Command::List | Command::ListMidi | Command::Editor => {
+                panic!("expected a play command")
+            }
         }
     }
 
@@ -572,6 +578,7 @@ mod tests {
     fn list_names_the_instruments_and_bad_names_are_errors() {
         assert!(matches!(parse(&["--list"]), Ok(Command::List)));
         assert!(matches!(parse(&["--list-midi"]), Ok(Command::ListMidi)));
+        assert!(matches!(parse(&["--editor"]), Ok(Command::Editor)));
         assert!(parse(&["--instrument", "bogus"]).is_err());
         assert!(parse(&["--wat"]).is_err());
         assert_eq!(options(&["--instrument", "drums"]).instrument, "drums");

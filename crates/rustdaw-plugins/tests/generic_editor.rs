@@ -57,7 +57,8 @@ fn a_native_generic_editor_window_opens_and_closes() {
     assert!(path.is_dir(), "Surge XT Effects is missing");
     let plugin = Vst3Instance::load_with(&path, 48_000.0, 512).unwrap();
     let editor = GenericEditor::new("Surge XT Effects", plugin.parameters());
-    let mut window = GenericEditorWindow::open(editor).unwrap();
+    let mut window = GenericEditorWindow::open_live(editor, plugin).unwrap();
+    assert!(window.plugin().is_some());
     assert!(window.is_open());
     assert_ne!(window.hwnd(), 0);
     window.close();

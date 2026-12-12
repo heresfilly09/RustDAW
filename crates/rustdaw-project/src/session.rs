@@ -226,6 +226,7 @@ pub struct PlaybackSession {
     regions: Vec<Region>,
     track_ids: Vec<u32>,
     automations: Vec<AutomationClip>,
+    automation_bases: Vec<Option<(f32, f32)>>,
     next_audio_clip_id: u64,
     channel_strips: Vec<Option<ChannelStrip>>,
     track_blocks: Vec<Option<AudioBlock>>,
@@ -323,6 +324,7 @@ impl PlaybackSession {
             regions: Vec::new(),
             track_ids: Vec::new(),
             automations: Vec::new(),
+            automation_bases: Vec::new(),
             next_audio_clip_id: 1,
             channel_strips: Vec::new(),
             track_blocks: Vec::new(),
@@ -545,21 +547,44 @@ impl PlaybackSession {
                 "stop before changing automation".to_string(),
             ));
         }
+        self.automation_bases = (0..track_ids.len())
+            .map(|track| {
+                self.channel_strips
+                    .get(track)
+                    .and_then(Option::as_ref)
+                    .map(|strip| (strip.gain_db(), strip.pan()))
+            })
+            .collect();
         self.track_ids = track_ids;
         self.automations = automations;
         Ok(())
     }
 
     fn apply_automation(&mut self, tick: Tick) -> Result<(), ProjectError> {
-        if self.automations.is_empty() {
-            return Ok(());
-        }
         for (track, track_id) in self.track_ids.iter().copied().enumerate() {
+            let base = self
+                .automation_bases
+                .get(track)
+                .copied()
+                .flatten()
+                .or_else(|| {
+                    let strip = self.channel_strips.get(track)?.as_ref()?;
+                    let base = (strip.gain_db(), strip.pan());
+                    if let Some(slot) = self.automation_bases.get_mut(track) {
+                        *slot = Some(base);
+                    }
+                    Some(base)
+                });
+            let Some((base_gain, base_pan)) = base else {
+                continue;
+            };
             let Some(strip) = self.channel_strips.get_mut(track).and_then(Option::as_mut) else {
                 continue;
             };
+            let mut gain_db = base_gain;
+            let mut pan = base_pan;
             let mut gain = None;
-            let mut pan = None;
+            let mut pan_value = None;
             for clip in self
                 .automations
                 .iter()
@@ -567,7 +592,7 @@ impl PlaybackSession {
             {
                 match clip.target.parameter {
                     0 => gain = Some(clip.value_at(tick)),
-                    1 => pan = Some(clip.value_at(tick)),
+                    1 => pan_value = Some(clip.value_at(tick)),
                     _ => {}
                 }
             }
@@ -577,21 +602,21 @@ impl PlaybackSession {
                 } else {
                     0.0
                 };
-                let db = if value <= 0.0 {
+                gain_db = if value <= 0.0 {
                     -96.0_f32
                 } else {
                     (20.0 * value.log10()) as f32
                 };
-                strip
-                    .set_gain_db(db)
-                    .map_err(|error| ProjectError::Transport(error.to_string()))?;
             }
-            if let Some(value) = pan {
-                let value = if value.is_finite() { value } else { 0.0 };
-                strip
-                    .set_pan(value.clamp(-1.0, 1.0) as f32)
-                    .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            if let Some(value) = pan_value {
+                pan = value.clamp(-1.0, 1.0) as f32;
             }
+            strip
+                .set_gain_db(gain_db)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            strip
+                .set_pan(pan)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
         }
         Ok(())
     }
@@ -1592,7 +1617,7 @@ mod tests {
             1,
             AutomationTarget::new(0, "Gain").unwrap(),
             0,
-            96,
+            24,
             0,
             AutomationMode::Envelope,
         )
@@ -1601,7 +1626,7 @@ mod tests {
             .add_point(AutomationPoint::new(0, 1.0).unwrap())
             .unwrap();
         automation
-            .add_point(AutomationPoint::new(95, 0.0).unwrap())
+            .add_point(AutomationPoint::new(23, 0.0).unwrap())
             .unwrap();
         project.add_automation(automation).unwrap();
 
@@ -1612,17 +1637,25 @@ mod tests {
         let mut block = AudioBlock::new(1, FRAMES).unwrap();
         let mut first = 0.0;
         let mut later = 0.0;
-        for index in 0..40 {
+        let mut restored = 0.0;
+        for index in 0..100 {
             session.render(&mut block).unwrap();
             if index == 0 {
                 first = peak(&block);
             }
-            if index == 30 {
+            if index == 8 {
                 later = peak(&block);
             }
+            if index == 60 {
+                restored = peak(&block);
+            }
         }
-        println!("automation first {first}, later {later}");
+        println!("automation first {first}, later {later}, restored {restored}");
         assert!(later < first * 0.9, "the fader did not follow the envelope");
+        assert!(
+            restored > first * 0.9,
+            "the fader did not return after the envelope"
+        );
         std::fs::remove_file(path).unwrap();
     }
 

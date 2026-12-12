@@ -134,7 +134,7 @@
         {
           "name": "Copy callback selection",
           "status": "done",
-          "progress": "the live voice selects the bucket-3 callback from the mode and calls it per frame"
+          "progress": "the live voice selects the bucket-3 callback and records its address per frame; staging runs the selected copy body"
         },
         {
           "name": "Bucket-3 table contract",
@@ -224,7 +224,7 @@
         {
           "name": "GUI hosting",
           "status": "done",
-          "progress": "GenericEditor and a real Win32 parameter window open from the live VST3 parameter list; the window test opens and closes a HWND. The vendor IPlugView is not embedded"
+          "progress": "GenericEditor and a real Win32 parameter window open from the live VST3 parameter list; mouse release applies queued edits to the instance. The vendor IPlugView is not embedded"
         }
       ]
     },
@@ -510,7 +510,8 @@
       "components": [
         {
           "name": "Window framework",
-          "status": "not_started"
+          "status": "done",
+          "progress": "eframe opens the rustdaw-ui editor; cargo run -p rustdaw-app -- --editor launches it"
         },
         {
           "name": "Main layout",
@@ -522,7 +523,8 @@
         },
         {
           "name": "Piano roll view",
-          "status": "not_started"
+          "status": "done",
+          "progress": "eframe draws the piano-roll grid, notes, velocity lane and CC lane; the app --editor path opens it"
         },
         {
           "name": "Playlist view",

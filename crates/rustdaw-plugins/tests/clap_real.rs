@@ -52,4 +52,5 @@ fn surge_xt_effects_processes_planar_audio() {
         plugin.latency()
     );
     assert!(peak > 0.01, "the CLAP plugin returned silence");
+    assert!(changed, "the CLAP plugin was a dry pass-through");
 }

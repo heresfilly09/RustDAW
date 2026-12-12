@@ -502,6 +502,7 @@ mod native {
 
     struct WindowState {
         editor: GenericEditor,
+        plugin: Option<crate::Vst3Instance>,
         title: String,
         scroll: i32,
         drag: Option<usize>,
@@ -517,12 +518,29 @@ mod native {
     impl GenericEditorWindow {
         /// Register the class and open the window on the calling UI thread.
         pub fn open(editor: GenericEditor) -> Result<Self, PluginError> {
+            Self::open_with(editor, None)
+        }
+
+        /// Open the editor with a live instance. Parameter edits are written to
+        /// the instance when the mouse is released.
+        pub fn open_live(
+            editor: GenericEditor,
+            plugin: crate::Vst3Instance,
+        ) -> Result<Self, PluginError> {
+            Self::open_with(editor, Some(plugin))
+        }
+
+        fn open_with(
+            editor: GenericEditor,
+            plugin: Option<crate::Vst3Instance>,
+        ) -> Result<Self, PluginError> {
             if editor.is_empty() {
                 return Err(PluginError::Editor("plugin has no parameters".into()));
             }
             let state = Box::new(WindowState {
                 title: format!("{} - RustDAW Generic Editor", editor.plugin()),
                 editor,
+                plugin,
                 scroll: 0,
                 drag: None,
                 open: true,
@@ -598,6 +616,11 @@ mod native {
         /// The editor state, for applying queued parameter changes.
         pub fn editor_mut(&mut self) -> &mut GenericEditor {
             &mut self.state.editor
+        }
+
+        /// The live instance when the window was opened with one.
+        pub fn plugin(&self) -> Option<&crate::Vst3Instance> {
+            self.state.plugin.as_ref()
         }
 
         /// True until the window is destroyed.
@@ -893,6 +916,11 @@ mod native {
             }
             WM_LBUTTONUP => {
                 state.drag = None;
+                if let Some(plugin) = state.plugin.as_mut() {
+                    if state.editor.apply_pending(plugin).is_ok() {
+                        state.editor.refresh(plugin);
+                    }
+                }
                 unsafe {
                     ReleaseCapture();
                     InvalidateRect(hwnd, ptr::null(), 1);

@@ -555,6 +555,8 @@ pub struct ClapPlugin {
     channels: usize,
     active: bool,
     steady_time: i64,
+    input_channels: Vec<*mut f32>,
+    output_channels: Vec<*mut f32>,
 }
 
 impl ClapPlugin {
@@ -667,6 +669,8 @@ impl ClapPlugin {
             channels,
             active: true,
             steady_time: 0,
+            input_channels: vec![ptr::null_mut(); channels],
+            output_channels: vec![ptr::null_mut(); channels],
         })
     }
 
@@ -740,21 +744,19 @@ impl ClapPlugin {
                 actual_frames: input.frames(),
             });
         }
-        let mut input_channels: Vec<*mut f32> = (0..self.channels)
-            .map(|channel| input.channel(channel).as_ptr() as *mut f32)
-            .collect();
-        let mut output_channels: Vec<*mut f32> = (0..self.channels)
-            .map(|channel| output.channel_mut(channel).as_mut_ptr())
-            .collect();
+        for channel in 0..self.channels {
+            self.input_channels[channel] = input.channel(channel).as_ptr() as *mut f32;
+            self.output_channels[channel] = output.channel_mut(channel).as_mut_ptr();
+        }
         let input_buffer = ClapAudioBuffer {
-            data32: input_channels.as_mut_ptr(),
+            data32: self.input_channels.as_mut_ptr(),
             data64: ptr::null_mut(),
             channel_count: self.channels as u32,
             latency: 0,
             constant_mask: 0,
         };
         let mut output_buffer = ClapAudioBuffer {
-            data32: output_channels.as_mut_ptr(),
+            data32: self.output_channels.as_mut_ptr(),
             data64: ptr::null_mut(),
             channel_count: self.channels as u32,
             latency: 0,
