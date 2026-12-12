@@ -99,7 +99,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 |-----------|--------|----------|-------|
 | MIDI event handling | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TMidiEvent` 40 B / 2 slots; `MidiEncoder`/`MidiDecoder` with running status, SysEx, clock and song position; 96 PPQ tempo map |
 | MIDI note model | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `Note` 128 keys, `NoteSet` sorted by start/key, `max_end` from the `0xC5C980` scan; note start at record `+0`, length at `+8`, stride at channel `+0x10` |
-| Piano roll rendering | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe window | `rustdaw-ui` opens an eframe window that draws the 128-key grid, beat lines and notes from `PianoRollView`; `cargo run -p rustdaw-ui --bin rustdaw-editor` launches it. Headless view tests pass, and the window was not visually reviewed |
+| Piano roll rendering | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe window | `rustdaw-ui` builds the `rustdaw-editor` binary, whose `src/main.rs` calls `eframe::run_native`; `cargo run -p rustdaw-ui --bin rustdaw-editor` opens a real `1280x720` window and draws the 128-key grid, beat lines and notes from `PianoRollView`. A click on empty grid space adds a note to the model and to the live session. The window was launched on screen and captured |
 | Note editing | ![Done](https://img.shields.io/badge/-Done-brightgreen) | window edits | The window selects on click and moves or resizes on drag; the toolbar adds, deletes, duplicates, moves, resizes and transposes. Headless tests cover each edit path |
 | Velocity / CC lanes | ![Done](https://img.shields.io/badge/-Done-brightgreen) | window + MIDI events | The window draws and edits the velocity bars and CC curve. `ControllerLane::events` emits ordered `MidiMessage::ControlChange` events for playback, and the lane tests check the range and channel |
 | Quantization | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TPRQuantizeForm` 2224 B / 115 slots; grid, strength, start/end/duration scopes and groove template |
@@ -187,7 +187,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 
 | Component | Status | Progress | Notes |
 |-----------|--------|----------|-------|
-| Window framework | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe + CPAL | `cargo run -p rustdaw-ui` opens the native `RustDAW editor` window and repaints every 16 ms. The toolbar has Play, Stop, Record, BPM and the transport tick; a left browser lists audio files and scanned plugins; F5/F6/F7 switch Playlist, Piano Roll and Mixer. Play opens the default CPAL output and renders a real `PlaybackSession`, so mixer and send changes reach the speakers while it runs. A real-device smoke test opens the output and checks a non-silent device buffer. The window was launched and captured on screen |
+| Window framework | ![Done](https://img.shields.io/badge/-Done-brightgreen) | eframe + CPAL | `cargo run -p rustdaw-ui --bin rustdaw-editor` opens the native `RustDAW editor` window (`1280x720`, minimum `1024x620`) and repaints every 16 ms. The toolbar has Play, Stop, Record, BPM and the transport tick; a left browser lists audio files and scanned plugins; F5/F6/F7 switch Playlist, Piano Roll and Mixer. Play opens the default CPAL output and renders a real `PlaybackSession`, so mixer and send changes reach the speakers while it runs. A real-device smoke test opens the output and checks a non-silent device buffer. The window was launched and captured on screen |
 | Full-chain smoke test | ![Done](https://img.shields.io/badge/-Done-brightgreen) | editor + full path | One headless editor test loads pattern notes, a Surge XT insert, a send, a volume curve and an audio clip, calls Play and checks the block the CPAL callback receives: non-silent master, one loaded plugin and a live aux return. A separate real-device smoke test opens the default output and checks a non-silent device buffer. The physical loopMIDI input test remains issue #6 |
 | Main layout | ![Done](https://img.shields.io/badge/-Done-brightgreen) | FL window | The editor opens on the Playlist with the Browser on the left, the channel rack beside the timeline, a persistent mixer at the bottom and a status bar below it. The top bar has painted Play, Stop and Record buttons, PAT/SONG, tempo and bars:beats:ticks displays, a snap selector, CPU and memory bars, a master knob, menus, undo/redo and eight view tabs. The right inspector is hidden by default and opens from the View menu. A headless test draws every view |
 | FL Studio skin | ![Done](https://img.shields.io/badge/-Done-brightgreen) | painted controls | The fixed palette uses `#2A2A2A` background, `#333333` panels, `#FF6600` orange, `#CCCCCC` text and `#1A1A1A` borders. Knobs, faders, meters, transport buttons, step cells, channel LEDs, piano keys, clip previews, waveforms and the master limiter use `ui.painter()`; the main workspace has no default egui sliders. The palette and painted-control tests in `fl_theme` cover every custom control |
@@ -223,7 +223,12 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 ```bash
 # Prerequisites: Rust 1.75+, ASIO SDK (Windows, optional)
 cargo build --release
-cargo run --release
+
+# Editor window (eframe)
+cargo run -p rustdaw-ui --bin rustdaw-editor
+
+# Console demo player
+cargo run --release -p rustdaw-app
 ```
 
 ---

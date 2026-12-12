@@ -541,7 +541,7 @@
         {
           "name": "Window framework",
           "status": "done",
-          "progress": "cargo run -p rustdaw-ui opens the native RustDAW editor window and repaints every 16 ms; the toolbar has Play, Stop, Record, BPM and the transport tick, the left browser lists audio files and scanned plugins, and F5/F6/F7 switch Playlist, Piano Roll and Mixer; Play opens the default CPAL output and renders a real PlaybackSession, so faders, sends and master changes reach the speakers; a real-device smoke test checks a non-silent device buffer, and the window was launched and captured on screen"
+          "progress": "cargo run -p rustdaw-ui --bin rustdaw-editor opens the native RustDAW editor window (1280x720, minimum 1024x620) and repaints every 16 ms; the toolbar has painted Play, Stop and Record buttons wired to the active PlaybackSession, BPM and the bars:beats:ticks transport tick, the left browser lists audio files and scanned plugins, and F5/F6/F7 switch Playlist, Piano Roll and Mixer; Play opens the default CPAL output and renders a real PlaybackSession, so faders, sends and master changes reach the speakers; a real-device smoke test checks a non-silent device buffer, and the window was launched on screen and captured"
         },
         {
           "name": "Full-chain smoke test",
@@ -551,7 +551,7 @@
         {
           "name": "Main layout",
           "status": "done",
-          "progress": "the FL Studio layout opens on the Playlist with the Browser at the left, the channel rack beside the timeline, a persistent mixer at the bottom and the status bar below it; the top bar has painted Play, Stop and Record buttons, PAT/SONG, tempo and bars:beats:ticks displays, a snap selector, CPU and memory meters, a master knob, menus, undo/redo and eight view tabs; the right inspector is hidden by default and opens from the View menu"
+          "progress": "the FL Studio layout opens on the Playlist with the Browser at the left, the channel rack beside the timeline, a persistent mixer at the bottom and the status bar below it; the top bar has painted Play, Stop and Record buttons, PAT/SONG, tempo and bars:beats:ticks displays, a snap selector, CPU and memory meters, a master knob, menus, undo/redo and eight view tabs; the rack steps fill the rack width, the mixer fits its inserts at the default height, and the right inspector is hidden by default and opens from the View menu"
         },
         {
           "name": "FL Studio skin",

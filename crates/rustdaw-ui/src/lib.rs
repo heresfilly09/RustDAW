@@ -1976,8 +1976,9 @@ impl EditorState {
                     }
                 });
             ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(8.0);
                 let mut master = self.project.mixer().master.gain_db;
-                let response = fl::knob(ui, &mut master, -60.0..=12.0, "MASTER", 34.0, 0.0);
+                let response = fl::knob(ui, &mut master, -60.0..=12.0, "MASTER", 30.0, 0.0);
                 if response.drag_started() {
                     self.commit("Master gain");
                 }
@@ -2160,7 +2161,7 @@ impl EditorState {
         });
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 44.0).max(80.0);
+            let width = (ui.available_width() - 60.0).max(80.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.folder_input)
                     .desired_width(width)
@@ -2214,7 +2215,7 @@ impl EditorState {
         let show_sounds = matches!(self.browser_tab, BrowserTab::All | BrowserTab::Sounds);
         let show_plugins = matches!(self.browser_tab, BrowserTab::All | BrowserTab::Plugins);
         let show_presets = matches!(self.browser_tab, BrowserTab::All | BrowserTab::Presets);
-        let preview_height = 118.0;
+        let preview_height = 132.0;
         let scroll_height = (ui.available_height() - preview_height).max(120.0);
         egui::ScrollArea::vertical()
             .id_source("fl-browser-tree")
@@ -2342,7 +2343,7 @@ impl EditorState {
         fl::separator(ui);
         ui.label(egui::RichText::new("PREVIEW").size(8.0).color(fl::MUTED));
         let (wave_rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.0), Sense::hover());
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::hover());
         let painter = ui.painter();
         painter.rect_filled(wave_rect, 2.0, fl::DEEP);
         painter.rect_stroke(wave_rect, 2.0, Stroke::new(1.0_f32, fl::BORDER));
@@ -2979,7 +2980,8 @@ impl EditorState {
             });
         });
         let track_count = tracks.len();
-        let fader_height = (ui.available_height() - 128.0).clamp(66.0, 132.0);
+        let fader_height = (ui.available_height() - 158.0).clamp(48.0, 132.0);
+        let inserts_height = (ui.available_height() - fader_height - 92.0).clamp(12.0, 32.0);
         egui::ScrollArea::horizontal()
             .id_source("fl-mixer-strips")
             .auto_shrink([false, false])
@@ -3202,7 +3204,7 @@ impl EditorState {
                             ui.add_space(1.0);
                             egui::ScrollArea::vertical()
                                 .id_source(("mixer-inserts", index))
-                                .max_height(32.0)
+                                .max_height(inserts_height)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     if inserts.is_empty() {
@@ -3879,17 +3881,22 @@ impl EditorState {
                     FontId::proportional(7.0),
                     fl::MUTED,
                 );
+                let step_count = self.rack.step_count().max(1);
+                let step_gap = 2.0;
+                let step_span = (row_rect.width() - 132.0).max(step_count as f32 * 14.0);
+                let step_width = ((step_span - step_gap * (step_count as f32 - 1.0))
+                    / step_count as f32)
+                    .clamp(14.0, 36.0);
                 let mut x = row_rect.left() + 102.0;
-                for step in 0..self.rack.step_count() {
+                for step in 0..step_count {
                     let cell = Rect::from_min_size(
                         Pos2::new(x, row_rect.center().y - 8.0),
-                        Vec2::splat(16.0),
+                        Vec2::new(step_width, 16.0),
                     );
                     let id = ui.id().with(("rack-step", channel, step));
                     let response = ui.interact(cell, id, Sense::click());
                     let on = row.steps.get(step).copied().unwrap_or(false);
-                    let current = !self.rack_minimized
-                        && step == self.steps.current % self.rack.step_count().max(1);
+                    let current = !self.rack_minimized && step == self.steps.current % step_count;
                     let painter = ui.painter();
                     painter.rect_filled(
                         cell,
@@ -3930,7 +3937,7 @@ impl EditorState {
                             Err(error) => self.status = error.to_string(),
                         }
                     }
-                    x += 18.0;
+                    x += step_width + step_gap;
                 }
                 if ui
                     .interact(
@@ -4943,8 +4950,8 @@ impl eframe::App for RustDawApp {
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1360.0, 820.0])
-            .with_min_inner_size([1120.0, 760.0]),
+            .with_inner_size([1280.0, 720.0])
+            .with_min_inner_size([1024.0, 620.0]),
         ..Default::default()
     };
     eframe::run_native(
