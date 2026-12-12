@@ -75,6 +75,7 @@ struct NoteSnapshot {
     automation: AutomationEditor,
     rack: ChannelRack,
     bank: PatternBank,
+    project: Project,
 }
 
 /// Editor state, independent of the window backend.
@@ -121,6 +122,7 @@ pub struct EditorState {
     history: SnapshotHistory<NoteSnapshot>,
     drag: Option<DragState>,
     automation_drag: Option<usize>,
+    automation_before: Option<NoteSnapshot>,
 }
 
 impl EditorState {
@@ -250,6 +252,7 @@ impl EditorState {
             history: SnapshotHistory::new(128),
             drag: None,
             automation_drag: None,
+            automation_before: None,
         }
     }
 
@@ -262,6 +265,7 @@ impl EditorState {
             automation: self.automation.clone(),
             rack: self.rack.clone(),
             bank: self.bank.clone(),
+            project: self.project.clone(),
         }
     }
 
@@ -278,6 +282,7 @@ impl EditorState {
         self.automation = snapshot.automation;
         self.rack = snapshot.rack;
         self.bank = snapshot.bank;
+        self.project = snapshot.project;
     }
 
     /// True when an undo step waits.
@@ -321,6 +326,9 @@ impl EditorState {
 
     /// Handle Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Call once per frame.
     pub fn apply_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
         let redo = ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Z)
         }) || ctx
@@ -356,9 +364,12 @@ impl EditorState {
     /// Add a note at the first visible tick on key 60.
     fn add_note(&mut self) {
         let tick = self.view.scroll_tick;
-        self.commit("Add note");
+        let before = self.snapshot();
         match self.editor.add_note(Note::new(60, tick, 24).expect("note")) {
-            Ok(_) => self.status = "Added a C4 note".to_string(),
+            Ok(_) => {
+                self.history.commit("Add note", before);
+                self.status = "Added a C4 note".to_string();
+            }
             Err(error) => self.status = error.to_string(),
         }
         self.refresh_velocity();
@@ -493,7 +504,6 @@ impl EditorState {
             .round()
             .clamp(1.0, 127.0) as u8;
         self.select_note(index);
-        self.commit("Change velocity");
         if self.editor.set_selected_velocity(value).is_ok() {
             self.refresh_velocity();
             self.status = format!("Velocity {value}");
@@ -504,7 +514,6 @@ impl EditorState {
         let tick = self.view.tick_at(local.x.max(0.0)).max(0);
         let value =
             ((1.0 - (local.y / height.clamp(1.0, f32::MAX))).clamp(0.0, 1.0) * 127.0).round() as u8;
-        self.commit("Add CC point");
         if self.cc.add(tick, value).is_ok() {
             self.status = format!("CC {} = {value} at tick {tick}", self.cc.controller());
         }
@@ -524,6 +533,49 @@ impl EditorState {
         for id in ids {
             let _ = self.project_windows.render(id, &mut self.window_block);
         }
+    }
+
+    /// One native project window. It shows the project the window owns and
+    /// drives only that window's transport.
+    fn project_window_panel(&mut self, ui: &mut egui::Ui, id: u64) {
+        if ui.input(|input| input.viewport().close_requested()) {
+            self.project_windows.close(id);
+        }
+        let Some(info) = self
+            .project_windows
+            .list()
+            .into_iter()
+            .find(|info| info.id == id)
+        else {
+            ui.label("This project window is closed.");
+            return;
+        };
+        ui.heading(&info.name);
+        ui.label(format!(
+            "{} track(s), {} Hz, {} ticks",
+            info.track_count, info.sample_rate, info.position_tick
+        ));
+        ui.horizontal(|ui| {
+            if ui.button("Play").clicked() {
+                let _ = self.project_windows.play(id);
+            }
+            if ui.button("Record").clicked() {
+                let _ = self.project_windows.record(id);
+            }
+            if ui.button("Stop").clicked() {
+                let _ = self.project_windows.stop(id);
+            }
+            if ui.button("Close window").clicked() {
+                self.project_windows.close(id);
+            }
+        });
+        ui.separator();
+        ui.label(if info.playing {
+            "This project is playing."
+        } else {
+            "This project is stopped."
+        });
+        ui.label("This window owns its own engine, session and transport.");
     }
 
     fn window_menu(&mut self, ui: &mut egui::Ui) {
@@ -800,6 +852,9 @@ impl EditorState {
             FontId::monospace(9.0),
             Color32::from_rgb(160, 170, 185),
         );
+        if response.drag_started() || response.clicked() {
+            self.commit("Change velocity");
+        }
         if response.clicked() || response.dragged() {
             if let Some(pointer) = response.interact_pointer_pos() {
                 self.velocity_input(pointer - origin, width, height);
@@ -836,6 +891,9 @@ impl EditorState {
             FontId::monospace(9.0),
             Color32::from_rgb(160, 170, 185),
         );
+        if response.drag_started() || response.clicked() {
+            self.commit("Add CC point");
+        }
         if response.clicked() || response.dragged() {
             if let Some(pointer) = response.interact_pointer_pos() {
                 self.cc_input(pointer - origin, width, height);
@@ -855,6 +913,71 @@ impl EditorState {
             steps,
             self.rack.len()
         );
+    }
+
+    /// First bar after every pattern clip on track 0.
+    fn next_free_bar(&self) -> Tick {
+        let end = self
+            .project
+            .arrangement()
+            .clips()
+            .iter()
+            .filter(|clip| clip.track == 0)
+            .map(|clip| clip.end())
+            .max()
+            .unwrap_or(0);
+        if end <= 0 {
+            return 0;
+        }
+        let bar = rustdaw_sequencer::BAR_TICKS;
+        end.saturating_add(bar - 1) / bar * bar
+    }
+
+    /// Write the rack grid into the selected pattern. Without a selection,
+    /// burn a new pattern and place its clip at the next free bar.
+    fn write_rack(&mut self) {
+        let before = self.snapshot();
+        if let Some(id) = self.rack.pattern() {
+            let result = match self.project.bank_mut().get_mut(id) {
+                Some(pattern) => self.rack.write_to_pattern(pattern),
+                None => {
+                    self.status = format!("Pattern {id} is missing");
+                    return;
+                }
+            };
+            match result {
+                Ok(written) => {
+                    self.history.commit("Write rack to pattern", before);
+                    self.status = format!("Wrote {written} step(s) to pattern {id}");
+                }
+                Err(error) => self.status = error.to_string(),
+            }
+            return;
+        }
+        let start = self.next_free_bar();
+        let name = format!("Rack {}", self.project.bank().len() + 1);
+        let id = match self.rack.burn_into(self.project.bank_mut(), &name) {
+            Ok(id) => id,
+            Err(error) => {
+                self.status = error.to_string();
+                return;
+            }
+        };
+        let placed =
+            rustdaw_sequencer::pattern::Clip::new(id, 0, start, rustdaw_sequencer::BAR_TICKS, 0)
+                .and_then(|clip| self.project.arrangement_mut().add_clip(clip));
+        match placed {
+            Ok(index) => {
+                self.history.commit("Burn rack pattern", before);
+                self.status =
+                    format!("Burned the rack into pattern {id} at tick {start} (clip {index})");
+            }
+            Err(error) => {
+                self.project.bank_mut().remove(id);
+                self.rack = before.rack;
+                self.status = error.to_string();
+            }
+        }
     }
 
     fn channel_rack(&mut self, ui: &mut egui::Ui) {
@@ -893,25 +1016,8 @@ impl EditorState {
                         }
                     }
                 });
-            if ui.button("Burn grid to new pattern").clicked() {
-                self.commit("Burn rack pattern");
-                let name = format!("Rack {}", self.project.bank().len() + 1);
-                match self.rack.burn_into(self.project.bank_mut(), &name) {
-                    Ok(id) => {
-                        let clip = rustdaw_sequencer::pattern::Clip::new(
-                            id,
-                            0,
-                            0,
-                            rustdaw_sequencer::BAR_TICKS,
-                            0,
-                        );
-                        match clip.and_then(|clip| self.project.arrangement_mut().add_clip(clip)) {
-                            Ok(_) => self.status = format!("Burned the rack into pattern {id}"),
-                            Err(error) => self.status = error.to_string(),
-                        }
-                    }
-                    Err(error) => self.status = error.to_string(),
-                }
+            if ui.button("Write rack to pattern").clicked() {
+                self.write_rack();
             }
             if ui.button("Add channel").clicked() {
                 self.commit("Add rack channel");
@@ -1054,8 +1160,8 @@ impl EditorState {
         };
         let path = entry.path.clone();
         let result = match &self.preview_output {
-            Some(output) => output.play_file(&path, 48_000),
-            None => PreviewOutput::open(&path, 48_000).map(|output| {
+            Some(output) => output.play_file(&path),
+            None => PreviewOutput::open(&path).map(|output| {
                 self.preview_output = Some(output);
             }),
         };
@@ -1077,12 +1183,13 @@ impl EditorState {
             return;
         };
         let path = entry.path.clone();
+        let name = entry.name.clone();
+        let before = self.snapshot();
         match self.project.add_audio_clip(0, tick, &path) {
             Ok(id) => {
-                self.browser_status = format!(
-                    "Added {} to the timeline at tick {tick} (clip {id})",
-                    entry.name
-                )
+                self.history.commit("Add audio clip", before);
+                self.browser_status =
+                    format!("Added {name} to the timeline at tick {tick} (clip {id})")
             }
             Err(error) => self.browser_status = format!("Cannot add the clip: {error}"),
         }
@@ -1230,11 +1337,14 @@ impl EditorState {
             ui.separator();
             ui.label(format!("snap {} ticks", self.automation.grid()));
             if ui.button("Add point").clicked() {
-                self.commit("Add automation point");
+                let before = self.snapshot();
                 let tick = self.automation.snap_tick(length / 2);
                 let value = self.automation.value_at_local(tick).clamp(0.0, 1.0);
                 match self.automation.add_point(tick, value) {
-                    Ok(index) => self.status = format!("Added automation point {}", index + 1),
+                    Ok(index) => {
+                        self.history.commit("Add automation point", before);
+                        self.status = format!("Added automation point {}", index + 1);
+                    }
                     Err(error) => self.status = error.to_string(),
                 }
             }
@@ -1245,9 +1355,12 @@ impl EditorState {
                 )
                 .clicked()
             {
-                self.commit("Delete automation point");
+                let before = self.snapshot();
                 match self.automation.delete_selected() {
-                    Ok(point) => self.status = format!("Deleted point at tick {}", point.tick),
+                    Ok(point) => {
+                        self.history.commit("Delete automation point", before);
+                        self.status = format!("Deleted point at tick {}", point.tick);
+                    }
                     Err(error) => self.status = error.to_string(),
                 }
             }
@@ -1295,13 +1408,15 @@ impl EditorState {
                 if let Some(index) =
                     automation_hit(&self.automation, local, Vec2::new(width, height))
                 {
+                    self.automation_before = Some(self.snapshot());
                     self.automation.select(Some(index));
                     self.automation_drag = Some(index);
                 } else {
-                    self.commit("Add automation point");
+                    let before = self.snapshot();
                     let (tick, value) = self.automation_pointer(local, Vec2::new(width, height));
                     match self.automation.add_point(tick, value) {
                         Ok(index) => {
+                            self.history.commit("Add automation point", before);
                             self.automation_drag = Some(index);
                             self.status = format!("Added automation point {}", index + 1);
                         }
@@ -1315,9 +1430,11 @@ impl EditorState {
                 if let Some(pointer) = response.interact_pointer_pos() {
                     let local = pointer - rect.min;
                     let (tick, value) = self.automation_pointer(local, Vec2::new(width, height));
-                    self.commit("Move automation point");
                     match self.automation.move_point(index, tick, value) {
                         Ok(new_index) => {
+                            if let Some(before) = self.automation_before.take() {
+                                self.history.commit("Move automation point", before);
+                            }
                             self.automation_drag = Some(new_index);
                             self.status = format!("Moved automation point {}", new_index + 1);
                         }
@@ -1328,6 +1445,7 @@ impl EditorState {
         }
         if response.drag_stopped() {
             self.automation_drag = None;
+            self.automation_before = None;
         }
         if response.secondary_clicked() {
             if let Some(pointer) = response.interact_pointer_pos() {
@@ -1335,9 +1453,12 @@ impl EditorState {
                 if let Some(index) =
                     automation_hit(&self.automation, local, Vec2::new(width, height))
                 {
-                    self.commit("Delete automation point");
+                    let before = self.snapshot();
                     match self.automation.delete_point(index) {
-                        Ok(point) => self.status = format!("Deleted point at tick {}", point.tick),
+                        Ok(point) => {
+                            self.history.commit("Delete automation point", before);
+                            self.status = format!("Deleted point at tick {}", point.tick);
+                        }
                         Err(error) => self.status = error.to_string(),
                     }
                 }
@@ -1446,6 +1567,29 @@ impl eframe::App for EditorState {
             EditorTab::Rack => self.channel_rack(ui),
             EditorTab::Playlist => self.playlist_view(ui),
         });
+
+        // Each open project gets its own native window. They are immediate
+        // viewports so a button in a child window can drive its own session
+        // without a shared lock. eframe embeds them when the backend cannot
+        // open extra windows.
+        let windows: Vec<(u64, String)> = self
+            .project_windows
+            .list()
+            .into_iter()
+            .map(|info| (info.id, info.name))
+            .collect();
+        for (id, name) in windows {
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of(("rustdaw-project", id)),
+                egui::ViewportBuilder::default()
+                    .with_title(format!("RustDAW - {name}"))
+                    .with_inner_size([640.0, 420.0])
+                    .with_min_inner_size([420.0, 300.0]),
+                |ctx, _class| {
+                    egui::CentralPanel::default().show(ctx, |ui| self.project_window_panel(ui, id));
+                },
+            );
+        }
     }
 }
 
@@ -1499,6 +1643,74 @@ mod tests {
         assert!(!state.project.arrangement().clips().is_empty());
     }
 
+    fn press_key(state: &mut EditorState, key: egui::Key, modifiers: egui::Modifiers) {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| state.apply_shortcuts(ctx));
+    }
+
+    #[test]
+    fn ctrl_z_and_ctrl_y_undo_and_redo_a_note() {
+        let mut state = EditorState::demo();
+        let before = state.editor.notes().len();
+        state.add_note();
+        assert_eq!(state.editor.notes().len(), before + 1);
+        press_key(&mut state, egui::Key::Z, egui::Modifiers::CTRL);
+        assert_eq!(state.editor.notes().len(), before);
+        press_key(&mut state, egui::Key::Y, egui::Modifiers::CTRL);
+        assert_eq!(state.editor.notes().len(), before + 1);
+        press_key(&mut state, egui::Key::Z, egui::Modifiers::CTRL);
+        assert_eq!(state.editor.notes().len(), before);
+        press_key(
+            &mut state,
+            egui::Key::Z,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+        );
+        assert_eq!(state.editor.notes().len(), before + 1);
+    }
+
+    #[test]
+    fn writing_the_rack_updates_the_selected_pattern() {
+        let mut state = EditorState::demo();
+        let id = state.rack.pattern().expect("the demo rack edits a pattern");
+        let before = state.project.bank().get(id).unwrap().notes.len();
+        state.rack.set_step(0, 2, true).unwrap();
+        state.write_rack();
+        let after = state.project.bank().get(id).unwrap().notes.len();
+        assert!(after > before, "the grid adds one note to the pattern");
+        assert_eq!(state.undo_label(), Some("Write rack to pattern"));
+        assert!(state.undo());
+        assert_eq!(state.project.bank().get(id).unwrap().notes.len(), before);
+    }
+
+    #[test]
+    fn a_burn_without_a_selected_pattern_lands_on_the_next_free_bar() {
+        let mut state = EditorState::demo();
+        state.rack = ChannelRack::new(16).unwrap();
+        state.rack.add_channel(0, "Bass", "sine", 40).unwrap();
+        state.rack.set_step(0, 0, true).unwrap();
+        let patterns = state.project.bank().len();
+        let clips = state.project.arrangement().clips().len();
+        state.write_rack();
+        assert_eq!(state.project.bank().len(), patterns + 1);
+        assert_eq!(state.project.arrangement().clips().len(), clips + 1);
+        let added = state.project.arrangement().clips().last().unwrap();
+        assert_eq!(added.track, 0);
+        assert_eq!(added.start, rustdaw_sequencer::BAR_TICKS);
+        assert!(state.undo());
+        assert_eq!(state.project.bank().len(), patterns);
+        assert_eq!(state.project.arrangement().clips().len(), clips);
+    }
+
     #[test]
     fn the_rack_lists_two_channels_and_undoes_a_step() {
         let mut state = EditorState::demo();
@@ -1548,6 +1760,41 @@ mod tests {
         assert!(state.can_redo());
         assert!(state.redo());
         assert_eq!(state.editor.notes().len(), before + 1);
+    }
+
+    #[test]
+    fn undo_restores_a_burned_pattern_and_its_clip() {
+        let mut state = EditorState::demo();
+        let patterns = state.project.bank().len();
+        let clips = state.project.arrangement().clips().len();
+        state.commit("Burn rack pattern");
+        let id = state
+            .rack
+            .burn_into(state.project.bank_mut(), "Undo burn")
+            .unwrap();
+        let start = 4 * rustdaw_playlist::BAR_TICKS;
+        state
+            .project
+            .arrangement_mut()
+            .add_clip(
+                rustdaw_sequencer::pattern::Clip::new(
+                    id,
+                    0,
+                    start,
+                    rustdaw_sequencer::BAR_TICKS,
+                    0,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(state.project.bank().len(), patterns + 1);
+        assert_eq!(state.project.arrangement().clips().len(), clips + 1);
+        assert!(state.undo());
+        assert_eq!(state.project.bank().len(), patterns);
+        assert_eq!(state.project.arrangement().clips().len(), clips);
+        assert!(state.redo());
+        assert_eq!(state.project.bank().len(), patterns + 1);
+        assert_eq!(state.project.arrangement().clips().len(), clips + 1);
     }
 
     #[test]

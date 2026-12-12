@@ -138,6 +138,7 @@ mod native {
             flags: u32,
         ) -> i32;
         fn GetWindow(hwnd: Hwnd, command: u32) -> Hwnd;
+        fn GetClassNameW(hwnd: Hwnd, buffer: *mut u16, size: i32) -> i32;
         fn IsWindow(hwnd: Hwnd) -> i32;
     }
 
@@ -434,6 +435,21 @@ mod native {
             }
         }
 
+        /// Window class of the first child, for tests that verify the vendor
+        /// view created its own controls instead of drawing into the parent.
+        pub fn child_class(&self) -> Option<String> {
+            let child = unsafe { GetWindow(self.hwnd, GW_CHILD) };
+            if child.is_null() {
+                return None;
+            }
+            let mut buffer = [0_u16; 256];
+            let length = unsafe { GetClassNameW(child, buffer.as_mut_ptr(), buffer.len() as i32) };
+            if length <= 0 {
+                return None;
+            }
+            Some(String::from_utf16_lossy(&buffer[..length as usize]))
+        }
+
         /// Ask the window to close.
         pub fn close(&self) {
             if !self.hwnd.is_null() {
@@ -618,6 +634,12 @@ mod native {
             assert!(
                 window.child_hwnd().is_some(),
                 "the plugin created no child window for its editor"
+            );
+            let class = window.child_class().expect("the child has a class name");
+            assert_ne!(class, "RustDAWVst3Editor", "the child is the host parent");
+            eprintln!(
+                "Surge XT editor view is {}x{}, child class {class}",
+                size.width, size.height
             );
             window.close();
         }

@@ -270,7 +270,7 @@
         {
           "name": "Channel rack",
           "status": "done",
-          "progress": "ChannelRack gives every channel its own step row for one pattern; the pattern picker and playlist clip click load it, burn writes note.track, and a two-channel playback test hears key 60 on channel 0 and key 36 on channel 1"
+          "progress": "ChannelRack gives every channel its own step row for one pattern; the pattern picker and playlist clip click load it, Write updates the selected pattern or burns a new one at the next free bar, and plain notes still follow their clip track. A two-channel playback test hears key 60 on channel 0 and key 36 on channel 1"
         },
         {
           "name": "MIDI recording",
@@ -476,12 +476,12 @@
         {
           "name": "Undo / redo history",
           "status": "done",
-          "progress": "snapshot history covers note add/remove/move, clip add/remove/move, mixer changes and plugin load/unload; the editor binds Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y"
+          "progress": "snapshot history covers note add/remove/move, clip add/remove/move, mixer changes and plugin load/unload; the editor binds Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y, leaves them to a focused text field and snapshots its demo project, so a burned pattern or an added audio clip also reverses"
         },
         {
           "name": "Multiple project windows",
           "status": "done",
-          "progress": "ProjectWindows gives each project its own Engine, session and transport; the Window menu lists, opens, activates and plays them, and two windows render independently"
+          "progress": "ProjectWindows gives each project its own Engine, session and transport; each open project has a native editor window, the Window menu lists, opens, activates and plays them, and two windows render independently"
         }
       ]
     },
@@ -548,7 +548,7 @@
         {
           "name": "Sample browser / preview",
           "status": "done",
-          "progress": "scans a folder for WAV/FLAC/MP3, auditions through a separate CPAL preview bus, and drags a file onto the timeline as an audio clip"
+          "progress": "scans a folder for WAV/FLAC/MP3, decodes a preview at the device rate on a separate CPAL bus, and drags a file onto the timeline as an audio clip"
         },
         {
           "name": "Plugin browser",

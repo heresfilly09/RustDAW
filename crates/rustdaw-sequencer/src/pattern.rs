@@ -428,7 +428,7 @@ impl Arrangement {
                     pitch: note.pitch,
                     slide: note.slide,
                     porta: note.porta,
-                    track: note.track,
+                    track: note.track.unwrap_or(clip.track),
                     pattern: clip.pattern,
                 });
             }
@@ -534,6 +534,26 @@ mod tests {
         assert_eq!(events[1].length, 24);
         assert_eq!(events[1].track, 0);
         assert_eq!(events[1].pattern, id);
+    }
+
+    #[test]
+    fn a_note_channel_overrides_the_clip_track_only_when_it_is_set() {
+        let mut bank = PatternBank::new();
+        let id = bank.create("p", 1).unwrap();
+        let pattern = bank.get_mut(id).unwrap();
+        pattern.notes.add(Note::new(60, 0, 24).unwrap()).unwrap();
+        pattern
+            .notes
+            .add(Note::new(36, 24, 24).unwrap().with_track(1))
+            .unwrap();
+        let mut arrangement = Arrangement::new(3).unwrap();
+        arrangement
+            .add_clip(Clip::new(id, 2, 0, 96, 0).unwrap())
+            .unwrap();
+        let events = arrangement.events(&bank, 0, 96).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].track, 2, "a plain note follows the clip track");
+        assert_eq!(events[1].track, 1, "an explicit channel wins");
     }
 
     #[test]

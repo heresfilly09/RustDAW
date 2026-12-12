@@ -528,7 +528,7 @@ impl PlaybackSession {
                         notes.push(SessionNote {
                             tick: note.start.saturating_add(offset),
                             length: note.length,
-                            track: note.track,
+                            track: note.track.unwrap_or(0),
                             pattern: id,
                             key: note.key,
                             velocity: note.velocity,

@@ -292,14 +292,16 @@ pub struct PreviewOutput {
 }
 
 impl PreviewOutput {
-    /// Open the default output and start one file.
-    pub fn open(path: impl AsRef<Path>, sample_rate: u32) -> Result<Self, ProjectError> {
-        let mut bus = PreviewBus::load(path, sample_rate)?;
+    /// Open the default output and start one file. The file is decoded at the
+    /// rate the device negotiated, so its pitch does not change on playback.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, ProjectError> {
+        let config =
+            CpalDevice::default_config().map_err(|error| ProjectError::Audio(error.to_string()))?;
+        let mut bus = PreviewBus::load(path, config.sample_rate)?;
         bus.play();
         let bus = Arc::new(Mutex::new(bus));
         let render_bus = Arc::clone(&bus);
-        let config =
-            CpalDevice::default_config().map_err(|error| ProjectError::Audio(error.to_string()))?;
+
         let stream = CpalDevice::open_default(config, move |block| {
             block.clear();
             if let Ok(mut bus) = render_bus.lock() {
@@ -310,9 +312,9 @@ impl PreviewOutput {
         Ok(Self { stream, bus })
     }
 
-    /// Replace the previewed file and start it.
-    pub fn play_file(&self, path: impl AsRef<Path>, sample_rate: u32) -> Result<(), ProjectError> {
-        let mut next = PreviewBus::load(path, sample_rate)?;
+    /// Replace the previewed file and start it at the device rate.
+    pub fn play_file(&self, path: impl AsRef<Path>) -> Result<(), ProjectError> {
+        let mut next = PreviewBus::load(path, self.sample_rate())?;
         next.play();
         *self
             .bus
@@ -344,6 +346,11 @@ impl PreviewOutput {
     /// Negotiated output configuration.
     pub const fn config(&self) -> rustdaw_engine::DeviceConfig {
         self.stream.config()
+    }
+
+    /// Sample rate of the open output.
+    pub fn sample_rate(&self) -> u32 {
+        self.stream.config().sample_rate
     }
 }
 

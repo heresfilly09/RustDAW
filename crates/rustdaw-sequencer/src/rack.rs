@@ -205,8 +205,9 @@ impl ChannelRack {
     pub fn load_pattern(&mut self, pattern: &Pattern) {
         let mut keys: Vec<(u32, u8)> = Vec::new();
         for note in pattern.notes.iter() {
-            if !keys.iter().any(|(track, _)| *track == note.track) {
-                keys.push((note.track, note.key));
+            let track = note.track.unwrap_or(0);
+            if !keys.iter().any(|(known, _)| *known == track) {
+                keys.push((track, note.key));
             }
         }
         for (track, key) in keys {
@@ -218,7 +219,11 @@ impl ChannelRack {
                 channel.key = key;
             } else {
                 let mut steps = vec![false; self.steps];
-                for note in pattern.notes.iter().filter(|note| note.track == track) {
+                for note in pattern
+                    .notes
+                    .iter()
+                    .filter(|note| note.track.unwrap_or(0) == track)
+                {
                     let step = (note.start / TICKS_PER_STEP) as usize;
                     if step < steps.len() {
                         steps[step] = true;
@@ -245,7 +250,7 @@ impl ChannelRack {
             if let Some(channel) = self
                 .channels
                 .iter_mut()
-                .find(|channel| channel.track == note.track)
+                .find(|channel| channel.track == note.track.unwrap_or(0))
             {
                 channel.steps[step] = true;
             }
@@ -280,7 +285,7 @@ impl ChannelRack {
                 }
                 let mut note =
                     Note::new(channel.key, step as Tick * TICKS_PER_STEP, TICKS_PER_STEP)?;
-                note.track = channel.track;
+                note.track = Some(channel.track);
                 pattern.notes.add(note)?;
                 written += 1;
             }
@@ -336,7 +341,7 @@ mod tests {
         let lead: Vec<_> = pattern
             .notes
             .iter()
-            .filter(|note| note.track == 0)
+            .filter(|note| note.track == Some(0))
             .collect();
         assert_eq!(lead.len(), 2);
         assert_eq!(lead[0].key, 60);
@@ -345,7 +350,7 @@ mod tests {
         let drums: Vec<_> = pattern
             .notes
             .iter()
-            .filter(|note| note.track == 1)
+            .filter(|note| note.track == Some(1))
             .collect();
         assert_eq!(drums.len(), 1);
         assert_eq!(drums[0].key, 36);
@@ -477,10 +482,10 @@ mod tests {
         assert!(pattern
             .notes
             .iter()
-            .any(|note: &Note| note.track == 0 && note.key == 60));
+            .any(|note: &Note| note.track == Some(0) && note.key == 60));
         assert!(pattern
             .notes
             .iter()
-            .any(|note: &Note| note.track == 1 && note.key == 36));
+            .any(|note: &Note| note.track == Some(1) && note.key == 36));
     }
 }

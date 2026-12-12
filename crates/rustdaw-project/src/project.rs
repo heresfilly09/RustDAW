@@ -107,9 +107,9 @@ pub struct NoteData {
     pub start: Tick,
     /// Length in ticks.
     pub length: Tick,
-    /// Engine instrument channel.
+    /// Engine instrument channel. `None` follows the arrangement clip track.
     #[serde(default)]
-    pub track: u32,
+    pub track: Option<u32>,
     /// Velocity 0..=127.
     pub velocity: u8,
     /// Pan -64..=64.
