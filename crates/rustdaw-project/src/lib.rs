@@ -17,6 +17,7 @@
 
 pub mod audio_clip;
 pub mod export;
+pub mod history;
 pub mod loop_points;
 pub mod metronome;
 pub mod midi;

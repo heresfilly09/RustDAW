@@ -165,6 +165,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Audio export (WAV/FLAC) | ![Done](https://img.shields.io/badge/-Done-brightgreen) | clips + patterns | Offline render with latency trim, range, tail and normalize writes WAV 16/24-bit and float plus 16-bit FLAC. Imported timeline clips mix through their track strip; a test renders a constant clip and proves mute silences it |
 | MP3 export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Pure-Rust shine encoder, selectable bitrate, mono or stereo; a Symphonia decode test proves the file |
 | MIDI import / export | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | Standard MIDI File format 0/1 at 96 PPQ: note, control, tempo and time-signature events, running status, project import/export with note and controller round-trip tests; program changes parse but are not mapped to instruments |
+| Undo / redo history | ![Done](https://img.shields.io/badge/-Done-brightgreen) | project + editor | `ProjectHistory` stores whole-project snapshots, so note add/remove/move, clip add/remove/move, track gain/pan/mute, master gain and plugin load/unload all undo and redo; a failed edit changes nothing. The editor binds Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y and has Undo/Redo buttons; a test adds a note, undoes it and redoes it |
 
 ### End-to-End Audio
 

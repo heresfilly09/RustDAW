@@ -797,6 +797,13 @@ impl Project {
         &self.plugins
     }
 
+    /// Remove and return one plugin reference. The insert slot is not
+    /// cleared by this call; the caller owns the live host.
+    pub fn remove_plugin(&mut self, id: u64) -> Option<PluginReferenceData> {
+        let index = self.plugins.iter().position(|plugin| plugin.id == id)?;
+        Some(self.plugins.remove(index))
+    }
+
     /// Add one plugin reference. The whole project state is checked first, so
     /// an invalid reference is not left behind.
     pub fn add_plugin(&mut self, plugin: PluginReferenceData) -> Result<(), ProjectError> {

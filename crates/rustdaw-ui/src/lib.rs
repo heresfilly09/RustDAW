@@ -8,6 +8,7 @@
 
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use rustdaw_project::history::SnapshotHistory;
 use rustdaw_sequencer::lanes::{ControllerLane, VelocityLane};
 use rustdaw_sequencer::note::Note;
 use rustdaw_sequencer::piano_roll::{NoteEditor, PianoRollView, Rect as ModelRect};
@@ -37,6 +38,16 @@ struct DragState {
     start: Vec2,
 }
 
+/// A snapshot of every editable editor model.
+#[derive(Clone)]
+struct NoteSnapshot {
+    editor: NoteEditor,
+    velocity: VelocityLane,
+    cc: ControllerLane,
+    steps: StepSequencer,
+    bank: PatternBank,
+}
+
 /// Editor state, independent of the window backend.
 pub struct EditorState {
     /// Visible piano-roll range.
@@ -55,6 +66,8 @@ pub struct EditorState {
     pub tab: EditorTab,
     /// Status line text.
     pub status: String,
+    /// Undo and redo snapshots of the editable models.
+    history: SnapshotHistory<NoteSnapshot>,
     drag: Option<DragState>,
 }
 
@@ -108,7 +121,85 @@ impl EditorState {
             status:
                 "Click a note to select it. Drag a note to move, drag its right edge to resize."
                     .to_string(),
+            history: SnapshotHistory::new(128),
             drag: None,
+        }
+    }
+
+    fn snapshot(&self) -> NoteSnapshot {
+        NoteSnapshot {
+            editor: self.editor.clone(),
+            velocity: self.velocity.clone(),
+            cc: self.cc.clone(),
+            steps: self.steps.clone(),
+            bank: self.bank.clone(),
+        }
+    }
+
+    fn commit(&mut self, label: impl Into<String>) {
+        let snapshot = self.snapshot();
+        self.history.commit(label, snapshot);
+    }
+
+    fn restore(&mut self, snapshot: NoteSnapshot) {
+        self.editor = snapshot.editor;
+        self.velocity = snapshot.velocity;
+        self.cc = snapshot.cc;
+        self.steps = snapshot.steps;
+        self.bank = snapshot.bank;
+    }
+
+    /// True when an undo step waits.
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    /// True when a redo step waits.
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Label of the action that Ctrl+Z would undo.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.history.undo_label()
+    }
+
+    /// Undo one note, lane, step or pattern edit.
+    pub fn undo(&mut self) -> bool {
+        let mut current = self.snapshot();
+        let Some(label) = self.history.undo(&mut current) else {
+            self.status = "Nothing to undo".to_string();
+            return false;
+        };
+        self.restore(current);
+        self.status = format!("Undid {label}");
+        true
+    }
+
+    /// Redo one edit.
+    pub fn redo(&mut self) -> bool {
+        let mut current = self.snapshot();
+        let Some(label) = self.history.redo(&mut current) else {
+            self.status = "Nothing to redo".to_string();
+            return false;
+        };
+        self.restore(current);
+        self.status = format!("Redid {label}");
+        true
+    }
+
+    /// Handle Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y. Call once per frame.
+    pub fn apply_shortcuts(&mut self, ctx: &egui::Context) {
+        let redo = ctx.input_mut(|input| {
+            input.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::Z)
+        }) || ctx
+            .input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Y));
+        if redo {
+            self.redo();
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Z)) {
+            self.undo();
         }
     }
 
@@ -134,6 +225,7 @@ impl EditorState {
     /// Add a note at the first visible tick on key 60.
     fn add_note(&mut self) {
         let tick = self.view.scroll_tick;
+        self.commit("Add note");
         match self.editor.add_note(Note::new(60, tick, 24).expect("note")) {
             Ok(_) => self.status = "Added a C4 note".to_string(),
             Err(error) => self.status = error.to_string(),
@@ -142,30 +234,45 @@ impl EditorState {
     }
 
     fn delete_selected(&mut self) {
+        if self.selected_count() > 0 {
+            self.commit("Delete notes");
+        }
         let removed = self.editor.delete_selected();
         self.status = format!("Deleted {removed} note(s)");
         self.refresh_velocity();
     }
 
     fn duplicate_selected(&mut self) {
+        if self.selected_count() > 0 {
+            self.commit("Duplicate notes");
+        }
         let added = self.editor.duplicate_selected(24, 0);
         self.status = format!("Duplicated {added} note(s)");
         self.refresh_velocity();
     }
 
     fn transpose_selected(&mut self) {
+        if self.selected_count() > 0 {
+            self.commit("Transpose notes");
+        }
         let moved = self.editor.transpose(12);
         self.status = format!("Transposed {moved} note(s) up an octave");
         self.refresh_velocity();
     }
 
     fn resize_selected(&mut self) {
+        if self.selected_count() > 0 {
+            self.commit("Resize notes");
+        }
         let changed = self.editor.resize_selected(12);
         self.status = format!("Resized {changed} note(s) by one sixteenth");
         self.refresh_velocity();
     }
 
     fn move_selected(&mut self) {
+        if self.selected_count() > 0 {
+            self.commit("Move notes");
+        }
         let moved = self.editor.move_selected(24, 0);
         self.status = format!("Moved {moved} note(s) one sixteenth");
         self.refresh_velocity();
@@ -214,12 +321,17 @@ impl EditorState {
         let dy = local.y - drag.start.y;
         let dtick = (dx / self.view.tick_width.max(1.0)).round() as Tick;
         let dkey = -(dy / self.view.row_height.max(1.0)).round() as i32;
+        if dtick == 0 && dkey == 0 {
+            return;
+        }
         match drag.kind {
             DragKind::Move => {
+                self.commit("Move notes");
                 let moved = self.editor.move_selected(dtick, dkey);
                 self.status = format!("Moved {moved} note(s)");
             }
             DragKind::Resize => {
+                self.commit("Resize notes");
                 let changed = self.editor.resize_selected(dtick);
                 self.status = format!("Resized {changed} note(s)");
             }
@@ -250,6 +362,7 @@ impl EditorState {
             .round()
             .clamp(1.0, 127.0) as u8;
         self.select_note(index);
+        self.commit("Change velocity");
         if self.editor.set_selected_velocity(value).is_ok() {
             self.refresh_velocity();
             self.status = format!("Velocity {value}");
@@ -260,6 +373,7 @@ impl EditorState {
         let tick = self.view.tick_at(local.x.max(0.0)).max(0);
         let value =
             ((1.0 - (local.y / height.clamp(1.0, f32::MAX))).clamp(0.0, 1.0) * 127.0).round() as u8;
+        self.commit("Add CC point");
         if self.cc.add(tick, value).is_ok() {
             self.status = format!("CC {} = {value} at tick {tick}", self.cc.controller());
         }
@@ -268,6 +382,19 @@ impl EditorState {
     /// Draw the toolbar.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.can_undo(), egui::Button::new("Undo"))
+                .clicked()
+            {
+                self.undo();
+            }
+            if ui
+                .add_enabled(self.can_redo(), egui::Button::new("Redo"))
+                .clicked()
+            {
+                self.redo();
+            }
+            ui.separator();
             if ui
                 .selectable_label(self.tab == EditorTab::PianoRoll, "Piano roll")
                 .clicked()
@@ -512,6 +639,7 @@ impl EditorState {
                 self.steps.advance();
             }
             if ui.button("Burn to pattern").clicked() {
+                self.commit("Burn pattern");
                 match self.steps.burn_to_pattern(&mut self.bank, "steps") {
                     Ok(id) => {
                         let notes = self.bank.get(id).map_or(0, |pattern| pattern.notes.len());
@@ -563,6 +691,7 @@ impl EditorState {
                     let step = ((local.x - label_width) / cell.x).floor() as usize;
                     let row = (local.y / cell.y).floor() as usize;
                     if row < rows && step < self.steps.steps {
+                        self.commit("Toggle step");
                         match self.steps.toggle(row, step) {
                             Ok(on) => {
                                 self.status = format!(
@@ -583,6 +712,7 @@ impl EditorState {
 
 impl eframe::App for EditorState {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.apply_shortcuts(ctx);
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             self.toolbar(ui);
         });
@@ -628,6 +758,31 @@ mod tests {
         assert!(!visible.is_empty());
         state.select_note(0);
         assert_eq!(state.selected_count(), 1);
+    }
+
+    #[test]
+    fn a_note_can_be_added_undone_and_redone() {
+        let mut state = EditorState::demo();
+        let before = state.editor.notes().len();
+        state.add_note();
+        assert_eq!(state.editor.notes().len(), before + 1);
+        assert!(state.can_undo());
+        assert!(state.undo());
+        assert_eq!(state.editor.notes().len(), before);
+        assert!(state.can_redo());
+        assert!(state.redo());
+        assert_eq!(state.editor.notes().len(), before + 1);
+    }
+
+    #[test]
+    fn undo_also_restores_step_edits() {
+        let mut state = EditorState::demo();
+        let before = state.steps.row(0).unwrap().steps[1].on;
+        state.commit("Toggle step");
+        state.steps.toggle(0, 1).unwrap();
+        assert_ne!(state.steps.row(0).unwrap().steps[1].on, before);
+        assert!(state.undo());
+        assert_eq!(state.steps.row(0).unwrap().steps[1].on, before);
     }
 
     #[test]

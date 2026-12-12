@@ -467,6 +467,11 @@
           "name": "MIDI import / export",
           "status": "done",
           "progress": "SMF 0/1"
+        },
+        {
+          "name": "Undo / redo history",
+          "status": "done",
+          "progress": "snapshot history covers note add/remove/move, clip add/remove/move, mixer changes and plugin load/unload; the editor binds Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y"
         }
       ]
     },
