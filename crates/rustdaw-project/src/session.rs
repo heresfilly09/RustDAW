@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
+use rustdaw_effects::{Limiter, LimiterParams};
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, Engine, NoteEvent, NoteEventKind, SineInstrument};
 use rustdaw_mixer::{
@@ -271,6 +272,10 @@ pub struct PlaybackSession {
     send_levels: Vec<[f32; 5]>,
     aux_buses: Vec<AuxBus>,
     aux_meters: Vec<(f32, f32)>,
+    master_limiter: Limiter,
+    limiter_enabled: bool,
+    limiter_ceiling_db: f32,
+    limiter_block: AudioBlock,
 }
 
 impl PlaybackSession {
@@ -369,6 +374,10 @@ impl PlaybackSession {
         let (midi_sender, midi_events) = crossbeam_channel::bounded(1_024);
         let strip_block = AudioBlock::new(config.channels, config.block_frames)
             .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let limiter_block = AudioBlock::new(config.channels, config.block_frames)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        let master_limiter = Limiter::new(config.sample_rate)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
         let mut aux_buses = Vec::with_capacity(5);
         for bus in 0..5 {
             aux_buses.push(
@@ -425,6 +434,10 @@ impl PlaybackSession {
             send_levels: Vec::new(),
             aux_buses,
             aux_meters: vec![(0.0, 0.0); 5],
+            master_limiter,
+            limiter_enabled: false,
+            limiter_ceiling_db: -0.2,
+            limiter_block,
         })
     }
 
@@ -903,6 +916,45 @@ impl PlaybackSession {
         self.loaded_plugins
     }
 
+    /// Enable or bypass the master limiter and set its output ceiling in dB.
+    pub fn set_master_limiter(
+        &mut self,
+        enabled: bool,
+        ceiling_db: f32,
+    ) -> Result<(), ProjectError> {
+        if !ceiling_db.is_finite() || !(-30.0..=0.0).contains(&ceiling_db) {
+            return Err(ProjectError::Transport(format!(
+                "limiter ceiling {ceiling_db} is outside -30..=0 dB"
+            )));
+        }
+        let params = LimiterParams {
+            threshold_db: ceiling_db,
+            ceiling_db,
+            ..LimiterParams::default()
+        };
+        self.master_limiter
+            .set_params(params)
+            .map_err(|error| ProjectError::Transport(error.to_string()))?;
+        self.limiter_enabled = enabled;
+        self.limiter_ceiling_db = ceiling_db;
+        Ok(())
+    }
+
+    /// True when the master limiter is in the path.
+    pub const fn master_limiter_enabled(&self) -> bool {
+        self.limiter_enabled
+    }
+
+    /// Master limiter ceiling in dB.
+    pub const fn master_limiter_ceiling_db(&self) -> f32 {
+        self.limiter_ceiling_db
+    }
+
+    /// Current limiter gain reduction in dB, a negative number.
+    pub fn master_gain_reduction_db(&self) -> f32 {
+        self.master_limiter.gain_reduction_db()
+    }
+
     /// Set one of the five send levels on a track. The send taps the track
     /// before its fader and feeds the matching aux return bus.
     pub fn set_send_level(
@@ -1034,6 +1086,18 @@ impl PlaybackSession {
                     *sample *= gain;
                 }
             }
+        }
+        if self.limiter_enabled {
+            let context =
+                BlockContext::new(self.transport.sample_rate(), output.frames(), block_start);
+            let (limiter, input) = (&mut self.master_limiter, &mut self.limiter_block);
+            input
+                .copy_from(output)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
+            let source = [&*input];
+            limiter
+                .process(&context, Inputs::direct(&source), output)
+                .map_err(|error| ProjectError::Transport(error.to_string()))?;
         }
         self.master_meter = block_meter(output);
         if block.loop_wrap.is_some() {
@@ -1811,6 +1875,59 @@ mod tests {
         handle.play();
         session.render(&mut block).unwrap();
         assert!(peak(&block) > 0.01);
+    }
+
+    #[test]
+    fn the_master_limiter_clamps_loud_audio_to_the_ceiling() {
+        let path = constant_wav(0.5);
+        let mut session = make_stereo_session();
+        session.add_audio_clip(0, 0, &path).unwrap();
+        session
+            .set_track_strip(
+                0,
+                TrackStripSettings {
+                    gain_db: 12.0,
+                    pan: 0,
+                    mute: false,
+                    solo: false,
+                },
+            )
+            .unwrap();
+        session.set_master_limiter(true, -6.0).unwrap();
+        session.handle().play();
+        let mut block = AudioBlock::new(2, FRAMES).unwrap();
+        let mut limited = 0.0_f32;
+        for _ in 0..16 {
+            session.render(&mut block).unwrap();
+            limited = limited.max(block_meter(&block).0);
+        }
+        assert!(limited <= 0.51, "limiter left {limited} above -6 dB");
+        assert!(
+            limited > 0.4,
+            "limiter reduced the signal too far: {limited}"
+        );
+
+        let mut open = make_stereo_session();
+        open.add_audio_clip(0, 0, &path).unwrap();
+        open.set_track_strip(
+            0,
+            TrackStripSettings {
+                gain_db: 12.0,
+                pan: 0,
+                mute: false,
+                solo: false,
+            },
+        )
+        .unwrap();
+        open.set_master_limiter(false, -6.0).unwrap();
+        open.handle().play();
+        let mut unlimited = 0.0_f32;
+        for _ in 0..4 {
+            open.render(&mut block).unwrap();
+            unlimited = unlimited.max(block_meter(&block).0);
+        }
+        assert!(unlimited > 1.0, "bypassed limiter changed the level");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

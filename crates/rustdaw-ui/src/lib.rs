@@ -1194,8 +1194,25 @@ impl EditorState {
     /// Set the project master limiter.
     fn set_master_limiter(&mut self, enabled: bool) {
         self.project.mixer_mut().master.limiter_enabled = enabled;
+        let ceiling = self.project.mixer().master.limiter_ceiling_db;
         if let Some(window) = self.project_windows.active_mut() {
             window.project_mut().mixer_mut().master.limiter_enabled = enabled;
+            if let Err(error) = window.session_mut().set_master_limiter(enabled, ceiling) {
+                self.status = error.to_string();
+            }
+        }
+    }
+
+    /// Set the master limiter ceiling in dB.
+    fn set_master_limiter_ceiling(&mut self, ceiling_db: f32) {
+        let ceiling_db = ceiling_db.clamp(-30.0, 0.0);
+        self.project.mixer_mut().master.limiter_ceiling_db = ceiling_db;
+        let enabled = self.project.mixer().master.limiter_enabled;
+        if let Some(window) = self.project_windows.active_mut() {
+            window.project_mut().mixer_mut().master.limiter_ceiling_db = ceiling_db;
+            if let Err(error) = window.session_mut().set_master_limiter(enabled, ceiling_db) {
+                self.status = error.to_string();
+            }
         }
     }
 
@@ -1489,7 +1506,17 @@ impl EditorState {
                         self.commit("Master limiter");
                         self.set_master_limiter(limiter);
                     }
-                    ui.label(format!("Ceiling {:.1} dB", master.limiter_ceiling_db));
+                    let mut ceiling = master.limiter_ceiling_db;
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut ceiling, -30.0..=0.0)
+                                .text("Ceiling")
+                                .fixed_decimals(1),
+                        )
+                        .changed()
+                    {
+                        self.set_master_limiter_ceiling(ceiling);
+                    }
                     ui.label("Returns A1-A5 are the five send buses.");
                 });
             });
@@ -2789,6 +2816,22 @@ mod tests {
         );
         state.set_master_limiter(false);
         assert!(!state.project.mixer().master.limiter_enabled);
+        assert!(!state
+            .project_windows
+            .active()
+            .unwrap()
+            .session()
+            .master_limiter_enabled());
+        state.set_master_limiter_ceiling(-6.0);
+        assert_eq!(
+            state
+                .project_windows
+                .active()
+                .unwrap()
+                .session()
+                .master_limiter_ceiling_db(),
+            -6.0
+        );
     }
 
     #[test]

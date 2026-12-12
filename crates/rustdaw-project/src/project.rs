@@ -995,6 +995,10 @@ impl Project {
             )?;
         }
         session.set_master_gain_db(self.mixer.master.gain_db)?;
+        session.set_master_limiter(
+            self.mixer.master.limiter_enabled,
+            self.mixer.master.limiter_ceiling_db,
+        )?;
         for channel in &self.mixer.channels {
             let Some(index) = self
                 .tracks
