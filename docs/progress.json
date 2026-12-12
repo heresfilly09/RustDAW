@@ -202,6 +202,11 @@
           "progress": "IPluginFactory3 category + zero-input bus; browser loads Surge XT onto a track and sequencer notes produce audio"
         },
         {
+          "name": "Vendor plugin GUI",
+          "status": "done",
+          "progress": "double-click a mixer insert opens the owned IPlugView in a native Win32 window, onSize follows resize, and the frame loop pumps it; generic sliders are the fallback; Surge XT child-window test passes"
+        },
+        {
           "name": "CLAP support",
           "status": "done",
           "progress": "ClapPlugin loads Surge XT Effects, activates it and processes planar audio; the output changes and latency is read"

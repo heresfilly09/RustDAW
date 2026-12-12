@@ -122,7 +122,6 @@ mod native {
         fn TranslateMessage(message: *const Msg) -> i32;
         fn DispatchMessageW(message: *const Msg) -> isize;
         fn DestroyWindow(hwnd: Hwnd) -> i32;
-        fn PostQuitMessage(code: i32);
         fn PostMessageW(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) -> i32;
         fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
         fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
@@ -302,6 +301,14 @@ mod native {
         /// Create the vendor view, open a parent window and attach the view.
         /// The `Vst3Instance` must outlive the window.
         pub fn open(instance: &Vst3Instance) -> Result<Self, PluginError> {
+            Self::open_titled(instance, "RustDAW VST3 editor")
+        }
+
+        /// Open the vendor view with a window title.
+        pub fn open_titled(
+            instance: &Vst3Instance,
+            window_title: &str,
+        ) -> Result<Self, PluginError> {
             let mut view = instance.create_editor_view()?;
             let preferred = view.size()?;
             let raw_view = view.as_ptr();
@@ -350,7 +357,7 @@ mod native {
                     )));
                 }
             }
-            let title = wide("RustDAW VST3 editor");
+            let title = wide(window_title);
             let (width, height) = outer_size(preferred);
             let state_pointer = (&*state as *const WindowState).cast_mut().cast::<c_void>();
             let hwnd = unsafe {
@@ -484,6 +491,30 @@ mod native {
             let _ = self.state.view.removed();
         }
 
+        /// Dispatch every pending message once. The editor calls this from
+        /// its frame loop, so the vendor window stays responsive.
+        pub fn pump_pending(&mut self) {
+            let mut message = Msg {
+                hwnd: ptr::null_mut(),
+                message: 0,
+                wparam: 0,
+                lparam: 0,
+                time: 0,
+                pt: Point { x: 0, y: 0 },
+                private: 0,
+            };
+            loop {
+                let result = unsafe { PeekMessageW(&mut message, self.hwnd, 0, 0, PM_REMOVE) };
+                if result == 0 {
+                    break;
+                }
+                unsafe {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+
         /// Dispatch pending messages for this window for a short time. The
         /// tests use it so a plugin can finish creating its child controls.
         pub fn pump(&mut self, duration: Duration) {
@@ -542,7 +573,8 @@ mod native {
         match message {
             WM_DESTROY => {
                 state.open = false;
-                unsafe { PostQuitMessage(0) };
+                // The editor window shares the host thread. Posting WM_QUIT
+                // here would stop the eframe event loop with the plugin.
                 0
             }
             WM_CLOSE => {
@@ -603,6 +635,67 @@ mod native {
         }
     }
 
+    /// A vendor editor window and the plugin instance that owns its view.
+    /// The window field drops before the instance, so the view is removed
+    /// before the controller is released.
+    pub struct Vst3EditorHost {
+        window: Vst3EditorWindow,
+        _instance: Vst3Instance,
+    }
+
+    impl Vst3EditorHost {
+        /// Load a VST3 and open its vendor view in a floating window.
+        pub fn open(path: &std::path::Path, name: &str) -> Result<Self, PluginError> {
+            let instance = Vst3Instance::load_with(path, 48_000.0, 1_024)?;
+            let window =
+                Vst3EditorWindow::open_titled(&instance, &format!("{name} - RustDAW VST3 editor"))?;
+            Ok(Self {
+                window,
+                _instance: instance,
+            })
+        }
+
+        /// The parent window handle.
+        pub fn hwnd(&self) -> u64 {
+            self.window.hwnd()
+        }
+
+        /// Plugin view size.
+        pub fn size(&self) -> Result<EditorSize, PluginError> {
+            self.window.size()
+        }
+
+        /// True while the window exists.
+        pub fn is_open(&self) -> bool {
+            self.window.is_open()
+        }
+
+        /// First child window created by the plugin.
+        pub fn child_hwnd(&self) -> Option<u64> {
+            self.window.child_hwnd()
+        }
+
+        /// Window class of the first child.
+        pub fn child_class(&self) -> Option<String> {
+            self.window.child_class()
+        }
+
+        /// Dispatch pending messages once.
+        pub fn pump_pending(&mut self) {
+            self.window.pump_pending();
+        }
+
+        /// Dispatch messages for a short time.
+        pub fn pump(&mut self, duration: Duration) {
+            self.window.pump(duration);
+        }
+
+        /// Ask the window to close.
+        pub fn close(&self) {
+            self.window.close();
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -613,6 +706,30 @@ mod native {
             let (width, height) = outer_size(client);
             assert!(width > 640);
             assert!(height > 480);
+        }
+
+        #[test]
+        #[ignore = "opens the real Surge XT vendor editor window"]
+        fn host_keeps_the_surge_xt_editor_open() {
+            let path = std::path::Path::new(
+                r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+            );
+            if !path.exists() {
+                eprintln!("Surge XT is not installed; skipping");
+                return;
+            }
+            let mut host = Vst3EditorHost::open(path, "Surge XT Effects")
+                .expect("the owned vendor editor opens");
+            host.pump(Duration::from_millis(400));
+            assert!(host.is_open());
+            assert!(host.hwnd() != 0);
+            assert!(host.child_hwnd().is_some());
+            eprintln!(
+                "owned Surge XT editor {:?} child {:?}",
+                host.size(),
+                host.child_class()
+            );
+            host.close();
         }
 
         #[test]
@@ -647,4 +764,4 @@ mod native {
 }
 
 #[cfg(windows)]
-pub use native::Vst3EditorWindow;
+pub use native::{Vst3EditorHost, Vst3EditorWindow};

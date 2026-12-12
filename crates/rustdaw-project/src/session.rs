@@ -1145,6 +1145,29 @@ impl PlaybackSession {
             .map_err(|error| ProjectError::Transport(error.to_string()))
     }
 
+    /// Parameters of a loaded VST3 strip insert, in controller order.
+    pub fn plugin_parameters(
+        &self,
+        track: u32,
+        slot: usize,
+    ) -> Vec<rustdaw_plugins::Vst3ParamInfo> {
+        let Some(strip) = self
+            .channel_strips
+            .get(track as usize)
+            .and_then(Option::as_ref)
+        else {
+            return Vec::new();
+        };
+        strip
+            .inserts()
+            .slot(slot)
+            .and_then(|slot| {
+                slot.effect()
+                    .external_ref::<rustdaw_plugins::Vst3Instance>()
+            })
+            .map_or_else(Vec::new, |plugin| plugin.parameters().to_vec())
+    }
+
     /// Read a normalized parameter from a loaded VST3 strip insert.
     pub fn plugin_parameter(&self, track: u32, slot: usize, parameter: u32) -> Option<f64> {
         let strip = self.channel_strips.get(track as usize)?.as_ref()?;

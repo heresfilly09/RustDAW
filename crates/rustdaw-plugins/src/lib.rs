@@ -47,7 +47,7 @@ pub use scan::{
 };
 pub use state::{ByteStream, PluginState, SeekMode, StateContainer, StateEntry};
 #[cfg(windows)]
-pub use view_window::Vst3EditorWindow;
+pub use view_window::{Vst3EditorHost, Vst3EditorWindow};
 pub use vst3::{Vst3Instance, Vst3MidiNote, Vst3ParamInfo};
 
 use core::fmt;

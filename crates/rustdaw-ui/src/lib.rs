@@ -119,6 +119,14 @@ impl ExportFormat {
     }
 }
 
+/// The fallback editor for a plugin without an embeddable vendor view.
+struct PluginParamEditor {
+    title: String,
+    track: u32,
+    slot: usize,
+    params: Vec<(u32, String, f64)>,
+}
+
 /// One background offline render.
 struct ExportJob {
     progress: Arc<AtomicU32>,
@@ -215,6 +223,11 @@ pub struct EditorState {
     export_dialog: bool,
     /// Running offline render, when one exists.
     export_job: Option<ExportJob>,
+    /// Owned native vendor editor window, when open.
+    #[cfg(windows)]
+    plugin_editor: Option<rustdaw_plugins::Vst3EditorHost>,
+    /// Generic parameter editor used when no vendor view is available.
+    plugin_params: Option<PluginParamEditor>,
     /// Saved theme and panel preferences.
     pub settings: UiSettings,
     /// Entry under the pointer while dragging.
@@ -385,6 +398,9 @@ impl EditorState {
             export_format: ExportFormat::Wav24,
             export_dialog: false,
             export_job: None,
+            #[cfg(windows)]
+            plugin_editor: None,
+            plugin_params: None,
             settings: UiSettings::default(),
             sample_drag: None,
             selected_sample: None,
@@ -635,6 +651,118 @@ impl EditorState {
                 format!(", {warnings} warning(s)")
             }
         );
+    }
+
+    /// Open a plugin's own editor. If the plugin has no IPlugView, open the
+    /// generic sliders for a loaded insert instead.
+    fn open_plugin_editor(&mut self, name: &str, path: &str, track: u32, slot: Option<u8>) {
+        #[cfg(windows)]
+        {
+            self.plugin_editor = None;
+            self.plugin_params = None;
+            match rustdaw_plugins::Vst3EditorHost::open(std::path::Path::new(path), name) {
+                Ok(host) => {
+                    self.plugin_editor = Some(host);
+                    self.status = format!("{name}: vendor editor opened");
+                    return;
+                }
+                Err(error) => {
+                    self.status = format!("{name}: vendor editor unavailable ({error})");
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            self.status = format!("{name}: vendor editor needs Windows");
+        }
+        let Some(slot) = slot else {
+            self.status = format!("{name}: no insert slot for generic sliders");
+            return;
+        };
+        let params = self
+            .project_windows
+            .active()
+            .map_or_else(Vec::new, |window| {
+                window
+                    .session()
+                    .plugin_parameters(track, usize::from(slot))
+                    .into_iter()
+                    .map(|param| (param.id, param.name, param.value))
+                    .collect()
+            });
+        if params.is_empty() {
+            self.status = format!("{name}: vendor view and parameters are unavailable");
+            return;
+        }
+        self.plugin_params = Some(PluginParamEditor {
+            title: format!("{name} - Generic editor"),
+            track,
+            slot: usize::from(slot),
+            params,
+        });
+    }
+
+    /// Keep the owned vendor window alive and responsive.
+    #[cfg(windows)]
+    fn pump_plugin_editor(&mut self, ctx: &egui::Context) {
+        let Some(host) = self.plugin_editor.as_mut() else {
+            return;
+        };
+        host.pump_pending();
+        if host.is_open() {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else {
+            self.plugin_editor = None;
+            self.status = "Vendor editor closed".to_string();
+        }
+    }
+
+    /// Sliders for plugins whose editor view cannot be embedded.
+    fn plugin_param_dialog(&mut self, ctx: &egui::Context) {
+        let Some(editor) = self.plugin_params.as_mut() else {
+            return;
+        };
+        let mut open = true;
+        let mut updates = Vec::new();
+        egui::Window::new(&editor.title)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(360.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                if editor.params.is_empty() {
+                    ui.label("This plugin exposes no parameters.");
+                }
+                for (id, name, value) in &mut editor.params {
+                    let mut next = *value;
+                    if ui
+                        .add(egui::Slider::new(&mut next, 0.0..=1.0).text(name.as_str()))
+                        .changed()
+                    {
+                        *value = next;
+                        updates.push((*id, next));
+                    }
+                }
+            });
+        let track = editor.track;
+        let slot = editor.slot;
+        if !open {
+            self.plugin_params = None;
+        }
+        for (id, value) in updates {
+            if let Err(error) = self
+                .project_windows
+                .active_mut()
+                .ok_or_else(|| rustdaw_project::ProjectError::Transport("no active project".into()))
+                .and_then(|window| {
+                    window
+                        .session_mut()
+                        .set_plugin_parameter(track, slot, id, value)
+                })
+            {
+                self.status = error.to_string();
+            }
+        }
     }
 
     /// Render the visible project on a worker thread and write one file.
@@ -2144,16 +2272,21 @@ impl EditorState {
                         .iter()
                         .find(|channel| channel.track == track_id)
                         .map_or([0.0_f32; 5], |channel| channel.sends);
-                    let inserts: Vec<String> = self
+                    let inserts: Vec<(String, String, Option<u8>, String)> = self
                         .project
                         .plugins()
                         .iter()
                         .filter(|plugin| plugin.track == Some(track_id))
                         .map(|plugin| {
-                            format!(
-                                "{}: {}",
-                                plugin.insert.map_or(0, |slot| slot + 1),
-                                plugin.name
+                            let label = plugin.insert.map_or_else(
+                                || format!("Instrument: {}", plugin.name),
+                                |slot| format!("Insert {}: {}", slot + 1, plugin.name),
+                            );
+                            (
+                                plugin.name.clone(),
+                                plugin.path.clone(),
+                                plugin.insert,
+                                label,
                             )
                         })
                         .collect();
@@ -2215,8 +2348,13 @@ impl EditorState {
                         if inserts.is_empty() {
                             ui.label("empty");
                         }
-                        for insert in inserts {
-                            ui.label(insert);
+                        for (plugin_name, path, slot, label) in inserts {
+                            let response = ui
+                                .selectable_label(false, label)
+                                .on_hover_text("Double-click for the plugin editor");
+                            if response.double_clicked() {
+                                self.open_plugin_editor(&plugin_name, &path, index as u32, slot);
+                            }
                         }
                     });
                     ui.separator();
@@ -2263,6 +2401,8 @@ impl EditorState {
     fn show(&mut self, ctx: &egui::Context) {
         self.apply_theme(ctx);
         self.poll_export(ctx);
+        #[cfg(windows)]
+        self.pump_plugin_editor(ctx);
         self.advance_window_transports();
         self.apply_shortcuts(ctx);
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
@@ -2316,6 +2456,7 @@ impl EditorState {
             EditorTab::Plugins => self.plugin_browser(ui),
         });
         self.file_dialogs(ctx);
+        self.plugin_param_dialog(ctx);
     }
 
     fn piano_roll(&mut self, ui: &mut egui::Ui) {
