@@ -1900,9 +1900,11 @@ impl PlaybackSession {
 pub type ProjectInstrument = (u32, Box<dyn Instrument>);
 
 /// Load one instrument per track. A VST3 reference with a track but no insert
-/// slot wins; a built-in name such as `drums` or `808` fills the other tracks.
-/// A module that fails to load is skipped, so the session falls back to its
-/// sine voice.
+/// slot wins. A track `sample_kit` then builds a DrumMachine from its pad
+/// files; a built-in name such as `drums` or `808` fills the other tracks. A
+/// module that fails to load is skipped, so the session falls back to its sine
+/// voice. A sample-kit error is returned because a missing pad is not a safe
+/// silent fallback.
 pub fn project_instruments(
     project: &Project,
     sample_rate: u32,

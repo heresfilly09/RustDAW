@@ -125,11 +125,12 @@ licence. Do not redistribute them.
   on the last beat of bars 4 and 8.
 - The hardest snare and clap by measured RMS/peak are layered on beats 2 and 4
   from bar 3. The rim accents the offbeats.
-- The FM pluck plays an E4-G4-B4-D5 figure in E minor. Bars 1-2 are melody and
-  hats only; bars 3-8 add the full beat.
+- The FM pluck plays a descending D5-B4-G4-E4 figure in E minor. Bars 1-2 are
+  melody and hats only; bars 3-8 add the full beat.
 - Export: `C:\Users\user\RustDAW\exports\osamason-beat-v2.wav`.
 
 `crates/rustdaw-project/tests/osamason_v2_project.rs` checks the 7 tracks,
 kit file names, note counts, intro/full split, 808/kick alignment and the bar 4
-and 8 fills without decoding the external samples. Its ignored test renders
-the first four bars from the local library.
+and 8 fills without decoding the external samples. A generated-WAV test
+renders all eight bars with sample kits, and an ignored test renders the same
+arrangement from the local library.

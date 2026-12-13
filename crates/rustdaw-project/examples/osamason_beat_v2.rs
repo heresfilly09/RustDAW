@@ -49,8 +49,8 @@ const CLOSED_HAT: u8 = 42;
 const OPEN_HAT: u8 = 46;
 const RIM: u8 = 37;
 
-// E4, G4, B4, D5.
-const MELODY: [u8; 8] = [64, 67, 71, 74, 71, 67, 64, 67];
+// D5, B4, G4, E4: the descending E-minor figure.
+const MELODY: [u8; 8] = [74, 71, 67, 64, 71, 67, 64, 67];
 
 type BeatResult<T> = Result<T, Box<dyn Error>>;
 type PatternBuilder = fn(&mut Pattern) -> BeatResult<()>;

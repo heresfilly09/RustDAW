@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rustdaw_project::{render_project, ExportOptions, Project};
+use rustdaw_project::{render_project, write_wav, ExportOptions, Project, RenderedAudio, WavDepth};
 use serde_json::Value;
 
 const BAR: i64 = 384;
@@ -263,12 +263,72 @@ fn the_v2_project_uses_the_new_sample_kits_and_arrangement() {
         .collect::<Vec<_>>();
     assert_eq!(
         intro_keys,
-        vec![64, 67, 71, 74, 71, 67, 64, 67, 64, 67, 71, 74, 71, 67, 64, 67]
+        vec![74, 71, 67, 64, 71, 67, 64, 67, 74, 71, 67, 64, 71, 67, 64, 67]
     );
     assert!(melody
         .iter()
         .filter(|note| start(note) < FULL_START)
         .all(|note| note["velocity"].as_u64().unwrap() < 80));
+}
+
+fn temp_path(extension: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "rustdaw-v2-test-{}-{}.{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+        extension
+    ))
+}
+
+#[test]
+fn sample_kits_render_the_full_arrangement_without_local_files() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projects/osamason-beat-v2.json");
+    let mut project = Project::load(path).expect("load the v2 project");
+    let fixture = temp_path("wav");
+    let frames = 9_600;
+    let samples = (0..frames)
+        .map(|frame| (std::f32::consts::TAU * 220.0 * frame as f32 / 48_000.0).sin() * 0.5)
+        .collect();
+    write_wav(
+        &fixture,
+        &RenderedAudio {
+            sample_rate: 48_000,
+            channels: 1,
+            frames,
+            samples,
+        },
+        WavDepth::Int16,
+    )
+    .expect("write the sample fixture");
+    for index in 0..project.tracks().len() {
+        if let Some(track) = project.track_mut(index) {
+            if let Some(kit) = &mut track.sample_kit {
+                for pad in &mut kit.pads {
+                    pad.path = fixture.to_string_lossy().into_owned();
+                }
+            }
+        }
+    }
+    let audio = render_project(
+        &project,
+        ExportOptions {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: 512,
+            start_tick: 0,
+            end_tick: SONG,
+            tail_ms: 2_500,
+            normalize: false,
+        },
+        Vec::new(),
+    )
+    .expect("render the sample-backed project");
+    assert!(audio.seconds() >= 15.0);
+    assert!(audio.peak() > 0.2);
+    std::fs::remove_file(fixture).expect("remove the sample fixture");
 }
 
 #[test]
@@ -285,12 +345,13 @@ fn the_saved_project_renders_from_the_local_samples() {
             channels: 2,
             block_frames: 512,
             start_tick: 0,
-            end_tick: 4 * BAR,
-            tail_ms: 0,
+            end_tick: SONG,
+            tail_ms: 2_500,
             normalize: false,
         },
         Vec::new(),
     )
     .expect("render the local sample kits");
+    assert!(audio.seconds() >= 15.0);
     assert!(audio.peak() > 0.2);
 }
