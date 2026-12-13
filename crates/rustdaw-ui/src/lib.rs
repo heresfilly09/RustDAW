@@ -877,7 +877,7 @@ impl EditorState {
 
     /// Keep the live vendor window alive and responsive.
     #[cfg(windows)]
-    fn pump_plugin_editor(&mut self, ctx: &egui::Context) {
+    fn pump_plugin_editor(&mut self) {
         let open = if let Some(audio) = &self.audio {
             audio.has_insert_editor()
         } else {
@@ -897,8 +897,6 @@ impl EditorState {
         };
         if closed {
             self.status = "Vendor editor closed".to_string();
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
 
@@ -1016,7 +1014,7 @@ impl EditorState {
     }
 
     /// Finish a stem export when its worker sends a result.
-    fn poll_stem_export(&mut self, ctx: &egui::Context) {
+    fn poll_stem_export(&mut self) {
         let Some(job) = &self.stem_job else {
             return;
         };
@@ -1034,9 +1032,7 @@ impl EditorState {
                 self.status = "Stem worker stopped without a result".to_string();
                 self.stem_job = None;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(50));
-            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }
 
@@ -1110,7 +1106,7 @@ impl EditorState {
     }
 
     /// Finish a background export when its worker sends a result.
-    fn poll_export(&mut self, ctx: &egui::Context) {
+    fn poll_export(&mut self) {
         let Some(job) = &self.export_job else {
             return;
         };
@@ -1129,9 +1125,7 @@ impl EditorState {
                 self.status = "Export worker stopped without a result".to_string();
                 self.export_job = None;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(50));
-            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }
 
@@ -1565,6 +1559,22 @@ impl EditorState {
         if self.cc.add(tick, value).is_ok() {
             self.status = format!("CC {} = {value} at tick {tick}", self.cc.controller());
         }
+    }
+
+    /// True when moving content needs a periodic frame: the transport, an
+    /// export worker or a hosted plugin editor. A still window repaints only
+    /// when egui receives input.
+    fn needs_periodic_repaint(&self) -> bool {
+        let transport = self.project_windows.any_transport_active();
+        let vendor_editor = self
+            .audio
+            .as_ref()
+            .is_some_and(LiveAudio::has_insert_editor)
+            || self
+                .project_windows
+                .active()
+                .is_some_and(|window| window.session().insert_editor_open());
+        transport || vendor_editor || self.export_job.is_some() || self.stem_job.is_some()
     }
 
     /// Keep every window transport alive. The in-memory session drives the
@@ -3252,10 +3262,10 @@ impl EditorState {
     fn show(&mut self, ctx: &egui::Context) {
         let frame_start = std::time::Instant::now();
         self.apply_theme(ctx);
-        self.poll_export(ctx);
-        self.poll_stem_export(ctx);
+        self.poll_export();
+        self.poll_stem_export();
         #[cfg(windows)]
-        self.pump_plugin_editor(ctx);
+        self.pump_plugin_editor();
         self.advance_window_transports();
         self.apply_shortcuts(ctx);
         egui::TopBottomPanel::top("toolbar")
@@ -4928,9 +4938,11 @@ impl EditorState {
 impl eframe::App for EditorState {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.show(ctx);
-        // Keep the transport, meters and playhead live while the window is
-        // idle. eframe otherwise repaints only on input.
-        ctx.request_repaint_after(Duration::from_millis(16));
+        // Input already schedules a frame. Only moving content needs a timer:
+        // the transport, an export worker or a hosted plugin editor.
+        if self.needs_periodic_repaint() {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
     }
 }
 
@@ -5044,6 +5056,25 @@ mod tests {
         assert!(state.playlist_zoom >= 1.0);
         assert_eq!(state.rack.len(), 2);
         assert!(!state.project.arrangement().clips().is_empty());
+    }
+
+    #[test]
+    fn a_stopped_editor_asks_for_no_periodic_frame() {
+        let mut state = EditorState::demo();
+        assert!(!state.needs_periodic_repaint());
+        let playing = state.project_windows.active_id().expect("demo window");
+        state.project_windows.play(playing).expect("window play");
+        let stopped = state
+            .project_windows
+            .open_empty("Second", 120.0)
+            .expect("second window");
+        assert_eq!(state.project_windows.active_id(), Some(stopped));
+        assert!(
+            state.needs_periodic_repaint(),
+            "a background transport must keep frames coming"
+        );
+        state.project_windows.stop(playing).expect("window stop");
+        assert!(!state.needs_periodic_repaint());
     }
 
     #[test]

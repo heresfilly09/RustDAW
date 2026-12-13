@@ -225,6 +225,15 @@ impl ProjectWindows {
         self.windows.iter().map(ProjectWindow::info).collect()
     }
 
+    /// True when any open window holds a play or record request. A window in
+    /// the background still needs periodic frames for its playhead.
+    pub fn any_transport_active(&self) -> bool {
+        self.windows.iter().any(|window| {
+            let handle = window.handle();
+            handle.is_playing() || handle.is_recording()
+        })
+    }
+
     /// One window.
     pub fn window(&self, id: u64) -> Option<&ProjectWindow> {
         self.windows.iter().find(|window| window.id == id)
@@ -695,6 +704,23 @@ mod tests {
         assert!(windows.activate(second).is_err());
         assert!(windows.play(second).is_err());
         assert!(windows.stop(second).is_err());
+    }
+
+    #[test]
+    fn a_background_window_keeps_the_transport_active() {
+        let mut windows = ProjectWindows::new();
+        let first = windows.open(project("First", 120.0)).unwrap();
+        let second = windows.open(project("Second", 120.0)).unwrap();
+        assert!(!windows.any_transport_active());
+        windows.play(first).unwrap();
+        windows.activate(second).unwrap();
+        assert!(windows.any_transport_active());
+        windows.pause(first).unwrap();
+        assert!(!windows.any_transport_active());
+        windows.record(second).unwrap();
+        assert!(windows.any_transport_active());
+        windows.stop(second).unwrap();
+        assert!(!windows.any_transport_active());
     }
 
     #[test]
