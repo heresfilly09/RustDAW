@@ -17,6 +17,7 @@
 
 pub mod audio_clip;
 pub mod browser;
+pub mod builtin;
 pub mod export;
 pub mod flp;
 pub mod history;
@@ -30,6 +31,7 @@ pub mod transport;
 pub mod windows;
 
 pub use audio_clip::AudioClip;
+pub use builtin::builtin_instrument;
 pub use export::{
     render_project, render_project_with_progress, render_stems, render_stems_with_progress,
     write_flac, write_mp3, write_wav, ExportOptions, RenderedAudio, RenderedStem, WavDepth,

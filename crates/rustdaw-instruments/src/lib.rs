@@ -28,12 +28,14 @@
 pub mod common;
 pub mod drums;
 pub mod fm;
+pub mod presets;
 pub mod sampler;
 pub mod synth;
 
 pub use common::{midi_hz, pan_gains, sample_rate_for, Adsr, AdsrState, Waveform};
 pub use drums::{DrumMachine, DrumPad, MAX_PADS};
 pub use fm::{FmAlgorithm, FmOperator, FmSynth, ALGORITHMS, OPERATORS};
+pub use presets::preset_instrument;
 pub use sampler::{Sample, Sampler, SamplerLayer};
 pub use synth::{FilterType, LfoTarget, SubSynth, SynthParams};
 

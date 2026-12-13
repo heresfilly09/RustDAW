@@ -144,7 +144,9 @@ struct FmVoice {
     key: u8,
     note_id: u64,
     velocity: f32,
-    pitch: f32,
+    frequency: f32,
+    target_frequency: f32,
+    glide_step: f32,
     pan: i8,
     phases: [f32; OPERATORS],
     last: [f32; OPERATORS],
@@ -238,11 +240,30 @@ impl FmSynth {
     }
 
     fn start_voice(&mut self, event: &NoteEvent) {
+        let target = midi_hz(event.key, event.pitch);
+        let previous = if event.porta || event.slide {
+            self.voices
+                .iter()
+                .flatten()
+                .filter(|voice| voice.note_id != event.note_id)
+                .max_by_key(|voice| voice.age)
+                .map(|voice| voice.frequency)
+        } else {
+            None
+        };
+        let frequency = previous.unwrap_or(target);
+        let glide_step = if previous.is_some() {
+            (target - frequency) / (0.08 * self.sample_rate)
+        } else {
+            0.0
+        };
         let mut voice = FmVoice {
             key: event.key,
             note_id: event.note_id,
             velocity: f32::from(event.velocity.min(127)) / 127.0,
-            pitch: event.pitch,
+            frequency,
+            target_frequency: target,
+            glide_step,
             pan: event.pan,
             phases: [0.0; OPERATORS],
             last: [0.0; OPERATORS],
@@ -291,7 +312,16 @@ impl FmSynth {
         for slot in voices.iter_mut().take(MAX_VOICES) {
             let mut dead = false;
             if let Some(voice) = slot.as_mut() {
-                let base = midi_hz(voice.key, voice.pitch) / sample_rate;
+                if voice.glide_step != 0.0 {
+                    let remaining = voice.target_frequency - voice.frequency;
+                    if remaining.abs() <= voice.glide_step.abs() {
+                        voice.frequency = voice.target_frequency;
+                        voice.glide_step = 0.0;
+                    } else {
+                        voice.frequency += voice.glide_step;
+                    }
+                }
+                let base = voice.frequency / sample_rate;
                 let mut phase_in = [0.0_f32; OPERATORS];
                 let mut operator_out = [0.0_f32; OPERATORS];
                 for index in (0..OPERATORS).rev() {
@@ -464,6 +494,41 @@ mod tests {
         synth.render(&mut block).unwrap();
         let crossings = rising_crossings(block.channel(0));
         assert!((crossings as i32 - 440).abs() <= 2, "crossings {crossings}");
+    }
+
+    #[test]
+    fn a_portamento_note_glides_from_the_previous_pitch() {
+        let mut synth = carrier_synth(1.0);
+        synth.start_voice(&note(NoteEventKind::On, 60, 1));
+        let mut block = AudioBlock::new(1, 512).unwrap();
+        synth.render(&mut block).unwrap();
+        let mut second = note(NoteEventKind::On, 72, 2);
+        second.porta = true;
+        synth.start_voice(&second);
+        let target = midi_hz(72, 0.0);
+        let started = synth
+            .voices
+            .iter()
+            .flatten()
+            .max_by_key(|voice| voice.age)
+            .unwrap()
+            .frequency;
+        assert!(started < target, "the portamento note did not start low");
+        for _ in 0..12 {
+            block.clear();
+            synth.render(&mut block).unwrap();
+        }
+        let ended = synth
+            .voices
+            .iter()
+            .flatten()
+            .max_by_key(|voice| voice.age)
+            .unwrap()
+            .frequency;
+        assert!(
+            (ended - target).abs() < 1.0,
+            "portamento ended at {ended}, target {target}"
+        );
     }
 
     #[test]

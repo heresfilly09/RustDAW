@@ -93,6 +93,9 @@ struct DrumVoice {
     sample: usize,
     position: f64,
     rate: f64,
+    target_rate: f64,
+    glide_step: f64,
+    key: u8,
     level: f32,
     decay_step: f32,
     gain: f32,
@@ -238,6 +241,9 @@ impl DrumMachine {
                 sample: sample_index,
                 position: 0.0,
                 rate,
+                target_rate: rate,
+                glide_step: 0.0,
+                key: pad.note,
                 level: 1.0,
                 decay_step,
                 gain: f32::from(velocity) / 127.0 * pad.gain,
@@ -261,6 +267,40 @@ impl DrumMachine {
         Ok(())
     }
 
+    /// Retune the newest voice in the target pad's choke group instead of
+    /// starting a new one. A slide between two 808 pads becomes a portamento.
+    fn glide_to(&mut self, key: u8, velocity: u8) -> bool {
+        let Some(pad_index) = self.pad_for_note(key) else {
+            return false;
+        };
+        let pad = self.pads[pad_index];
+        if pad.choke == 0 {
+            return false;
+        }
+        let Some(voice) = self
+            .voices
+            .iter_mut()
+            .flatten()
+            .filter(|voice| voice.choke == pad.choke)
+            .max_by_key(|voice| voice.age)
+        else {
+            return false;
+        };
+        let semitones = f64::from(key) - f64::from(voice.key);
+        voice.key = key;
+        voice.level = 1.0;
+        voice.gain = f32::from(velocity.min(127)) / 127.0 * pad.gain;
+        if semitones.abs() < f64::EPSILON {
+            voice.target_rate = voice.rate;
+            voice.glide_step = 0.0;
+            return true;
+        }
+        let target = voice.rate * 2.0_f64.powf(semitones / 12.0);
+        voice.target_rate = target;
+        voice.glide_step = (target - voice.rate) / (0.09 * f64::from(self.engine_rate));
+        true
+    }
+
     fn render_frame(&mut self, output: &mut AudioBlock, frame: usize) {
         let gain = self.gain;
         let Self {
@@ -281,6 +321,15 @@ impl DrumMachine {
                     let fraction = (voice.position - index as f64) as f32;
                     data[index] + (data[next] - data[index]) * fraction
                 };
+                if voice.glide_step != 0.0 {
+                    let remaining = voice.target_rate - voice.rate;
+                    if remaining.abs() <= voice.glide_step.abs() {
+                        voice.rate = voice.target_rate;
+                        voice.glide_step = 0.0;
+                    } else {
+                        voice.rate += voice.glide_step;
+                    }
+                }
                 voice.position += voice.rate;
                 if voice.position >= length as f64 || voice.level <= 0.0 {
                     dead = true;
@@ -329,8 +378,12 @@ impl Instrument for DrumMachine {
                     break;
                 }
                 if event.kind == NoteEventKind::On && event.velocity > 0 {
-                    if let Some(pad) = self.pad_for_note(event.key) {
-                        let _ = self.trigger(pad, event.velocity);
+                    let glided =
+                        (event.slide || event.porta) && self.glide_to(event.key, event.velocity);
+                    if !glided {
+                        if let Some(pad) = self.pad_for_note(event.key) {
+                            let _ = self.trigger(pad, event.velocity);
+                        }
                     }
                 }
                 index += 1;
@@ -409,6 +462,33 @@ mod tests {
         let mut block = AudioBlock::new(1, 1).unwrap();
         machine.render(&mut block).unwrap();
         assert!((block.channel(0)[0] - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_slide_note_retunes_the_ringing_pad() {
+        let mut machine = DrumMachine::new(48_000).unwrap();
+        let sample = machine
+            .add_sample(Sample::new(vec![0.5; 48_000], 48_000, 60).unwrap())
+            .unwrap();
+        for (index, note) in [(0_usize, 36_u8), (1, 37)] {
+            let mut pad = DrumPad::new(note);
+            pad.sample = Some(sample);
+            pad.choke = 2;
+            machine.set_pad(index, pad).unwrap();
+        }
+        machine.note(&note(NoteEventKind::On, 36, 127), 0);
+        let mut block = AudioBlock::new(1, 64).unwrap();
+        machine.render(&mut block).unwrap();
+        assert_eq!(machine.active_voices(), 1);
+        let mut slide = note(NoteEventKind::On, 37, 100);
+        slide.slide = true;
+        machine.note(&slide, 0);
+        block.clear();
+        machine.render(&mut block).unwrap();
+        assert_eq!(machine.active_voices(), 1, "a slide started a second voice");
+        let voice = machine.voices.iter().flatten().next().unwrap();
+        assert!(voice.rate > 1.0, "the slide did not retune the voice");
+        assert!(voice.target_rate > voice.rate);
     }
 
     #[test]

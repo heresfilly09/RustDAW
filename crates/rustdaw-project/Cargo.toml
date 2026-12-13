@@ -8,6 +8,7 @@ description = "Transport, metronome, loop points, project files, audio export an
 [dependencies]
 rustdaw-engine = { path = "../rustdaw-engine" }
 rustdaw-effects = { path = "../rustdaw-effects" }
+rustdaw-instruments = { path = "../rustdaw-instruments" }
 rustdaw-mixer = { path = "../rustdaw-mixer" }
 rustdaw-playlist = { path = "../rustdaw-playlist" }
 rustdaw-plugins = { path = "../rustdaw-plugins" }

@@ -1896,12 +1896,13 @@ impl PlaybackSession {
     }
 }
 
-/// One loaded VST3 instrument and the arrangement track it serves.
+/// One loaded instrument and the arrangement track it serves.
 pub type ProjectInstrument = (u32, Box<dyn Instrument>);
 
-/// Load one VST3 instrument per track. A project reference with a track but no
-/// insert slot is the track instrument. A module that fails to load is skipped,
-/// so the session falls back to its sine voice.
+/// Load one instrument per track. A VST3 reference with a track but no insert
+/// slot wins; a built-in name such as `drums` or `808` fills the other tracks.
+/// A module that fails to load is skipped, so the session falls back to its
+/// sine voice.
 pub fn project_instruments(
     project: &Project,
     sample_rate: u32,
@@ -1909,6 +1910,7 @@ pub fn project_instruments(
     frames: usize,
 ) -> Result<Vec<ProjectInstrument>, ProjectError> {
     let mut instruments: Vec<(u32, Box<dyn Instrument>)> = Vec::new();
+    let mut hosted_tracks = std::collections::BTreeSet::new();
     for plugin in project.plugins() {
         let Some(track) = plugin.track else {
             continue;
@@ -1931,7 +1933,18 @@ pub fn project_instruments(
         {
             continue;
         }
+        hosted_tracks.insert(index as u32);
         instruments.push((index as u32, Box::new(instrument)));
+    }
+    for (index, track) in project.tracks().iter().enumerate() {
+        if hosted_tracks.contains(&(index as u32)) {
+            continue;
+        }
+        if let Some(instrument) =
+            crate::builtin::builtin_instrument(&track.instrument, sample_rate)?
+        {
+            instruments.push((index as u32, instrument));
+        }
     }
     Ok(instruments)
 }

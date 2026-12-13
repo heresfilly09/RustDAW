@@ -141,6 +141,7 @@ A digital audio workstation built from scratch in Rust — real-time audio engin
 | Sampler | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TWAVSample` 376 B / 3, `TChanWAVSample` 1176 B / 3; key and velocity zones, round-robin groups, loop points, linear interpolation and declick fades; `sampler.rs` |
 | Drum machine | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `TStepSeqForm` 2704 B / 129, `TSSGrid` 8992 B / 59; 16 pads on notes 36..51, per-pad gain, pan, tune, decay and choke group; `drums.rs`; insert FX open |
 | FM synth | ![Done](https://img.shields.io/badge/-Done-brightgreen) | | `OP 1`..`OP 6`, `OPERATOR [1..6]`, `MOD MATRIX`; six sine operators, eight routing algorithms, per-operator ratio, level, detune, feedback and ADSR; `fm.rs`; exact matrix open |
+| Project presets | ![Done](https://img.shields.io/badge/-Done-brightgreen) | track names | A saved track named `drums`, `808`, `fm`, `pad` or `synth` builds the matching preset on load, in the editor and in offline renders. The 808 pads share a choke group, and a slide note retunes the ringing voice. `examples/osamason_beat.rs` writes the committed `projects/osamason-beat.json` and its WAV |
 
 ### Built-in Effects
 
@@ -229,6 +230,9 @@ cargo run -p rustdaw-ui --bin rustdaw-editor
 
 # Console demo player
 cargo run --release -p rustdaw-app
+
+# Example project + WAV (8-bar trap beat, built-in sounds)
+cargo run -p rustdaw-project --example osamason_beat -- projects/osamason-beat.json exports/osamason-beat.wav
 ```
 
 ---
