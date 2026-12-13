@@ -9,9 +9,10 @@ the two source files and writes derived one-shots next to them:
 - ``synths/tuned-stab-{e,c,g,d}.wav``: the darkest MusicRadar rave stab,
   transposed to the four chord roots, 0.38 s.
 
-Source roots are measured: CRATE ``808-c.wav`` is C1 (32.703 Hz) and
-``musicradar-Rave_Stab_06.wav`` is B3 (247.8 Hz). The derivatives are 16-bit,
-48 kHz stereo WAV, so RustDAW loads them without resampling.
+Source roots are measured: CRATE ``808-c.wav`` is C1 (32.703 Hz). The rave
+stab's raw FFT peak is 247.8 Hz; a 244 Hz calibration puts the transposed
+peaks on the chord roots. The derivatives are 16-bit, 48 kHz stereo WAV, so
+RustDAW loads them without resampling.
 """
 
 from __future__ import annotations
@@ -25,7 +26,9 @@ import numpy as np
 SOURCE_808 = "808-c.wav"
 SOURCE_STAB = "musicradar-Rave_Stab_06.wav"
 SOURCE_808_HZ = 32.703
-SOURCE_STAB_HZ = 247.8
+# The raw FFT peak is 247.8 Hz, but the chord's lowest partial is near
+# 244 Hz. Calibrating to 244 puts the transposed measured peaks on target.
+SOURCE_STAB_HZ = 244.0
 OUTPUT_RATE = 48_000
 
 ROOTS = {

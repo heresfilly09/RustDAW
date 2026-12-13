@@ -362,7 +362,6 @@ fn build_pluck(pattern: &mut Pattern) -> BeatResult<()> {
                 36,
                 if index % 4 == 0 { 104 } else { 86 },
                 if index % 2 == 0 { -6.0 } else { 6.0 },
-                false,
             )?;
         }
     }
@@ -386,7 +385,6 @@ fn build_pad(pattern: &mut Pattern) -> BeatResult<()> {
                 2 * BAR - 1,
                 if index == 3 { 24 } else { 42 },
                 if index % 2 == 0 { -3.0 } else { 3.0 },
-                false,
             )?;
         }
     }
@@ -400,12 +398,9 @@ fn put(
     length: Tick,
     velocity: u8,
     pitch: f32,
-    slide: bool,
 ) -> BeatResult<()> {
     let mut note = Note::new(key, tick, length)?.with_velocity(velocity)?;
     note.pitch = pitch;
-    note.slide = slide;
-    note.porta = slide;
     pattern.notes.add(note)?;
     Ok(())
 }

@@ -8,6 +8,7 @@
 use std::fs;
 use std::path::Path;
 
+use rustdaw_project::{render_project, ExportOptions, Project};
 use serde_json::Value;
 
 const BAR: i64 = 384;
@@ -134,6 +135,18 @@ fn the_sampled_beat_has_the_expected_arrangement() {
             "the 808 never plays the {root} root"
         );
     }
+    for name in [
+        "slide-e-c.wav",
+        "slide-c-g.wav",
+        "slide-g-d.wav",
+        "slide-d-e.wav",
+    ] {
+        assert!(
+            bass.iter()
+                .any(|clip| clip["path"].as_str().unwrap().ends_with(name)),
+            "the beat is missing {name}"
+        );
+    }
 
     assert_eq!(on_track(1).len(), 18, "kick count");
     let snare = on_track(2);
@@ -155,7 +168,34 @@ fn the_sampled_beat_has_the_expected_arrangement() {
         16,
         "the clap must layer beats 2 and 4 in every bar"
     );
-    assert_eq!(on_track(4).len(), 122, "hat count, including the rolls");
+    let hats = on_track(4);
+    assert_eq!(hats.len(), 122, "hat count, including the rolls");
+    for bar in [3_i64, 7] {
+        let roll = hats
+            .iter()
+            .filter(|clip| {
+                let tick = clip["start"].as_i64().unwrap();
+                let position = tick - bar * BAR;
+                (288..384).contains(&position) && (position - 288) % 8 == 0
+            })
+            .count();
+        assert!(
+            roll >= 12,
+            "bar {} has no 12-step hat roll: {roll}",
+            bar + 1
+        );
+    }
+    let mut hat_gains = hats
+        .iter()
+        .map(|clip| clip["gain"].as_f64().unwrap().to_bits())
+        .collect::<Vec<_>>();
+    hat_gains.sort_unstable();
+    hat_gains.dedup();
+    assert!(
+        hat_gains.len() >= 8,
+        "the hats have too little velocity variation: {} levels",
+        hat_gains.len()
+    );
     assert_eq!(on_track(5).len(), 16, "perc count");
     assert_eq!(on_track(6).len(), 0);
     assert_eq!(on_track(7).len(), 0);
@@ -196,4 +236,28 @@ fn the_sampled_beat_has_the_expected_arrangement() {
         let key = note["key"].as_u64().expect("pad key");
         assert!(e_minor.contains(&(key % 12)));
     }
+}
+
+#[test]
+#[ignore = "needs the local samples folder outside the repository"]
+fn the_saved_project_loads_and_renders_with_local_samples() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projects/osamason-beat-v2.json");
+    let project = Project::load(path).expect("saved project with local samples");
+    assert_eq!(project.audio_clips().len(), 220);
+    assert_eq!(project.tracks().len(), 9);
+    let audio = render_project(
+        &project,
+        ExportOptions {
+            sample_rate: 48_000,
+            channels: 2,
+            block_frames: 512,
+            start_tick: 0,
+            end_tick: BAR,
+            tail_ms: 0,
+            normalize: false,
+        },
+        Vec::new(),
+    )
+    .expect("one-bar render from the saved project");
+    assert!(audio.peak() > 0.01, "the saved project rendered silence");
 }

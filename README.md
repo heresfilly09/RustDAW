@@ -236,6 +236,7 @@ cargo run -p rustdaw-project --example osamason_beat -- projects/osamason-beat.j
 cargo run -p rustdaw-project --example osamason_type_beat -- projects/osamason-type-beat.json exports/osamason-type-beat.wav
 
 # Sampled 147 BPM E-minor beat (free CRATE + MusicRadar samples, outside the repo)
+python -m pip install numpy
 python tools/prepare_trap_samples.py
 cargo run -p rustdaw-project --example osamason_beat_v2
 ```
