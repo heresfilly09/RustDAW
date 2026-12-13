@@ -5,8 +5,10 @@
 //!
 //! - `drums`: a trap kit on notes 36 (kick), 38 (snare/clap), 39 (rim),
 //!   42 (closed hat) and 46 (open hat).
-//! - `808`: tuned 808 pads on notes 28 (E1), 23 (B0) and 19 (G0). The pads
-//!   share a choke group, so a slide note retunes the ringing voice.
+//! - `808`: tuned 808 pads on the E-minor notes 28 (E1), 23 (B0) and 19 (G0)
+//!   and on the D-minor roots 26 (D1), 29 (F1), 31 (G1) and 33 (A1), plus
+//!   22 (Bb0). The pads share a choke group, so a slide note retunes the
+//!   ringing voice.
 //! - `fm`: the dark plucked FM lead.
 //! - `pad`: the detuned subtractive pad.
 //! - `synth`: the bright subtractive lead.
@@ -66,10 +68,20 @@ fn trap_kit(sample_rate: u32) -> Result<DrumMachine, InstrumentError> {
     Ok(machine)
 }
 
-/// Three tuned, overdriven 808 pads with a long tail.
+/// Tuned, overdriven 808 pads with a long tail. The first three cover E minor,
+/// the rest add the D-minor roots so a project can stay in D minor.
 fn bass_808(sample_rate: u32) -> Result<DrumMachine, InstrumentError> {
     let mut machine = DrumMachine::new(sample_rate)?;
-    let pads: [(u8, f32); 3] = [(28, 41.203), (23, 30.868), (19, 24.500)];
+    let pads: [(u8, f32); 8] = [
+        (28, 41.203),
+        (23, 30.868),
+        (19, 24.500),
+        (26, 36.708),
+        (29, 43.654),
+        (31, 49.000),
+        (33, 55.000),
+        (22, 29.135),
+    ];
     for (index, (note, hz)) in pads.into_iter().enumerate() {
         let sample =
             machine.add_sample(Sample::new(bass_sample(sample_rate, hz), sample_rate, 60)?)?;
@@ -329,6 +341,21 @@ mod tests {
         }
         assert!(preset_instrument("sine", 48_000).unwrap().is_none());
         assert!(preset_instrument("Surge XT", 48_000).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_808_preset_covers_the_d_minor_roots() {
+        let mut machine = bass_808(48_000).unwrap();
+        for key in [26, 29, 31, 33, 22] {
+            assert!(
+                machine.pad_for_note(key).is_some(),
+                "the 808 has no pad for key {key}"
+            );
+        }
+        machine.note(&hit(26), 0);
+        let mut block = AudioBlock::new(2, 512).unwrap();
+        machine.render(&mut block).unwrap();
+        assert!(block.channel(0).iter().any(|sample| sample.abs() > 1e-3));
     }
 
     #[test]
