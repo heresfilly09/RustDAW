@@ -4,7 +4,9 @@
 //! turns a WAV, FLAC or MP3 file into planar f32 samples at the device rate so
 //! the session can play it on the timeline.
 
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::DecoderOptions;
@@ -42,6 +44,24 @@ impl AudioClip {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("flac"))
         {
             return Self::load_flac(path, target_rate);
+        }
+        if path
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+        {
+            if let Some(payload) = ogg_wav_payload(path)? {
+                let temporary = temporary_ogg_path();
+                std::fs::write(&temporary, payload)
+                    .map_err(|error| ProjectError::Io(error.to_string()))?;
+                let result = Self::load(&temporary, target_rate);
+                let _ = std::fs::remove_file(&temporary);
+                let mut clip = result?;
+                if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+                    clip.name = name.to_string();
+                }
+                return Ok(clip);
+            }
         }
         let file =
             std::fs::File::open(path).map_err(|error| ProjectError::Io(error.to_string()))?;
@@ -215,6 +235,73 @@ impl AudioClip {
     }
 }
 
+/// Some FL-style WAV files put Ogg Vorbis in the `data` chunk and use wave
+/// format `0x674F`. Symphonia reads the Ogg stream, not that wrapper. Extract
+/// the payload and decode it through a temporary `.ogg` file.
+fn ogg_wav_payload(path: &Path) -> Result<Option<Vec<u8>>, ProjectError> {
+    let mut file =
+        std::fs::File::open(path).map_err(|error| ProjectError::Io(error.to_string()))?;
+    let mut header = [0u8; 4096];
+    let read = file
+        .read(&mut header)
+        .map_err(|error| ProjectError::Io(error.to_string()))?;
+    let header = &header[..read];
+    if header.len() < 24 || &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" {
+        return Ok(None);
+    }
+    let mut position = 12;
+    let mut is_ogg = false;
+    while position + 8 <= header.len() {
+        let id = &header[position..position + 4];
+        let size = u32::from_le_bytes(
+            header[position + 4..position + 8]
+                .try_into()
+                .expect("four bytes"),
+        ) as usize;
+        if id == b"fmt " {
+            if position + 10 > header.len() {
+                break;
+            }
+            let tag = u16::from_le_bytes([header[position + 8], header[position + 9]]);
+            is_ogg = tag == 0x674F;
+            break;
+        }
+        if id == b"data" {
+            break;
+        }
+        position = position.saturating_add(8 + size + (size & 1));
+    }
+    if !is_ogg {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(path).map_err(|error| ProjectError::Io(error.to_string()))?;
+    let mut position = 12;
+    while position + 8 <= bytes.len() {
+        let id = &bytes[position..position + 4];
+        let size = u32::from_le_bytes(
+            bytes[position + 4..position + 8]
+                .try_into()
+                .expect("four bytes"),
+        ) as usize;
+        let end = position.saturating_add(8).saturating_add(size);
+        if end > bytes.len() {
+            break;
+        }
+        if id == b"data" {
+            let data = &bytes[position + 8..end];
+            return Ok(data.starts_with(b"OggS").then(|| data.to_vec()));
+        }
+        position = end.saturating_add(size & 1);
+    }
+    Ok(None)
+}
+
+fn temporary_ogg_path() -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rustdaw-ogg-{}-{count}.ogg", std::process::id()))
+}
+
 fn resample(planes: &[Vec<f32>], source_rate: u32, target_rate: u32) -> Vec<Vec<f32>> {
     let source_frames = planes[0].len();
     let target_frames =
@@ -297,5 +384,30 @@ mod tests {
         assert!(decoded.frames() > 4_000);
         assert!(decoded.peak() > 0.1);
         std::fs::remove_file(mp3).unwrap();
+    }
+
+    #[test]
+    fn an_ogg_wav_payload_is_extracted() {
+        let path = temp_path("wav");
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&54_u32.to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&26_u32.to_le_bytes());
+        bytes.extend_from_slice(&0x674F_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&44_100_u32.to_le_bytes());
+        bytes.extend_from_slice(&44_100_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_u16.to_le_bytes());
+        bytes.extend_from_slice(&[0_u8; 10]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&8_u32.to_le_bytes());
+        bytes.extend_from_slice(b"OggS\x00\x02\x00\x00");
+        std::fs::write(&path, bytes).unwrap();
+        let payload = ogg_wav_payload(&path).unwrap().expect("ogg payload");
+        assert_eq!(payload, b"OggS\x00\x02\x00\x00");
+        std::fs::remove_file(path).unwrap();
     }
 }

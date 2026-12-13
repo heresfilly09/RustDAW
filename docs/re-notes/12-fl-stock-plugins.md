@@ -1,8 +1,8 @@
 # FL Studio stock samples and plugins
 
 Date: 2026-12-13. Scope: inspect the installed FL Studio content, decide what
-RustDAW can lawfully host, and document the free-sample substitute used by the
-147 BPM E-minor beat.
+RustDAW can lawfully host, and document the local samples used by the 147 BPM
+E-minor beat.
 
 > The repository already has `12-audio-device.md`. This file keeps the
 > requested `12-fl-stock-plugins.md` name; the duplicate prefix is for the
@@ -19,7 +19,7 @@ preset files would make a derivative of those modules.
 This task therefore does **not** copy FL factory samples or presets, does
 **not** disassemble the native generators, and does **not** ship FL clones.
 The inspection below is read-only and records paths and formats. The beat uses
-free, royalty-free samples instead.
+the user's local sample library instead.
 
 ## Installed content
 
@@ -84,39 +84,52 @@ To use a commercial or free VST3 that you own, install its VST3 build into the
 standard folder, then rescan on the Plugins page. RustDAW does not need the
 FL installation for that.
 
-## Free sample substitute
+## Sample library
 
-The v2 beat uses free samples stored outside the repository in
-`C:\Users\user\RustDAW\samples`:
+The v2 beat uses the local library outside the repository in
+`C:\Users\user\RustDAW\samples`. The CRATE and MusicRadar provenance and
+licence notes remain in `C:\Users\user\RustDAW\samples\SOURCES.md`:
 
-- CRATE Trap Essentials Vol. 1: 808s, kicks, snares, clap, hats and percs.
-  Licence: free for commercial and non-commercial music, no redistribution.
-  `https://crate.hiphop/license/`
-- MusicRadar 300 Free Trap Samples: kicks, snares, claps, hats, percs, synth
-  loops and rave stabs. Free for music use; the samples may not be
-  redistributed as a sample pack.
+- CRATE Trap Essentials Vol. 1 supplied `808s/808-c.wav`,
+  `808s/808-c-slide.wav` and `hihats/hat-closed.wav`. Licence: free for music,
+  no redistribution. `https://crate.hiphop/license/`
+- MusicRadar 300 Free Trap Samples supplied
+  `percs/musicradar-Rimshot_01.wav`. Free for music use; no redistribution as
+  a sample pack.
   `https://cdn.mos.musicradar.com/audio/samples/musicradar-trap-samples.zip`
 - `tools/prepare_trap_samples.py` tunes the CRATE `808-c.wav` (C1, 32.703 Hz)
-  to E, C, G and D, makes the four pitch slides and transposes the darkest
-  MusicRadar rave stab to the chord roots. The derivatives are 48 kHz,
-  16-bit WAV.
+  to E, C and G. The v2 beat uses `808s/tuned-808-{e,c,g}.wav` (0.62 s,
+  48 kHz, 16-bit) and the CRATE `808-c-slide.wav` directly.
+- The expanded library also contains the kick, snare, clap and open hat used
+  here: `kicks/808 Kick.wav`, `snares/Smigen Snare 1.wav`,
+  `claps/Grv Snareclap 16.wav` and `hihats/808 OH.wav`. These newer one-shots
+  came with the local library; `SOURCES.md` does not record their provenance.
 
-The exact file list and licence notes live in
-`C:\Users\user\RustDAW\samples\SOURCES.md`. The samples are not committed and
-are not covered by the repository's MIT licence.
+`SOURCES.md` covers the CRATE and MusicRadar files, not the newer one-shots.
+The samples are not committed and are not covered by the repository's MIT
+licence. Do not redistribute them.
 
 ## The resulting beat
 
 `projects/osamason-beat-v2.json` is the 147 BPM, 8-bar E-minor arrangement:
 
-- 9 tracks: 808, Kick, Snare, Clap, Hats, Percs, Pluck, Pad, Stab.
-- Real 808 one-shots on every bar, with four E→C, C→G, G→D and D→E slides.
-- 122 hat clips: straight eighths, sixteenths and 12-hit rolls with clip-gain
-  velocity changes.
-- Real snare and clap on beats 2 and 4 of every bar.
-- A built-in FM pluck melody in E natural minor, a sustained pad, and a real
-  sampled stab layer on each bar.
+- 7 tracks: 808, Kick, Snare, Clap, Hats, Percs and Pluck. Each drum track
+  stores a `SampleKit`; project open and offline export build a DrumMachine
+  from its pad paths. The Pluck uses the built-in dark FM preset.
+- The 808 and kick share 15 hits: beat 1 and the last 16th of beat 2 on every
+  full bar, plus a third hit on beat 4 of bars 4, 6 and 8. Those third hits use
+  the CRATE C slide and choke the ringing 808. The roots are E (bars 3-4), C
+  (bars 5-6) and G (bars 7-8).
+- 144 hat notes: 16ths with four velocity levels, two soft intro bars, an open
+  hat on the last 16th of bars 3, 5 and 7, and a 12-hit 32nd-note triplet fill
+  on the last beat of bars 4 and 8.
+- The hardest snare and clap by measured RMS/peak are layered on beats 2 and 4
+  from bar 3. The rim accents the offbeats.
+- The FM pluck plays an E4-G4-B4-D5 figure in E minor. Bars 1-2 are melody and
+  hats only; bars 3-8 add the full beat.
 - Export: `C:\Users\user\RustDAW\exports\osamason-beat-v2.wav`.
 
-`crates/rustdaw-project/tests/osamason_v2_project.rs` checks the committed
-arrangement without decoding the external samples.
+`crates/rustdaw-project/tests/osamason_v2_project.rs` checks the 7 tracks,
+kit file names, note counts, intro/full split, 808/kick alignment and the bar 4
+and 8 fills without decoding the external samples. Its ignored test renders
+the first four bars from the local library.

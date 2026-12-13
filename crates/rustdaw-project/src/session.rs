@@ -1940,9 +1940,12 @@ pub fn project_instruments(
         if hosted_tracks.contains(&(index as u32)) {
             continue;
         }
-        if let Some(instrument) =
+        let instrument = if let Some(kit) = &track.sample_kit {
+            Some(kit.build(sample_rate)?)
+        } else {
             crate::builtin::builtin_instrument(&track.instrument, sample_rate)?
-        {
+        };
+        if let Some(instrument) = instrument {
             instruments.push((index as u32, instrument));
         }
     }

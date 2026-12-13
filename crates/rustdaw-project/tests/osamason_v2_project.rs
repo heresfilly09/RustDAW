@@ -1,250 +1,283 @@
-//! The committed 147 BPM E-minor sampled beat must keep its arrangement.
-//!
-//! This reads the JSON directly instead of `Project::load`: the project
-//! references samples outside the repository, and `Project::load` decodes
-//! every audio clip. The test stays portable and still checks the musical
-//! rules, the sample provenance and the timeline geometry.
-
-use std::fs;
+use std::collections::HashSet;
 use std::path::Path;
 
 use rustdaw_project::{render_project, ExportOptions, Project};
 use serde_json::Value;
 
 const BAR: i64 = 384;
-const BARS: i64 = 8;
-const SONG_TICKS: i64 = BARS * BAR;
+const FULL_START: i64 = 2 * BAR;
+const SONG: i64 = 8 * BAR;
+
+fn project_json() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projects/osamason-beat-v2.json");
+    let text = std::fs::read_to_string(path).expect("read the v2 project");
+    serde_json::from_str(&text).expect("v2 project json")
+}
+
+fn pattern<'a>(project: &'a Value, name: &str) -> &'a Value {
+    project["patterns"]
+        .as_array()
+        .expect("patterns")
+        .iter()
+        .find(|pattern| pattern["name"] == name)
+        .unwrap_or_else(|| panic!("pattern {name}"))
+}
+
+fn notes<'a>(project: &'a Value, name: &str) -> Vec<&'a Value> {
+    pattern(project, name)["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .collect()
+}
+
+fn track<'a>(project: &'a Value, name: &str) -> &'a Value {
+    project["tracks"]
+        .as_array()
+        .expect("tracks")
+        .iter()
+        .find(|track| track["name"] == name)
+        .unwrap_or_else(|| panic!("track {name}"))
+}
+
+fn start(note: &Value) -> i64 {
+    note["start"].as_i64().expect("note start")
+}
+
+fn key(note: &Value) -> u8 {
+    note["key"].as_u64().expect("note key") as u8
+}
+
+fn file_name(path: &str) -> &str {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("sample file name")
+}
+
+fn root_for_bar(bar: i64) -> u8 {
+    match bar {
+        2 | 3 => 28,
+        4 | 5 => 24,
+        6 | 7 => 31,
+        _ => panic!("bar {bar} has no 808 root"),
+    }
+}
+
+fn kit<'a>(project: &'a Value, track_name: &str) -> &'a Value {
+    let kit = &track(project, track_name)["sample_kit"];
+    assert!(kit.is_object(), "{track_name} has a sample kit");
+    kit
+}
+
+fn pad_files(project: &Value, track_name: &str) -> HashSet<String> {
+    kit(project, track_name)["pads"]
+        .as_array()
+        .expect("pads")
+        .iter()
+        .map(|pad| file_name(pad["path"].as_str().expect("pad path")).to_string())
+        .collect()
+}
 
 #[test]
-fn the_sampled_beat_has_the_expected_arrangement() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projects/osamason-beat-v2.json");
-    let text = fs::read_to_string(path).expect("committed sampled beat");
-    let project: Value = serde_json::from_str(&text).expect("valid project JSON");
-
-    assert_eq!(project["format"].as_str(), Some("rustdaw-project"));
-    assert_eq!(project["version"].as_u64(), Some(3));
-    assert_eq!(project["name"].as_str(), Some("Osamason Beat V2"));
-    assert_eq!(project["sample_rate"].as_u64(), Some(48_000));
-    assert_eq!(
-        project["tempo"][0]["bpm"].as_f64(),
-        Some(147.0),
-        "the beat must stay at 147 BPM"
-    );
+fn the_v2_project_uses_the_new_sample_kits_and_arrangement() {
+    let project = project_json();
+    assert_eq!(project["tempo"][0]["tick"].as_i64(), Some(0));
+    assert_eq!(project["tempo"][0]["bpm"].as_f64(), Some(147.0));
     assert_eq!(project["time_signatures"][0]["numerator"].as_u64(), Some(4));
     assert_eq!(
         project["time_signatures"][0]["denominator"].as_u64(),
         Some(4)
     );
-    assert_eq!(project["loop_points"]["enabled"].as_bool(), Some(true));
+    assert_eq!(project["sample_rate"].as_u64(), Some(48_000));
+    assert_eq!(project["tracks"].as_array().unwrap().len(), 7);
+    assert_eq!(project["patterns"].as_array().unwrap().len(), 7);
+    assert_eq!(project["clips"].as_array().unwrap().len(), 7);
+    assert!(project["audio_clips"].as_array().unwrap().is_empty());
     assert_eq!(project["loop_points"]["start"].as_i64(), Some(0));
-    assert_eq!(project["loop_points"]["end"].as_i64(), Some(SONG_TICKS));
+    assert_eq!(project["loop_points"]["end"].as_i64(), Some(SONG));
+    assert_eq!(project["loop_points"]["enabled"].as_bool(), Some(true));
+    assert_eq!(project["mixer"]["channels"].as_array().unwrap().len(), 7);
 
-    let names = project["tracks"]
-        .as_array()
-        .expect("tracks")
-        .iter()
-        .map(|track| track["name"].as_str().expect("track name"))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        names,
-        ["808", "Kick", "Snare", "Clap", "Hats", "Percs", "Pluck", "Pad", "Stab"]
-    );
-    let instruments = project["tracks"]
-        .as_array()
-        .expect("tracks")
-        .iter()
-        .map(|track| track["instrument"].as_str().expect("instrument"))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        instruments,
-        ["sine", "sine", "sine", "sine", "sine", "sine", "fm", "pad", "sine"]
-    );
-    assert_eq!(project["mixer"]["channels"].as_array().unwrap().len(), 9);
-    assert_eq!(
-        project["mixer"]["master"]["limiter_enabled"].as_bool(),
-        Some(true)
-    );
-    assert!(
-        project["mixer"]["master"]["limiter_ceiling_db"]
-            .as_f64()
-            .unwrap()
-            <= -0.1
-    );
-
-    let clips = project["clips"].as_array().expect("pattern clips");
-    assert_eq!(clips.len(), 2);
-    assert_eq!(clips[0]["track"].as_u64(), Some(6));
-    assert_eq!(clips[1]["track"].as_u64(), Some(7));
-    for clip in clips {
-        assert_eq!(clip["start"].as_i64(), Some(0));
-        assert_eq!(clip["length"].as_i64(), Some(SONG_TICKS));
+    let names = ["808", "Kick", "Snare", "Clap", "Hats", "Percs", "Pluck"];
+    for (index, name) in names.iter().enumerate() {
+        let track = track(&project, name);
+        assert_eq!(track["id"].as_u64(), Some(index as u64 + 1));
+        let instrument = if *name == "Pluck" { "fm" } else { "sampler" };
+        assert_eq!(track["instrument"].as_str(), Some(instrument));
+        assert_eq!(track["sample_kit"].is_object(), *name != "Pluck");
     }
 
-    let audio = project["audio_clips"].as_array().expect("audio clips");
-    assert_eq!(audio.len(), 220);
-    for clip in audio {
-        let start = clip["start"].as_i64().expect("clip start");
-        assert!(
-            (0..SONG_TICKS).contains(&start),
-            "audio clip starts outside the 8 bars: {start}"
-        );
-        let track = clip["track"].as_u64().expect("clip track");
-        assert!(track < 9, "audio clip uses an unknown track: {track}");
-        let path = clip["path"].as_str().expect("clip path");
-        assert!(
-            path.contains(r"samples\") || path.contains("samples/"),
-            "audio clip is not from the sample library: {path}"
-        );
-        assert!(
-            !path.contains("FL Studio") && !path.contains("Image-Line"),
-            "factory FL content must not be copied into the project: {path}"
-        );
-    }
-
-    let on_track = |track: u64| {
-        audio
-            .iter()
-            .filter(|clip| clip["track"].as_u64() == Some(track))
-            .collect::<Vec<_>>()
-    };
-    let bass = on_track(0);
-    assert_eq!(bass.len(), 20);
-    assert_eq!(
-        bass.iter()
-            .filter(|clip| clip["path"].as_str().unwrap().contains("slide-"))
-            .count(),
-        4,
-        "the beat needs one pitch slide into each chord change"
-    );
-    for slide in bass
-        .iter()
-        .filter(|clip| clip["path"].as_str().unwrap().contains("slide-"))
-    {
-        assert_eq!(
-            slide["start"].as_i64().unwrap() % BAR,
-            288,
-            "the slide must lead into the next bar"
-        );
-    }
-    for root in ["e", "c", "g", "d"] {
-        assert!(
-            bass.iter().any(|clip| clip["path"]
-                .as_str()
-                .unwrap()
-                .ends_with(&format!("tuned-808-{root}.wav"))),
-            "the 808 never plays the {root} root"
-        );
-    }
-    for name in [
-        "slide-e-c.wav",
-        "slide-c-g.wav",
-        "slide-g-d.wav",
-        "slide-d-e.wav",
+    let bass = pad_files(&project, "808");
+    assert_eq!(bass.len(), 4);
+    for file in [
+        "tuned-808-e.wav",
+        "tuned-808-c.wav",
+        "tuned-808-g.wav",
+        "808-c-slide.wav",
     ] {
-        assert!(
-            bass.iter()
-                .any(|clip| clip["path"].as_str().unwrap().ends_with(name)),
-            "the beat is missing {name}"
-        );
+        assert!(bass.contains(file), "808 kit needs {file}");
+    }
+    assert_eq!(
+        pad_files(&project, "Kick"),
+        HashSet::from(["808 Kick.wav".to_string()])
+    );
+    assert_eq!(
+        pad_files(&project, "Snare"),
+        HashSet::from(["Smigen Snare 1.wav".to_string()])
+    );
+    assert_eq!(
+        pad_files(&project, "Clap"),
+        HashSet::from(["Grv Snareclap 16.wav".to_string()])
+    );
+    assert_eq!(
+        pad_files(&project, "Hats"),
+        HashSet::from(["hat-closed.wav".to_string(), "808 OH.wav".to_string()])
+    );
+    assert_eq!(
+        pad_files(&project, "Percs"),
+        HashSet::from(["musicradar-Rimshot_01.wav".to_string()])
+    );
+    for name in ["808", "Kick", "Snare", "Clap", "Hats", "Percs"] {
+        for pad in kit(&project, name)["pads"].as_array().unwrap() {
+            let path = pad["path"].as_str().unwrap();
+            assert!(
+                path.replace('\\', "/").contains("/samples/"),
+                "{name} pad is outside samples: {path}"
+            );
+        }
     }
 
-    assert_eq!(on_track(1).len(), 18, "kick count");
-    let snare = on_track(2);
-    assert_eq!(snare.len(), 20);
-    assert_eq!(
-        snare
-            .iter()
-            .filter(|clip| matches!(clip["start"].as_i64().unwrap() % BAR, 96 | 288))
-            .count(),
-        16,
-        "the snare must hit beats 2 and 4 in every bar"
-    );
-    let clap = on_track(3);
-    assert_eq!(clap.len(), 16);
-    assert_eq!(
-        clap.iter()
-            .filter(|clip| matches!(clip["start"].as_i64().unwrap() % BAR, 99 | 291))
-            .count(),
-        16,
-        "the clap must layer beats 2 and 4 in every bar"
-    );
-    let hats = on_track(4);
-    assert_eq!(hats.len(), 122, "hat count, including the rolls");
-    for bar in [3_i64, 7] {
-        let roll = hats
-            .iter()
-            .filter(|clip| {
-                let tick = clip["start"].as_i64().unwrap();
-                let position = tick - bar * BAR;
-                (288..384).contains(&position) && (position - 288) % 8 == 0
-            })
-            .count();
-        assert!(
-            roll >= 12,
-            "bar {} has no 12-step hat roll: {roll}",
-            bar + 1
-        );
+    for clip in project["clips"].as_array().unwrap() {
+        assert_eq!(clip["start"].as_i64(), Some(0));
+        assert_eq!(clip["length"].as_i64(), Some(SONG));
+        assert_eq!(clip["offset"].as_i64(), Some(0));
+        assert!(clip["track"].as_u64().unwrap() < 7);
+        assert!(clip["pattern"].as_u64().unwrap() >= 1);
     }
-    let mut hat_gains = hats
+
+    let bass = notes(&project, "808");
+    assert_eq!(bass.len(), 15);
+    let mut bass_ticks = Vec::new();
+    for note in &bass {
+        let at = start(note);
+        assert!(at >= FULL_START);
+        let bar = at / BAR;
+        let in_bar = at % BAR;
+        match in_bar {
+            0 | 168 => {
+                assert_eq!(key(note), root_for_bar(bar));
+                bass_ticks.push(at);
+            }
+            288 => {
+                assert_eq!(key(note), 40, "transition slide");
+                assert!(matches!(bar, 3 | 5 | 7));
+                bass_ticks.push(at);
+            }
+            _ => panic!("unexpected 808 tick {at}"),
+        }
+    }
+    let kick = notes(&project, "Kick");
+    assert_eq!(kick.len(), 15);
+    let mut kick_ticks = Vec::new();
+    for note in &kick {
+        assert_eq!(key(note), 36);
+        assert!(start(note) >= FULL_START);
+        kick_ticks.push(start(note));
+    }
+    bass_ticks.sort_unstable();
+    kick_ticks.sort_unstable();
+    assert_eq!(bass_ticks, kick_ticks, "808 roots follow the kick");
+
+    for name in ["Snare", "Clap"] {
+        let hits = notes(&project, name);
+        assert_eq!(hits.len(), 12, "{name} hit count");
+        let mut ticks = Vec::new();
+        for note in hits {
+            let at = start(note);
+            assert!(at >= FULL_START);
+            assert!(
+                matches!(at % BAR, 96 | 288),
+                "{name} is off beats 2 and 4: {at}"
+            );
+            ticks.push(at);
+        }
+        let mut expected = Vec::new();
+        for bar in 2..8 {
+            expected.push(bar * BAR + 96);
+            expected.push(bar * BAR + 288);
+        }
+        assert_eq!(ticks, expected, "{name} placement");
+    }
+
+    let hats = notes(&project, "Hats");
+    assert_eq!(hats.len(), 144);
+    assert_eq!(
+        hats.iter().filter(|note| start(note) < FULL_START).count(),
+        32,
+        "two intro bars of 16th hats"
+    );
+    let open = hats
         .iter()
-        .map(|clip| clip["gain"].as_f64().unwrap().to_bits())
+        .filter(|note| key(note) == 46)
+        .map(|note| start(note))
         .collect::<Vec<_>>();
-    hat_gains.sort_unstable();
-    hat_gains.dedup();
-    assert!(
-        hat_gains.len() >= 8,
-        "the hats have too little velocity variation: {} levels",
-        hat_gains.len()
-    );
-    assert_eq!(on_track(5).len(), 16, "perc count");
-    assert_eq!(on_track(6).len(), 0);
-    assert_eq!(on_track(7).len(), 0);
-    assert_eq!(on_track(8).len(), 8, "one sampled stab per bar");
-
-    let pattern = |name: &str| {
-        project["patterns"]
-            .as_array()
-            .unwrap()
+    assert_eq!(open, vec![2 * BAR + 360, 4 * BAR + 360, 6 * BAR + 360]);
+    for bar in [3_i64, 7] {
+        let fill = hats
             .iter()
-            .find(|pattern| pattern["name"].as_str() == Some(name))
-            .unwrap_or_else(|| panic!("missing pattern {name}"))
-    };
-    let pluck = pattern("Pluck");
-    assert_eq!(pluck["length"].as_i64(), Some(SONG_TICKS));
-    let notes = pluck["notes"].as_array().expect("pluck notes");
-    assert_eq!(notes.len(), 64);
-    let e_minor = [0_u64, 2, 4, 6, 7, 9, 11];
-    for note in notes {
-        let key = note["key"].as_u64().expect("note key");
-        assert!(
-            e_minor.contains(&(key % 12)),
-            "the melody left E natural minor at key {key}"
-        );
+            .filter(|note| {
+                let at = start(note);
+                at >= bar * BAR + 288 && at < (bar + 1) * BAR
+            })
+            .map(|note| start(note))
+            .collect::<Vec<_>>();
+        assert_eq!(fill.len(), 12, "bar {} triplet fill", bar + 1);
+        for (index, at) in fill.into_iter().enumerate() {
+            assert_eq!(at, bar * BAR + 288 + index as i64 * 8);
+        }
     }
-    assert!(notes
+    let hat_velocities = hats
         .iter()
-        .any(|note| note["key"].as_u64().unwrap() % 12 == 4));
-    assert!(notes
-        .iter()
-        .any(|note| note["key"].as_u64().unwrap() % 12 == 0));
+        .filter(|note| start(note) < FULL_START)
+        .map(|note| note["velocity"].as_u64().unwrap())
+        .collect::<HashSet<_>>();
+    assert!(hat_velocities.len() > 1, "intro velocities vary");
 
-    let pad = pattern("Pad");
-    assert_eq!(pad["length"].as_i64(), Some(SONG_TICKS));
-    let pad_notes = pad["notes"].as_array().expect("pad notes");
-    assert_eq!(pad_notes.len(), 16);
-    for note in pad_notes {
-        let key = note["key"].as_u64().expect("pad key");
-        assert!(e_minor.contains(&(key % 12)));
+    for note in notes(&project, "Percs") {
+        assert_eq!(key(note), 37);
+        assert!(start(note) >= FULL_START);
+        assert!(matches!(start(note) % BAR, 48 | 240));
     }
+
+    let melody = notes(&project, "Pluck");
+    assert_eq!(melody.len(), 64);
+    let allowed = HashSet::from([64_u8, 67, 71, 74]);
+    for note in &melody {
+        assert!(allowed.contains(&key(note)));
+    }
+    let intro_keys = melody
+        .iter()
+        .filter(|note| start(note) < FULL_START)
+        .map(|note| key(note))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        intro_keys,
+        vec![64, 67, 71, 74, 71, 67, 64, 67, 64, 67, 71, 74, 71, 67, 64, 67]
+    );
+    assert!(melody
+        .iter()
+        .filter(|note| start(note) < FULL_START)
+        .all(|note| note["velocity"].as_u64().unwrap() < 80));
 }
 
 #[test]
-#[ignore = "needs the local samples folder outside the repository"]
-fn the_saved_project_loads_and_renders_with_local_samples() {
+#[ignore = "renders local samples from C:\\Users\\user\\RustDAW\\samples"]
+fn the_saved_project_renders_from_the_local_samples() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../projects/osamason-beat-v2.json");
-    let project = Project::load(path).expect("saved project with local samples");
-    assert_eq!(project.audio_clips().len(), 220);
-    assert_eq!(project.tracks().len(), 9);
+    let project = Project::load(path).expect("load the v2 project");
+    assert_eq!(project.tracks().len(), 7);
+    assert!(project.audio_clips().is_empty());
     let audio = render_project(
         &project,
         ExportOptions {
@@ -252,12 +285,12 @@ fn the_saved_project_loads_and_renders_with_local_samples() {
             channels: 2,
             block_frames: 512,
             start_tick: 0,
-            end_tick: BAR,
+            end_tick: 4 * BAR,
             tail_ms: 0,
             normalize: false,
         },
         Vec::new(),
     )
-    .expect("one-bar render from the saved project");
-    assert!(audio.peak() > 0.01, "the saved project rendered silence");
+    .expect("render the local sample kits");
+    assert!(audio.peak() > 0.2);
 }

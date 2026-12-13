@@ -26,6 +26,7 @@ pub mod metronome;
 pub mod midi;
 pub mod midi_input;
 pub mod project;
+pub mod sample_kit;
 pub mod session;
 pub mod transport;
 pub mod windows;
@@ -49,6 +50,7 @@ pub use project::{
     MixerData, PluginReferenceData, Project, ProjectAudioClip, ProjectDocument, ProjectTrack,
 };
 pub use rustdaw_sequencer::{Tick, PPQ};
+pub use sample_kit::{SampleKit, SamplePad};
 pub use session::{LiveMidiTake, RecordedMidiEvent};
 pub use session::{
     PlaybackMode, PlaybackSession, SessionHandle, TimelineAudioClip, TimelineClipSpec,

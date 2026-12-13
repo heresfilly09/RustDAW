@@ -29,6 +29,7 @@ use rustdaw_sequencer::Tick;
 use crate::audio_clip::AudioClip;
 use crate::loop_points::LoopPoints;
 use crate::metronome::Metronome;
+use crate::sample_kit::SampleKit;
 use crate::transport::Transport;
 use crate::ProjectError;
 
@@ -61,6 +62,10 @@ pub struct ProjectTrack {
     pub armed: bool,
     /// Instrument name used by playback.
     pub instrument: String,
+    /// Optional sample-backed drum machine. When present, it wins over the
+    /// built-in instrument name.
+    #[serde(default)]
+    pub sample_kit: Option<SampleKit>,
 }
 
 impl ProjectTrack {
@@ -75,6 +80,7 @@ impl ProjectTrack {
             solo: false,
             armed: false,
             instrument: "sine".to_string(),
+            sample_kit: None,
         }
     }
 
@@ -93,6 +99,9 @@ impl ProjectTrack {
         }
         if self.instrument.trim().is_empty() {
             return Err(invalid(format!("track {} instrument is empty", self.id)));
+        }
+        if let Some(kit) = &self.sample_kit {
+            kit.validate()?;
         }
         Ok(())
     }
