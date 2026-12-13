@@ -333,6 +333,12 @@ pub struct EditorState {
     folder_input: String,
     /// Where Ctrl+S writes the project.
     pub save_path: String,
+    /// Path typed in the open project dialog.
+    open_path: String,
+    /// True while the open project dialog is open.
+    open_dialog: bool,
+    /// Last open failure, shown inside the dialog.
+    open_error: String,
     /// Path typed in the FLP import dialog.
     flp_path: String,
     /// True while the FLP import dialog is open.
@@ -539,6 +545,9 @@ impl EditorState {
             preview_output: None,
             folder_input,
             save_path: "rustdaw-project.json".to_string(),
+            open_path: "projects/osamason-beat.json".to_string(),
+            open_dialog: false,
+            open_error: String::new(),
             flp_path: String::new(),
             flp_dialog: false,
             export_path: "rustdaw-export.wav".to_string(),
@@ -1131,6 +1140,46 @@ impl EditorState {
 
     /// Native file dialogs. They use typed paths, so no extra GUI dependency.
     fn file_dialogs(&mut self, ctx: &egui::Context) {
+        if self.open_dialog {
+            let mut open = true;
+            egui::Window::new("Open Project")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.label("RustDAW project (.json)");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.open_path)
+                            .desired_width(460.0)
+                            .hint_text("projects/osamason-beat.json"),
+                    );
+                    ui.label(
+                        "The project loads into the panels and the active window. Space plays it.",
+                    );
+                    if !self.open_error.is_empty() {
+                        ui.label(egui::RichText::new(&self.open_error).color(fl::ORANGE));
+                    }
+                    let folder = std::env::current_dir()
+                        .map_or_else(|_| "unknown".to_string(), |path| path.display().to_string());
+                    ui.label(
+                        egui::RichText::new(format!("Working folder: {folder}"))
+                            .size(9.0)
+                            .color(fl::MUTED),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Open").clicked() {
+                            let path = self.open_path.clone();
+                            self.open_project_path(&path);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.open_dialog = false;
+                        }
+                    });
+                });
+            if !open {
+                self.open_dialog = false;
+            }
+        }
         if self.flp_dialog {
             let mut open = true;
             egui::Window::new("Import FLP")
@@ -1253,6 +1302,84 @@ impl EditorState {
                 self.stems_dialog = false;
             }
         }
+    }
+
+    /// Load a saved project, show it in the panels, and rebuild the active
+    /// window session so Play hears the file. The path is read from the
+    /// working directory of the editor.
+    fn open_project_path(&mut self, path: &str) {
+        let path = path.trim();
+        if path.is_empty() {
+            self.open_failed("Type the path of a project file");
+            return;
+        }
+        let project = match rustdaw_project::Project::load(path) {
+            Ok(project) => project,
+            Err(error) => {
+                self.open_failed(&format!("{path}: {error}"));
+                return;
+            }
+        };
+        let Some(window_id) = self.project_windows.active_id() else {
+            self.open_failed("No project window is open");
+            return;
+        };
+        // Build the new session before the editor shows the file. A project
+        // that cannot load leaves the old project and transport in place.
+        if let Err(error) = self
+            .project_windows
+            .replace_project(window_id, project.clone())
+        {
+            self.open_failed(&format!("{path}: {error}"));
+            return;
+        }
+        self.audio = None;
+        let before = self.snapshot();
+        self.project = project;
+        self.bank = self.project.bank().clone();
+        self.selected_track = 0;
+        self.pattern_id = None;
+        self.editor = NoteEditor::new();
+        if let Some(id) = self
+            .project
+            .bank()
+            .patterns()
+            .first()
+            .map(|pattern| pattern.id)
+        {
+            self.load_pattern_into_editor(id);
+        }
+        self.history.commit("Open project", before);
+        if let Some(id) = self.pattern_id {
+            if let Err(error) = self.rack.select_pattern(self.project.bank(), id) {
+                self.open_dialog = false;
+                self.tab = EditorTab::Playlist;
+                self.status =
+                    format!("Opened {path}, but the channel rack was not loaded: {error}");
+                return;
+            }
+        }
+        let bpm = self
+            .project
+            .tempo()
+            .points()
+            .first()
+            .map_or(120.0, |point| point.bpm);
+        self.open_error.clear();
+        self.open_dialog = false;
+        self.tab = EditorTab::Playlist;
+        self.status = format!(
+            "Opened {path}: {bpm:.0} BPM, {} track(s), {} pattern(s), {} clip(s)",
+            self.project.tracks().len(),
+            self.project.bank().patterns().len(),
+            self.project.arrangement().clips().len()
+        );
+    }
+
+    /// Report an open failure in the dialog and the status bar.
+    fn open_failed(&mut self, message: &str) {
+        self.open_error = message.to_string();
+        self.status = format!("Open failed: {message}");
     }
 
     /// Save the editor project to `save_path`.
@@ -2001,6 +2128,11 @@ impl EditorState {
         });
         ui.horizontal(|ui| {
             ui.menu_button("File", |ui| {
+                if ui.button("Open Project...").clicked() {
+                    self.open_error.clear();
+                    self.open_dialog = true;
+                    ui.close_menu();
+                }
                 if ui.button("Import FLP...").clicked() {
                     self.flp_dialog = true;
                     ui.close_menu();
@@ -4985,6 +5117,95 @@ mod tests {
         assert!(!visible.is_empty());
         state.select_note(0);
         assert_eq!(state.selected_count(), 1);
+    }
+
+    #[test]
+    fn opening_the_beat_project_loads_it_into_the_editor_and_its_session() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../projects/osamason-beat.json"
+        );
+        let loaded = rustdaw_project::Project::load(path).unwrap();
+        let end = loaded
+            .arrangement()
+            .clips()
+            .iter()
+            .map(|clip| clip.end())
+            .max()
+            .unwrap();
+        let expected = loaded
+            .arrangement()
+            .events(loaded.bank(), 0, end)
+            .unwrap()
+            .len();
+
+        let mut state = EditorState::demo();
+        state.open_project_path(path);
+        assert_eq!(state.project.name(), "Osamason Beat");
+        assert!(state.status.starts_with("Opened"), "{}", state.status);
+        assert_eq!(state.project.tracks().len(), 4);
+        assert_eq!(
+            state
+                .project
+                .tempo()
+                .points()
+                .first()
+                .map(|point| point.bpm),
+            Some(147.0)
+        );
+        assert!(
+            state.pattern_id.is_some(),
+            "a pattern reaches the piano roll"
+        );
+
+        let id = state.project_windows.active_id().expect("an active window");
+        let window = state.project_windows.window(id).unwrap();
+        assert_eq!(window.project().name(), "Osamason Beat");
+        assert_eq!(
+            window.session().scheduled_note_keys().count(),
+            expected,
+            "the session must schedule the beat notes, not the demo notes"
+        );
+        state.play_active();
+        assert!(
+            state
+                .project_windows
+                .window(id)
+                .unwrap()
+                .handle()
+                .is_playing(),
+            "Play must start the opened window: {}",
+            state.status
+        );
+        for _ in 0..8 {
+            state.advance_window_transports();
+        }
+        let (peak, _) = state
+            .project_windows
+            .window(id)
+            .unwrap()
+            .session()
+            .master_meter();
+        assert!(peak > 1e-4, "the opened beat rendered silence: {peak}");
+        assert!(state.active_position() > 0, "the playhead did not move");
+    }
+
+    #[test]
+    fn opening_a_missing_project_keeps_the_current_project() {
+        let mut state = EditorState::demo();
+        let before = state.project.name().to_string();
+        state.open_project_path("projects/does-not-exist.json");
+        assert_eq!(state.project.name(), before);
+        assert!(
+            state.open_error.contains("does-not-exist.json"),
+            "{}",
+            state.open_error
+        );
+        assert!(
+            state.status.contains("does-not-exist.json"),
+            "{}",
+            state.status
+        );
     }
 
     #[test]
