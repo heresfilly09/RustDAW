@@ -255,13 +255,138 @@ mod tests {
                 return;
             }
         };
+        let device =
+            CpalDevice::default_output_name().unwrap_or_else(|error| format!("<unknown: {error}>"));
+        let config = audio.config();
         audio.play();
         std::thread::sleep(Duration::from_millis(350));
         let peak = audio.device_peak();
         audio.stop();
+        eprintln!(
+            "real device: {device}, {} Hz, {} ch, block {} frames, device peak {peak:.4}",
+            config.sample_rate, config.channels, config.block_frames
+        );
         assert!(
             peak > 1e-4,
             "the live editor session reached the device silent: {peak}"
         );
+    }
+
+    /// Full-chain verification on the real default output (issue #6).
+    ///
+    /// Plays pattern notes, a hosted VST3 insert, an aux send, a volume
+    /// automation clip and a timeline audio clip at the same time, and reads
+    /// the samples the CPAL callback wrote to the device buffer.
+    #[test]
+    #[ignore = "opens the real output device and plays for one second"]
+    fn the_full_chain_reaches_the_real_output_device() {
+        let mut project = project();
+        project
+            .bank_mut()
+            .get_mut(1)
+            .unwrap()
+            .notes
+            .add(Note::new(64, 24, 48).unwrap())
+            .unwrap();
+        // A quiet but non-silent timeline clip on track 1.
+        let path = std::env::temp_dir().join(format!(
+            "rustdaw-real-chain-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let rendered = rustdaw_project::RenderedAudio {
+            sample_rate: 48_000,
+            channels: 1,
+            frames: 24_000,
+            samples: vec![0.05; 24_000],
+        };
+        rustdaw_project::write_wav(&path, &rendered, rustdaw_project::WavDepth::Float32).unwrap();
+        project.add_audio_clip(0, 0, &path).unwrap();
+        // A volume curve on track 1 and a send to aux 1.
+        let mut automation = AutomationClip::new(
+            1,
+            rustdaw_playlist::automation::AutomationTarget::new(0, "Volume").unwrap(),
+            0,
+            BAR_TICKS,
+            0,
+            rustdaw_playlist::automation::AutomationMode::Envelope,
+        )
+        .unwrap();
+        automation
+            .add_point(rustdaw_playlist::automation::AutomationPoint::new(0, 1.0).unwrap())
+            .unwrap();
+        automation
+            .add_point(
+                rustdaw_playlist::automation::AutomationPoint::new(BAR_TICKS - 1, 0.8).unwrap(),
+            )
+            .unwrap();
+        project.add_automation(automation).unwrap();
+        project.mixer_mut().channels[0].sends[0] = 0.5;
+        // A hosted VST3 insert when Surge XT is installed.
+        let surge = std::path::PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        let mut expected_plugins = 0;
+        if surge.is_dir() {
+            let id = project
+                .plugins()
+                .iter()
+                .map(|plugin| plugin.id)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            project
+                .add_plugin(PluginReferenceData {
+                    id,
+                    name: "Surge XT Effects".to_string(),
+                    kind: "vst3".to_string(),
+                    path: surge.display().to_string(),
+                    track: Some(1),
+                    insert: Some(0),
+                    state: Vec::new(),
+                })
+                .unwrap();
+            expected_plugins = 1;
+        }
+        let audio = match LiveAudio::open(&project) {
+            Ok(audio) => audio,
+            Err(error) => {
+                eprintln!("skipping the real device test: {error}");
+                return;
+            }
+        };
+        let device =
+            CpalDevice::default_output_name().unwrap_or_else(|error| format!("<unknown: {error}>"));
+        let config = audio.config();
+        let loaded = audio
+            .read(PlaybackSession::loaded_plugin_count)
+            .unwrap_or(0);
+        assert_eq!(loaded, expected_plugins, "one plugin instance per insert");
+        audio.play();
+        let mut device_peak = 0.0_f32;
+        let mut master_peak = 0.0_f32;
+        let mut aux_peak = 0.0_f32;
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(100));
+            device_peak = device_peak.max(audio.device_peak());
+            master_peak = master_peak.max(audio.master_meter().0);
+            aux_peak = aux_peak.max(
+                audio
+                    .read(|session| session.aux_return_meter(0).unwrap_or((0.0, 0.0)).0)
+                    .unwrap_or(0.0),
+            );
+        }
+        audio.stop();
+        std::fs::remove_file(&path).ok();
+        eprintln!(
+            "full chain on {device}: {} Hz, {} ch, block {} frames, device peak {device_peak:.4}, master peak {master_peak:.4}, aux peak {aux_peak:.4}, plugins {loaded}",
+            config.sample_rate, config.channels, config.block_frames
+        );
+        assert!(device_peak > 1e-3, "the device buffer stayed silent");
+        assert!(master_peak > 1e-3, "the master bus stayed silent");
+        assert!(aux_peak > 1e-5, "the aux send stayed silent");
     }
 }

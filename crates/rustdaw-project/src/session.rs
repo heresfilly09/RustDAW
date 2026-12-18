@@ -2397,6 +2397,76 @@ mod tests {
     }
 
     #[test]
+    fn a_track_plugin_insert_processes_pattern_notes_with_one_instance() {
+        let surge = std::path::PathBuf::from(
+            r"C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT Effects.vst3",
+        );
+        if !surge.is_dir() {
+            eprintln!("Surge XT Effects is not installed; skipping");
+            return;
+        }
+        let mut project = Project::new("Strip routing", 120.0).unwrap();
+        let id = project.bank_mut().create("tone", 1).unwrap();
+        project
+            .bank_mut()
+            .get_mut(id)
+            .unwrap()
+            .notes
+            .add(Note::new(60, 0, 96).unwrap())
+            .unwrap();
+        project
+            .arrangement_mut()
+            .add_clip(Clip::new(id, 0, 0, 192, 0).unwrap())
+            .unwrap();
+        project
+            .add_plugin(crate::PluginReferenceData {
+                id: 1,
+                name: "Surge XT Effects".to_string(),
+                kind: "vst3".to_string(),
+                path: surge.display().to_string(),
+                track: Some(1),
+                insert: Some(0),
+                state: Vec::new(),
+            })
+            .unwrap();
+        let config = DeviceConfig::new(RATE, 2, FRAMES).unwrap();
+        let mut session = crate::build_project_session(&project, config).unwrap();
+        assert_eq!(
+            session.loaded_plugin_count(),
+            1,
+            "one plugin instance serves both pattern notes and clips"
+        );
+        session.handle().play();
+        let mut block = AudioBlock::new(2, FRAMES).unwrap();
+        let mut heard = 0.0_f32;
+        for _ in 0..20 {
+            session.render(&mut block).unwrap();
+            heard = heard.max(block_meter(&block).0);
+        }
+        assert!(
+            heard > 1e-4,
+            "the inserted VST3 silenced pattern notes: {heard}"
+        );
+        session
+            .set_track_strip(
+                0,
+                TrackStripSettings {
+                    gain_db: -96.0,
+                    ..TrackStripSettings::default()
+                },
+            )
+            .unwrap();
+        session.set_send_level(0, 0, 0.5).unwrap();
+        let mut aux = 0.0_f32;
+        for _ in 0..20 {
+            session.render(&mut block).unwrap();
+            aux = aux.max(session.aux_return_meter(0).unwrap().0);
+        }
+        assert!(aux > 0.0, "the pattern send bypassed the track strip");
+        assert_eq!(session.loaded_plugin_count(), 1);
+    }
+
+    #[test]
     fn a_send_feeds_an_aux_return_bus() {
         let path = constant_wav(0.5);
         let mut session = make_stereo_session();

@@ -109,6 +109,17 @@ impl CpalDevice {
         Ok(names)
     }
 
+    /// Name of the default output device, for logs and the audio settings.
+    pub fn default_output_name() -> Result<String, EngineError> {
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| EngineError::Device("no default output device".to_string()))?;
+        device
+            .name()
+            .map_err(|error| EngineError::Device(error.to_string()))
+    }
+
     /// Configuration of the default output device. The block size defaults to 512.
     pub fn default_config() -> Result<DeviceConfig, EngineError> {
         let host = cpal::default_host();
