@@ -13,7 +13,6 @@ members = [
     "crates/rustdaw-ui",
     "crates/rustdaw-project",
     "crates/rustdaw-app",
-    "crates/rustdaw-vst3-fixture",
 ]
 
 [workspace.package]
