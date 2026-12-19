@@ -955,7 +955,7 @@ fn rack_knob(
     default: f32,
     label: &str,
 ) -> Response {
-    let mut response = ui.interact(rect, ui.id().with(label), Sense::click_and_drag());
+    let mut response = ui.interact(rect, egui::Id::new(("rack-knob", rect.min.x as i32, rect.min.y as i32, label)), Sense::click_and_drag());
     if response.dragged() {
         let delta = ui.input(|input| input.pointer.delta().y);
         *value = (*value - delta * (max - min) / 110.0).clamp(min, max);
