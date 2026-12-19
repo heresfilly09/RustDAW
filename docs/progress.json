@@ -636,12 +636,12 @@
         {
           "name": "FL workflows",
           "status": "done",
-          "progress": "pattern and step workflows with pattern clone/delete, piano roll copy/cut/paste and Ctrl+D duplicate, mixer auto-routing and reassign, plugin scanning and vendor editors, automation clips from knob context menus including tempo automation, audio clip recording from the input device, WAV/24-bit WAV/MP3 with selectable bitrate/FLAC export, project save/load, FLP import, undo/redo, time-signature changes and track freeze"
+          "progress": "pattern and step workflows with pattern clone/delete, piano roll copy/cut/paste and Ctrl+D duplicate, mixer auto-routing and reassign, plugin scanning and vendor editors, automation clips from knob context menus including tempo automation, audio clip recording from the input device, WAV/24-bit WAV/MP3 with selectable bitrate/FLAC export, project save/load, FLP import, undo/redo, time-signature changes and track freeze (renders the track strip and inserts to a temporary 24-bit WAV without the master bus, replaces the track clips with the frozen clip and flattens its strip, sends and inserts; Ctrl+Z restores the unfrozen track)"
         },
         {
           "name": "Stock plugin editors",
           "status": "done",
-          "progress": "visual editors for all stock clones: Parametric EQ 2 with seven draggable colored bands and live response curve, Fruity Limiter with gain-reduction envelope, Gross Beat time-map preview, Soundgoodizer modes and meters, Maximus three-band compressor, 3xOsc, Sytrus operator matrix, FLEX preset and macros, DirectWave layers, FPC pad grid, Slicex waveform and transient slicing, Patcher node graph routing, and Dashboard MIDI mapping table; opened by double-clicking a stock insert, the PICKER, or the rack channel menu"
+          "progress": "visual editors for the stock clones: Parametric EQ 2 with seven draggable colored bands and live response curve, Fruity Limiter with gain-reduction envelope, Gross Beat time-map preview, Soundgoodizer modes and meters, Maximus three-band compressor, 3xOsc, Sytrus operator matrix, FLEX preset and macros, DirectWave layers and gain, FPC pad grid, Slicex waveform, transient slicing and time stretch; effect edits (EQ 2, Limiter, Gross Beat, Soundgoodizer, Maximus) are pushed into the live insert slot on every frame the editor is open. Stock inserts open by double-click or PICKER, generators from the rack channel menu; Patcher and Dashboard open from the TOOLS menu as routing and MIDI mapping editors. Stock parameters are not yet stored in project files"
         },
         {
           "name": "Polish and multi-monitor",

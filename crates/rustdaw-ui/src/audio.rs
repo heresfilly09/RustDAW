@@ -188,6 +188,20 @@ impl LiveAudio {
         self.update(|session| session.add_project_plugin(track, reference).map(|_| ()))
     }
 
+    /// Edit a typed stock effect in a live insert slot.
+    pub fn with_insert_effect_mut<T: rustdaw_engine::Processor + 'static>(
+        &self,
+        track: u32,
+        slot: usize,
+        update: impl FnOnce(&mut T),
+    ) -> bool {
+        self.session
+            .lock()
+            .ok()
+            .and_then(|mut session| session.with_insert_effect_mut(track, slot, update))
+            .is_some()
+    }
+
     /// Remove one insert from a live strip chain.
     pub fn remove_insert(&self, track: u32, slot: usize) -> bool {
         self.session

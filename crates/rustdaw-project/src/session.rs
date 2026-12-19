@@ -1051,6 +1051,23 @@ impl PlaybackSession {
         self.aux_meters.get(bus).copied()
     }
 
+    /// Run `f` on a typed stock effect in a live insert slot.
+    pub fn with_insert_effect_mut<T: Processor + 'static, R>(
+        &mut self,
+        track: u32,
+        slot: usize,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        let effect = self
+            .channel_strips
+            .get_mut(track as usize)?
+            .as_mut()?
+            .inserts_mut()
+            .slot_mut(slot)?
+            .effect_mut();
+        effect.external_mut::<T>().map(f)
+    }
+
     /// Current fader gain of one track strip, in dB.
     pub fn track_gain_db(&self, track: u32) -> Option<f32> {
         self.channel_strips
@@ -2031,48 +2048,30 @@ fn load_session_effect(
         "clap" => ClapProcessor::load(path, sample_rate, frames, channels)
             .ok()
             .map(InsertEffect::external),
-        "stock" => stock_effect(&plugin.path, sample_rate).map(InsertEffect::external),
+        "stock" => stock_effect(&plugin.path, sample_rate),
         _ => None,
     }
 }
 
-/// Object-safe wrapper so a boxed stock processor can sit in an insert slot.
-struct StockProcessor(Box<dyn Processor>);
-
-impl Processor for StockProcessor {
-    fn process(
-        &mut self,
-        context: &BlockContext,
-        inputs: Inputs<'_>,
-        output: &mut AudioBlock,
-    ) -> Result<(), rustdaw_engine::EngineError> {
-        self.0.process(context, inputs, output)
-    }
-
-    fn latency(&self) -> u32 {
-        self.0.latency()
-    }
-
-    fn name(&self) -> &str {
-        self.0.name()
-    }
-}
-
 /// Build one stock effect clone by its key. Unknown keys return `None`.
-fn stock_effect(name: &str, sample_rate: u32) -> Option<StockProcessor> {
-    let processor: Box<dyn Processor> = match name.to_ascii_lowercase().as_str() {
-        "gross_beat" | "gross beat" => Box::new(rustdaw_stock::GrossBeat::new(sample_rate).ok()?),
-        "soundgoodizer" => Box::new(rustdaw_stock::Soundgoodizer::new(sample_rate).ok()?),
-        "maximus" => Box::new(rustdaw_stock::Maximus::new(sample_rate).ok()?),
+/// Each clone keeps its concrete type so the UI can edit it in place.
+fn stock_effect(name: &str, sample_rate: u32) -> Option<InsertEffect> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "gross_beat" | "gross beat" => {
+            InsertEffect::external(rustdaw_stock::GrossBeat::new(sample_rate).ok()?)
+        }
+        "soundgoodizer" => {
+            InsertEffect::external(rustdaw_stock::Soundgoodizer::new(sample_rate).ok()?)
+        }
+        "maximus" => InsertEffect::external(rustdaw_stock::Maximus::new(sample_rate).ok()?),
         "parametric_eq2" | "parametric eq 2" => {
-            Box::new(rustdaw_stock::ParametricEq2::new(sample_rate).ok()?)
+            InsertEffect::external(rustdaw_stock::ParametricEq2::new(sample_rate).ok()?)
         }
         "fruity_limiter" | "fruity limiter" => {
-            Box::new(rustdaw_stock::FruityLimiter::new(sample_rate).ok()?)
+            InsertEffect::external(rustdaw_stock::FruityLimiter::new(sample_rate).ok()?)
         }
         _ => return None,
-    };
-    Some(StockProcessor(processor))
+    })
 }
 
 fn live_note_on(event: &LiveMidiEvent, id: u64, track: u32) -> NoteEvent {
@@ -3218,5 +3217,32 @@ mod tests {
             .iter()
             .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         assert!(tail < 0.01, "the live note did not stop: {tail}");
+    }
+
+    #[test]
+    fn typed_stock_effect_edit_reaches_the_live_insert() {
+        let mut session = make_stereo_session();
+        session
+            .add_project_plugin(
+                0,
+                &PluginReferenceData {
+                    id: 1,
+                    name: "Parametric EQ 2".to_string(),
+                    kind: "stock".to_string(),
+                    path: "parametric_eq2".to_string(),
+                    track: Some(0),
+                    insert: Some(0),
+                    state: Vec::new(),
+                },
+            )
+            .unwrap();
+        let gain = session.with_insert_effect_mut::<rustdaw_stock::ParametricEq2, _>(0, 0, |eq| {
+            eq.set_gain(0, 9.0).unwrap();
+            eq.band(0).unwrap().gain_db
+        });
+        assert_eq!(gain, Some(9.0));
+        assert!(session
+            .with_insert_effect_mut::<rustdaw_stock::Maximus, _>(0, 0, |_| ())
+            .is_none());
     }
 }

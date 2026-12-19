@@ -813,6 +813,8 @@ struct StockEditor {
     directwave: rustdaw_stock::DirectWave,
     fpc: rustdaw_stock::Fpc,
     slicex: rustdaw_stock::Slicex,
+    slice_stretch: f32,
+    dw_gain: f32,
     selected_pad: usize,
     patcher: rustdaw_stock::Patcher,
     patcher_selected: Option<u32>,
@@ -875,6 +877,8 @@ impl StockEditor {
             directwave: rustdaw_stock::DirectWave::new(RATE).ok()?,
             fpc: rustdaw_stock::Fpc::new(RATE).ok()?,
             slicex: rustdaw_stock::Slicex::new(RATE).ok()?,
+            slice_stretch: 1.0,
+            dw_gain: 1.0,
             selected_pad: 0,
             patcher,
             patcher_selected: None,
@@ -1683,8 +1687,24 @@ impl EditorState {
     /// Open a plugin's own editor. If the plugin has no IPlugView, open the
     /// generic sliders for a loaded insert instead.
     fn open_plugin_editor(&mut self, name: &str, track: u32, slot: Option<u8>) {
-        if let Some(key) = stock_key_from_name(name) {
-            self.open_stock_editor(key, name, track, slot.unwrap_or(255));
+        // A project plugin records its kind, so a VST3 or CLAP module with a
+        // stock-looking name still opens its vendor editor.
+        let project_plugin = slot.and_then(|slot| {
+            self.project
+                .plugins()
+                .iter()
+                .find(|plugin| plugin.track == Some(track) && plugin.insert == Some(slot))
+                .cloned()
+        });
+        let stock = match project_plugin.as_ref() {
+            Some(plugin) if plugin.kind == "stock" => {
+                Some((plugin.path.clone(), plugin.name.clone()))
+            }
+            Some(_) => None,
+            None => stock_key_from_name(name).map(|key| (key.to_string(), name.to_string())),
+        };
+        if let Some((key, title)) = stock {
+            self.open_stock_editor(&key, &title, track, slot.unwrap_or(255));
             return;
         }
         let Some(slot) = slot else {
@@ -1879,7 +1899,7 @@ impl EditorState {
 
     /// Visual editors for the fourteen rustdaw-stock clones.
     fn stock_editor_dialog(&mut self, ctx: &egui::Context) {
-        let Some(editor) = self.stock_editor.as_mut() else {
+        let Some(mut editor) = self.stock_editor.take() else {
             return;
         };
         let mut open = true;
@@ -2670,11 +2690,10 @@ impl EditorState {
                                 }
                             }
                         });
-                        let mut gain = 1.0_f32;
-                        let _ = stock_slider(ui, "Gain", &mut gain, 0.0..=1.0, "");
-                        if gain != 1.0 {
-                            // Keep gain knob at unity; the slider is an amplitude check.
-                            let _ = &editor.directwave;
+                        let mut gain = editor.dw_gain;
+                        if stock_slider(ui, "Gain", &mut gain, 0.0..=1.0, "") {
+                            editor.dw_gain = gain;
+                            let _ = editor.directwave.set_gain(gain);
                         }
                         for (index, zone) in editor.directwave.layers().iter().enumerate() {
                             ui.label(
@@ -2850,8 +2869,11 @@ impl EditorState {
                         if stock_slider(ui, "Sensitivity", &mut sensitivity, 0.0..=1.0, "") {
                             let _ = editor.slicex.set_sensitivity(sensitivity);
                         }
-                        let mut stretch = 1.0_f32;
-                        let _ = stock_slider(ui, "Time stretch", &mut stretch, 0.25..=4.0, "x");
+                        let mut stretch = editor.slice_stretch;
+                        if stock_slider(ui, "Time stretch", &mut stretch, 0.25..=4.0, "x") {
+                            editor.slice_stretch = stretch;
+                            let _ = editor.slicex.set_time_stretch(stretch);
+                        }
                         ui.label(
                             egui::RichText::new(format!(
                                 "Root key {}   slice keys follow the first slice key",
@@ -3134,8 +3156,71 @@ impl EditorState {
                     );
                 }
             });
-        if !open {
-            self.stock_editor = None;
+        if open {
+            self.sync_stock_editor(&editor);
+            self.stock_editor = Some(editor);
+        }
+    }
+
+    /// Push the edited stock effect parameters into the live insert slot.
+    fn sync_stock_editor(&self, editor: &StockEditor) {
+        let Some(audio) = self.audio.as_ref() else {
+            return;
+        };
+        if usize::from(editor.slot) >= 10 {
+            return;
+        }
+        let track = editor.track;
+        let slot = usize::from(editor.slot);
+        match editor.key.as_str() {
+            "parametric_eq2" => {
+                let _ = audio.with_insert_effect_mut::<rustdaw_stock::ParametricEq2>(
+                    track,
+                    slot,
+                    |live| {
+                        for index in 0..rustdaw_stock::EQ2_BANDS {
+                            if let Some(band) = editor.eq.band(index) {
+                                let _ = live.set_band(index, band);
+                            }
+                        }
+                    },
+                );
+            }
+            "fruity_limiter" => {
+                let params = editor.limiter_params;
+                let _ = audio.with_insert_effect_mut::<rustdaw_stock::FruityLimiter>(
+                    track,
+                    slot,
+                    |live| {
+                        let _ = live.set_params(params);
+                    },
+                );
+            }
+            "gross_beat" => {
+                let params = editor.gb_params;
+                let _ =
+                    audio.with_insert_effect_mut::<rustdaw_stock::GrossBeat>(track, slot, |live| {
+                        let _ = live.set_params(params);
+                    });
+            }
+            "soundgoodizer" => {
+                let params = editor.sg_params;
+                let _ = audio.with_insert_effect_mut::<rustdaw_stock::Soundgoodizer>(
+                    track,
+                    slot,
+                    |live| {
+                        let _ = live.set_params(params);
+                    },
+                );
+            }
+            "maximus" => {
+                let params = editor.maximus_params;
+                let _ =
+                    audio.with_insert_effect_mut::<rustdaw_stock::Maximus>(track, slot, |live| {
+                        let _ = live.set_params(params);
+                    });
+            }
+            _ => {}
         }
     }
 
@@ -5781,6 +5866,16 @@ impl EditorState {
                         self.open_edison();
                         ui.close_menu();
                     }
+                    if ui.button("Patcher routing editor...").clicked() {
+                        let track = self.selected_track as u32;
+                        self.open_stock_editor("patcher", "Patcher", track, 255);
+                        ui.close_menu();
+                    }
+                    if ui.button("Dashboard MIDI mapping...").clicked() {
+                        let track = self.selected_track as u32;
+                        self.open_stock_editor("dashboard", "Dashboard", track, 255);
+                        ui.close_menu();
+                    }
                     if ui.button("Automation clip editor...").clicked() {
                         self.automation_editor_open = true;
                         ui.close_menu();
@@ -6355,9 +6450,51 @@ impl EditorState {
                 let start = 0;
                 match self.project.add_audio_clip(track, start, &path) {
                     Ok(id) => {
+                        // Replace the rendered sources with the frozen clip and
+                        // flatten the strip, since its sound is already baked in.
+                        while let Some(position) = self
+                            .project
+                            .arrangement()
+                            .clips()
+                            .iter()
+                            .position(|clip| clip.track == track)
+                        {
+                            self.project.arrangement_mut().remove_clip(position);
+                        }
+                        let old_clips: Vec<u64> = self
+                            .project
+                            .audio_clips()
+                            .iter()
+                            .filter(|clip| clip.track == track && clip.id != id)
+                            .map(|clip| clip.id)
+                            .collect();
+                        for clip_id in old_clips {
+                            self.project.remove_audio_clip(clip_id);
+                        }
+                        if let Some(entry) = self.project.track_mut(track as usize) {
+                            entry.gain_db = 0.0;
+                            entry.pan = 0;
+                        }
+                        let track_id = self.project.tracks()[track as usize].id;
+                        for channel in &mut self.project.mixer_mut().channels {
+                            if channel.track == track_id {
+                                channel.sends = [0.0; 5];
+                            }
+                        }
+                        let plugin_ids: Vec<u64> = self
+                            .project
+                            .plugins()
+                            .iter()
+                            .filter(|plugin| plugin.track == Some(track))
+                            .map(|plugin| plugin.id)
+                            .collect();
+                        for plugin_id in plugin_ids {
+                            self.project.remove_plugin(plugin_id);
+                        }
+                        self.sync_frozen_track(track);
                         self.history.commit("Freeze track", before);
                         self.status = format!(
-                            "Froze track {} to {} (clip {id})",
+                            "Froze track {} to {} (clip {id}); Ctrl+Z restores the unfrozen track",
                             track + 1,
                             path.file_name()
                                 .and_then(|name| name.to_str())
@@ -6371,10 +6508,69 @@ impl EditorState {
         }
     }
 
+    /// Reload the live timeline after a freeze flattened one track.
+    fn sync_frozen_track(&mut self, track: u32) {
+        let bank = self.project.bank().clone();
+        let arrangement = self.project.arrangement().clone();
+        let specs = self.project.audio_clip_specs();
+        let strip = self.project.tracks().get(track as usize).map(|entry| {
+            rustdaw_project::TrackStripSettings {
+                gain_db: entry.gain_db,
+                pan: entry.pan,
+                mute: entry.mute,
+                solo: entry.solo,
+            }
+        });
+        let track_id = self
+            .project
+            .tracks()
+            .get(track as usize)
+            .map(|entry| entry.id);
+        let sends: [f32; 5] = self
+            .project
+            .mixer_mut()
+            .channels
+            .iter()
+            .find(|channel| Some(channel.track) == track_id)
+            .map(|channel| channel.sends)
+            .unwrap_or([0.0; 5]);
+        if let Some(window) = self.project_windows.active_mut() {
+            window.set_project(self.project.clone());
+            let session = window.session_mut();
+            let _ = session.reload_timeline(&bank, &arrangement);
+            let _ = session.replace_audio_clips(specs.clone());
+            while session.remove_insert(track, 0) {}
+            if let Some(strip) = strip {
+                let _ = session.set_track_strip(track, strip);
+            }
+            for (slot, level) in sends.iter().enumerate() {
+                let _ = session.set_send_level(track, slot, *level);
+            }
+        }
+        if let Some(audio) = &self.audio {
+            let _ = audio.reload_timeline(&bank, &arrangement);
+            let _ = audio.replace_audio_clips(specs);
+            audio.clear_inserts(track);
+            if let Some(strip) = strip {
+                let _ = audio.set_track_strip(track, strip);
+            }
+            for (slot, level) in sends.iter().enumerate() {
+                let _ = audio.set_send_level(track, slot, *level);
+            }
+        }
+    }
+
     fn render_frozen_track(&self, track: u32) -> Result<std::path::PathBuf, String> {
         let mut project = self.project.clone();
         for (index, entry) in project.tracks_mut().iter_mut().enumerate() {
             entry.mute = index as u32 != track;
+        }
+        // Freeze bakes the track strip and inserts, not the master bus, so
+        // playback of the frozen clip goes through the master exactly once.
+        {
+            let master = &mut project.mixer_mut().master;
+            master.gain_db = 0.0;
+            master.limiter_enabled = false;
         }
         let options = rustdaw_project::ExportOptions {
             sample_rate: self.project.sample_rate(),
