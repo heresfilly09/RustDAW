@@ -140,6 +140,43 @@ impl ChannelRack {
         Some(self.channels.remove(index))
     }
 
+    /// Insert one channel row at an index. An index past the end appends.
+    pub fn insert_channel(
+        &mut self,
+        index: usize,
+        channel: RackChannel,
+    ) -> Result<usize, SequencerError> {
+        if channel.steps.len() != self.steps {
+            return Err(SequencerError::InvalidStep(channel.steps.len()));
+        }
+        let index = index.min(self.channels.len());
+        self.channels.insert(index, channel);
+        Ok(index)
+    }
+
+    /// Clone one channel row and place the copy right after it.
+    pub fn clone_channel(&mut self, index: usize) -> Option<usize> {
+        let copy = self.channels.get(index)?.clone();
+        let position = index + 1;
+        self.channels.insert(position, copy);
+        Some(position)
+    }
+
+    /// Move one channel row to a new index. Returns true when the order
+    /// changed.
+    pub fn move_channel(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.channels.len() {
+            return false;
+        }
+        let to = to.min(self.channels.len() - 1);
+        if from == to {
+            return false;
+        }
+        let row = self.channels.remove(from);
+        self.channels.insert(to, row);
+        true
+    }
+
     /// Set one step. A missing channel or step is an error.
     pub fn set_step(
         &mut self,
@@ -411,6 +448,29 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_channel_can_be_inserted_cloned_and_moved() {
+        let mut rack = ChannelRack::new(16).unwrap();
+        rack.add_channel(0, "Kick", "drums", 36).unwrap();
+        rack.add_channel(1, "Snare", "drums", 38).unwrap();
+        rack.set_step(0, 0, true).unwrap();
+        rack.set_step(1, 4, true).unwrap();
+        let cloned = rack.clone_channel(0).expect("clone");
+        assert_eq!(cloned, 1);
+        assert_eq!(rack.len(), 3);
+        assert_eq!(rack.channel(1).unwrap().name, "Kick");
+        assert!(rack.step(1, 0) == Some(true), "the clone keeps the steps");
+        assert!(rack.move_channel(2, 0));
+        assert_eq!(rack.channel(0).unwrap().name, "Snare");
+        assert!(!rack.move_channel(0, 0));
+        let extra = RackChannel::new(2, "Hat", "drums", 42, 16).unwrap();
+        assert_eq!(rack.insert_channel(1, extra).unwrap(), 1);
+        assert_eq!(rack.channel(1).unwrap().name, "Hat");
+        assert_eq!(rack.clone_channel(99), None);
+        assert!(rack.remove_channel(1).is_some());
+        assert_eq!(rack.len(), 3);
     }
 
     #[test]

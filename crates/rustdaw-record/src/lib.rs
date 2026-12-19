@@ -19,10 +19,16 @@
 //!
 //! See `docs/re-notes/10-audio-recording.md`.
 
+pub mod input;
 pub mod looprec;
 pub mod monitor;
 pub mod punch;
 pub mod recorder;
+
+pub use input::{
+    has_default_input, input_device_names, CaptureBuffer, InputCapture, InputChunk, InputConfig,
+    InputError,
+};
 
 pub use looprec::{CompSegment, CompSet, LoopAction, LoopRange, LoopRecorder};
 pub use monitor::{MonitorBus, MonitorInput, MonitorMode};

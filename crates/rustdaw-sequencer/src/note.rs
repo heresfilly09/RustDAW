@@ -39,6 +39,8 @@ pub struct Note {
     pub slide: bool,
     /// True when the note uses portamento.
     pub porta: bool,
+    /// True when the note is muted and skipped during playback.
+    pub muted: bool,
 }
 
 impl Note {
@@ -65,6 +67,7 @@ impl Note {
             selected: false,
             slide: false,
             porta: false,
+            muted: false,
         })
     }
 

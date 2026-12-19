@@ -329,6 +329,35 @@ impl Arrangement {
         Ok(())
     }
 
+    /// Change one clip's length without moving its start. The new end must
+    /// not overlap the next clip on the same track.
+    pub fn resize_clip(&mut self, index: usize, length: Tick) -> Result<(), SequencerError> {
+        if length < 1 {
+            return Err(SequencerError::InvalidLength(length));
+        }
+        let Some(clip) = self.clips.get(index).copied() else {
+            return Err(SequencerError::InvalidTick(index as Tick));
+        };
+        let end = clip
+            .start
+            .checked_add(length)
+            .ok_or(SequencerError::InvalidTick(clip.start))?;
+        let overlaps = self.clips.iter().enumerate().any(|(other, known)| {
+            other != index
+                && known.track == clip.track
+                && known.start < end
+                && clip.start < known.end()
+        });
+        if overlaps {
+            return Err(SequencerError::Overlap {
+                track: clip.track,
+                tick: clip.start,
+            });
+        }
+        self.clips[index].length = length;
+        Ok(())
+    }
+
     /// Split a clip at a tick inside it. The right half is inserted after the
     /// left half and keeps the source offset that matches the split.
     pub fn split_clip(&mut self, index: usize, at: Tick) -> Result<usize, SequencerError> {
@@ -408,7 +437,7 @@ impl Arrangement {
                 .ok_or(SequencerError::UnknownPattern(clip.pattern))?;
             let clip_end = clip.end();
             for note in pattern.notes.iter() {
-                if note.start >= pattern.length {
+                if note.muted || note.start >= pattern.length {
                     continue;
                 }
                 let tick = clip.start - clip.offset + note.start;

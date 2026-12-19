@@ -204,6 +204,11 @@ impl NoteEditor {
         &self.notes
     }
 
+    /// Mutable access for flag edits that keep note order (mute, slide, porta).
+    pub fn notes_mut(&mut self) -> &mut NoteSet {
+        &mut self.notes
+    }
+
     /// The current snap grid.
     pub const fn grid(&self) -> Grid {
         self.grid

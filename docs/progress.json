@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-12-12",
+  "lastUpdated": "2026-12-18",
   "categories": [
     {
       "name": "Reverse Engineering",
@@ -597,6 +597,136 @@
           "name": "Dockable panels",
           "status": "done",
           "progress": "the left Browser, bottom Mixer and hidden-by-default right Inspector are resizable egui panels; the channel rack has FL minimize and close buttons and the Browser has six folder tabs and collapsible sections; Browser, inspector and status visibility and the side widths are saved in ui.json and restored, and the View menu toggles each panel"
+        },
+        {
+          "name": "FL Studio 2026 toolbar",
+          "status": "done",
+          "progress": "two-row FL top bar with logo block, FILE/EDIT/ADD/PATTERNS/VIEW/OPTIONS/TOOLS/HELP menus, painted Play/Stop/Record transport, PAT/SONG toggle, large BPM readout with decimal, bars:beats:ticks and min:sec:ms clocks, snap selector, pattern selector with up/down arrows, CPU and memory meters, master volume knob and live scope"
+        },
+        {
+          "name": "Channel rack",
+          "status": "done",
+          "progress": "FL channel rack with header, pattern picker, swing and step-length knobs, WRITE switch, rows with LED, name, piano keyboard icon, volume and pan knobs and 16-step grid; right-click step edits velocity/release/fine pitch; right-click row menu inserts, clones, deletes, moves, assigns to a mixer track and opens the piano roll or instrument editor; velocity graph and + add channel button; sounds drop from the browser"
+        },
+        {
+          "name": "Mixer 125 inserts",
+          "status": "done",
+          "progress": "wide master strip with current indicator and 1/10 slot counter, insert strips numbered 1-125 scrollable in ten visible columns, each with pan knob, dB fader, green peak meter, stereo separation knob, M/S buttons and ten insert slots; click or right-click slots to load or remove plugins, double-click opens the plugin editor; send routing arrows, dock left/right/bottom/detach and track rename/color/group menu"
+        },
+        {
+          "name": "Piano roll tools and lanes",
+          "status": "done",
+          "progress": "C0-C10 vertical keyboard, colored velocity-scaled notes, Draw/Paint/Delete/Mute/Slide/Select/Chord tools, full FL snap list, ghost notes from other channels, scale highlighting, quantize and transpose, expandable velocity/CC/pan lanes, slide notes, right-click note properties and event editor"
+        },
+        {
+          "name": "Playlist clips and picker",
+          "status": "done",
+          "progress": "pattern, audio and automation clips with note and waveform previews; drag to move, resize pattern clips from the right edge, place from the left pattern picker; track headers with LED, lock, group collapse, color, rename, sizing, mute and context menu; markers and regions; snap and zoom controls; browser-to-playlist drop; double-click automation clip opens the curve editor"
+        },
+        {
+          "name": "Browser tabs and search",
+          "status": "done",
+          "progress": "ALL/PROJECT/PLUGINS/PRESETS/SOUNDS/STARRED tabs, search field, heuristic Genre/Instrument/One-Shot/Loop filters, folder scan, grouped sound rows with waveform preview and PLAY/STOP/STAR/TO PLAYLIST buttons, drag to playlist or channel rack, stock generator presets, plugin list with scan and PICKER"
+        },
+        {
+          "name": "FL dialogs and sample editor",
+          "status": "done",
+          "progress": "plugin picker, project settings (tempo, time signature, PPQ), audio settings (device, sample rate, buffer, input test), piano roll event editor, automation clip editor with hold/single/double curve types, and an Edison-style sample editor with waveform, selection, cut/copy/paste, trim, normalize, fades, reverse, time stretch, undo/redo and 24-bit WAV export"
+        },
+        {
+          "name": "FL workflows",
+          "status": "done",
+          "progress": "pattern and step workflows with pattern clone/delete, piano roll copy/cut/paste and Ctrl+D duplicate, mixer auto-routing and reassign, plugin scanning and vendor editors, automation clips from knob context menus including tempo automation, audio clip recording from the input device, WAV/24-bit WAV/MP3 with selectable bitrate/FLAC export, project save/load, FLP import, undo/redo, time-signature changes and track freeze"
+        },
+        {
+          "name": "Stock plugin editors",
+          "status": "done",
+          "progress": "visual editors for all stock clones: Parametric EQ 2 with seven draggable colored bands and live response curve, Fruity Limiter with gain-reduction envelope, Gross Beat time-map preview, Soundgoodizer modes and meters, Maximus three-band compressor, 3xOsc, Sytrus operator matrix, FLEX preset and macros, DirectWave layers, FPC pad grid, Slicex waveform and transient slicing, Patcher node graph routing, and Dashboard MIDI mapping table; opened by double-clicking a stock insert, the PICKER, or the rack channel menu"
+        },
+        {
+          "name": "Polish and multi-monitor",
+          "status": "done",
+          "progress": "mixer dock modes, resizable browser/inspector panels, window position and size saved in ui.json and restored on start so the editor reopens on any monitor, FL keyboard shortcut reference window, context menus on steps, knobs, inserts, clips and tracks, tooltips, status bar messages, CPU/MEM meters, autosave backups with interval setting, and the recent projects list"
+        },
+        {
+          "name": "Audio input recording device check",
+          "status": "in-progress",
+          "progress": "input test, 2-second arm-and-record into a playlist audio clip and mixer record-arm button are wired; verification on the physical input device is tracked in GitHub issue #5 (help wanted)"
+        }
+      ]
+    },
+    {
+      "name": "FL Studio 2026 Stock Clones",
+      "components": [
+        {
+          "name": "Edison",
+          "status": "done",
+          "progress": "audio editor buffer with waveform peaks, selection, cut/copy/paste, trim, normalize, fade in/out, reverse, WSOLA time stretch, undo/redo and WAV export; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Patcher",
+          "status": "done",
+          "progress": "signal graph with node kinds Input/Output/Gain/EQ/Reverb/Delay/Distortion/Limiter/Filter/Merge, cycle-free connections, routing matrix and UI canvas; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Dashboard",
+          "status": "done",
+          "progress": "MIDI control surface with CC/note mappings, ranges, four response curves, learn requests and UI mapping table; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Gross Beat",
+          "status": "done",
+          "progress": "time and volume manipulation with stutter, gate, reverse, tape-stop, scratch and sidechain patterns plus ring buffer; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Soundgoodizer",
+          "status": "done",
+          "progress": "four character modes A-D with compressor, limiter and gain-reduction metering; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Maximus",
+          "status": "done",
+          "progress": "three-band compressor/limiter with adjustable crossovers, master limiter, emphasis and per-band gain reduction; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Parametric EQ 2",
+          "status": "done",
+          "progress": "seven bands with bell/shelf/notch/high-pass/low-pass kinds, magnitude response and draggable visual editor; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Fruity Limiter",
+          "status": "done",
+          "progress": "soft-knee compressor and brickwall limiter modes with attack/release/ceiling and gain-reduction envelope; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Sytrus",
+          "status": "done",
+          "progress": "six-operator FM/RM synth with modulation matrix, multi-stage envelopes, filter and eight presets, reverse-engineered in docs/re-notes/21-fl-stock-plugins-re.md; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "3x Osc",
+          "status": "done",
+          "progress": "three oscillators with sine/triangle/saw/square/noise, phase, coarse, fine, pan, volume, envelope, filter and LFO; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "FLEX",
+          "status": "done",
+          "progress": "preset-based two-layer instrument with eight macros, unison, sample layer, delay and reverb; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "DirectWave",
+          "status": "done",
+          "progress": "sampler with sample pool, key/velocity layer zones, glide, loops and gain; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "FPC",
+          "status": "done",
+          "progress": "four banks of sixteen drum pads with layers, gain, pan, tune, decay, choke and mute groups; clean-room Rust clone in crates/rustdaw-stock with unit tests"
+        },
+        {
+          "name": "Slicex",
+          "status": "done",
+          "progress": "beat slicer with transient detection, beat slicing, per-slice playback and time stretch; clean-room Rust clone in crates/rustdaw-stock with unit tests"
         }
       ]
     }

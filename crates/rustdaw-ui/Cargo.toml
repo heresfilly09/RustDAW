@@ -9,7 +9,9 @@ rustdaw-engine = { path = "../rustdaw-engine" }
 rustdaw-playlist = { path = "../rustdaw-playlist" }
 rustdaw-plugins = { path = "../rustdaw-plugins" }
 rustdaw-project = { path = "../rustdaw-project" }
+rustdaw-record = { path = "../rustdaw-record" }
 rustdaw-sequencer = { path = "../rustdaw-sequencer" }
+rustdaw-stock = { path = "../rustdaw-stock" }
 egui = { workspace = true }
 eframe = { workspace = true }
 serde = { workspace = true }

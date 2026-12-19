@@ -19,6 +19,7 @@ pub mod audio_clip;
 pub mod browser;
 pub mod builtin;
 pub mod export;
+pub mod flac_encode;
 pub mod flp;
 pub mod history;
 pub mod loop_points;

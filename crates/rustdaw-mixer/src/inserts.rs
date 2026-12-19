@@ -23,8 +23,8 @@ use std::any::Any;
 use rustdaw_engine::graph::{BlockContext, Inputs, Processor};
 use rustdaw_engine::{AudioBlock, EngineError, Instrument};
 
-/// Insert slots that one chain holds.
-pub const MAX_INSERTS: usize = 8;
+/// Insert slots that one chain holds (FL Studio mixer inserts have 10 slots).
+pub const MAX_INSERTS: usize = 10;
 
 /// A processor from another crate that can be recovered by type, so the host
 /// can read parameters and state from a loaded VST3.
@@ -620,7 +620,7 @@ mod tests {
     #[test]
     fn all_eight_effects_run_in_slot_order() {
         let mut chain = all_eight();
-        assert_eq!(chain.len(), MAX_INSERTS);
+        assert_eq!(chain.len(), 8);
         let sum: u32 = chain.slots().iter().map(|slot| slot.latency()).sum();
         assert_eq!(chain.latency(), sum);
         assert!(chain.latency() >= 1_024);
@@ -642,6 +642,14 @@ mod tests {
                 "convolution-reverb"
             ]
         );
+        // FL mixer inserts hold 10 slots: fill the two spare slots, then refuse an 11th.
+        chain
+            .add(InsertEffect::eq(ParametricEq::new(RATE).unwrap()))
+            .unwrap();
+        chain
+            .add(InsertEffect::eq(ParametricEq::new(RATE).unwrap()))
+            .unwrap();
+        assert_eq!(chain.len(), MAX_INSERTS);
         assert_eq!(
             chain.add(InsertEffect::eq(ParametricEq::new(RATE).unwrap())),
             Err(InsertError::InsertLimit { limit: MAX_INSERTS })

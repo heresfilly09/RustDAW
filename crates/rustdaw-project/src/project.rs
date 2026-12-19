@@ -136,6 +136,9 @@ pub struct NoteData {
     /// Portamento flag.
     #[serde(default)]
     pub porta: bool,
+    /// Muted flag.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 impl From<&Note> for NoteData {
@@ -151,6 +154,7 @@ impl From<&Note> for NoteData {
             color: note.color,
             slide: note.slide,
             porta: note.porta,
+            muted: note.muted,
         }
     }
 }
@@ -175,6 +179,7 @@ impl NoteData {
         note.color = self.color;
         note.slide = self.slide;
         note.porta = self.porta;
+        note.muted = self.muted;
         Ok(note)
     }
 }
@@ -732,6 +737,13 @@ impl Project {
     pub fn move_clip(&mut self, index: usize, track: u32, start: Tick) -> Result<(), ProjectError> {
         self.arrangement
             .move_clip(index, track, start)
+            .map_err(|error| invalid(error.to_string()))
+    }
+
+    /// Change one pattern clip's length in ticks.
+    pub fn resize_clip(&mut self, index: usize, length: Tick) -> Result<(), ProjectError> {
+        self.arrangement
+            .resize_clip(index, length)
             .map_err(|error| invalid(error.to_string()))
     }
 

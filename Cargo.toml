@@ -9,6 +9,7 @@ members = [
     "crates/rustdaw-record",
     "crates/rustdaw-instruments",
     "crates/rustdaw-effects",
+    "crates/rustdaw-stock",
     "crates/rustdaw-dsp",
     "crates/rustdaw-ui",
     "crates/rustdaw-project",

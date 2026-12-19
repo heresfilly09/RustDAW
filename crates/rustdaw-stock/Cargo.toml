@@ -1,0 +1,10 @@
+[package]
+name = "rustdaw-stock"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustdaw-engine = { path = "../rustdaw-engine" }
+rustdaw-effects = { path = "../rustdaw-effects" }
+rustdaw-instruments = { path = "../rustdaw-instruments" }
+serde = { workspace = true }

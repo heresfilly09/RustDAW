@@ -106,6 +106,12 @@ impl LiveAudio {
         f32::from_bits(self.device_peak.load(Ordering::Relaxed))
     }
 
+    /// Mono scope of the last rendered block.
+    pub fn scope(&self) -> Vec<f32> {
+        self.read(|session| session.scope_samples().to_vec())
+            .unwrap_or_default()
+    }
+
     /// Change one track strip while the engine runs.
     pub fn set_track_strip(&self, track: u32, settings: TrackStripSettings) -> Result<(), String> {
         self.update(|session| session.set_track_strip(track, settings))

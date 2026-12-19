@@ -22,6 +22,16 @@ pub struct UiSettings {
     pub show_inspector: bool,
     /// Show the bottom status bar.
     pub show_status: bool,
+    /// Recently opened project paths, newest first.
+    pub recent_projects: Vec<String>,
+    /// Autosave a backup copy while editing.
+    pub autosave_enabled: bool,
+    /// Minutes between autosave backups.
+    pub autosave_minutes: f32,
+    /// Last outer window position in desktop points, across all monitors.
+    pub window_pos: Option<[f32; 2]>,
+    /// Last window size in points.
+    pub window_size: Option<[f32; 2]>,
 }
 
 impl Default for UiSettings {
@@ -32,6 +42,11 @@ impl Default for UiSettings {
             show_browser: true,
             show_inspector: false,
             show_status: true,
+            recent_projects: Vec::new(),
+            autosave_enabled: true,
+            autosave_minutes: 5.0,
+            window_pos: None,
+            window_size: None,
         }
     }
 }
@@ -102,6 +117,11 @@ mod tests {
             show_browser: false,
             show_inspector: true,
             show_status: false,
+            recent_projects: vec!["song.json".to_string()],
+            autosave_enabled: false,
+            autosave_minutes: 10.0,
+            window_pos: Some([120.0, 80.0]),
+            window_size: Some([1600.0, 900.0]),
         };
         settings.save_to(&path).unwrap();
         assert_eq!(UiSettings::load_from(&path), settings);

@@ -275,6 +275,7 @@ pub struct PlaybackSession {
     aux_buses: Vec<AuxBus>,
     aux_meters: Vec<(f32, f32)>,
     master_limiter: Limiter,
+    scope: [f32; 256],
     limiter_enabled: bool,
     limiter_ceiling_db: f32,
     limiter_block: AudioBlock,
@@ -436,6 +437,7 @@ impl PlaybackSession {
             aux_buses,
             aux_meters: vec![(0.0, 0.0); 5],
             master_limiter,
+            scope: [0.0; 256],
             limiter_enabled: false,
             limiter_ceiling_db: -0.2,
             limiter_block,
@@ -639,6 +641,9 @@ impl PlaybackSession {
                 for pass in 0..4 {
                     let offset = pattern.length.saturating_mul(pass);
                     for note in pattern.notes.iter() {
+                        if note.muted {
+                            continue;
+                        }
                         notes.push(SessionNote {
                             tick: note.start.saturating_add(offset),
                             length: note.length,
@@ -924,6 +929,12 @@ impl PlaybackSession {
     /// Peak and RMS of the last rendered master block.
     pub const fn master_meter(&self) -> (f32, f32) {
         self.master_meter
+    }
+
+    /// Mono mix of the last rendered master block, up to 256 samples, for
+    /// the toolbar oscilloscope.
+    pub fn scope_samples(&self) -> &[f32] {
+        &self.scope
     }
 
     /// Set the output gain in dB, -96..=12.
@@ -1353,6 +1364,15 @@ impl PlaybackSession {
         }
         self.apply_swap_fade(output);
         self.master_meter = block_meter(output);
+        self.scope.fill(0.0);
+        let channels = output.channels().max(1);
+        for (index, slot) in self.scope.iter_mut().enumerate().take(output.frames()) {
+            let mut sum = 0.0_f32;
+            for channel in 0..channels {
+                sum += output.channel(channel)[index];
+            }
+            *slot = sum / channels as f32;
+        }
         if block.loop_wrap.is_some() {
             self.pass = self.pass.saturating_add(1);
             self.schedule_pass(self.pass + 1)?;
@@ -2011,8 +2031,48 @@ fn load_session_effect(
         "clap" => ClapProcessor::load(path, sample_rate, frames, channels)
             .ok()
             .map(InsertEffect::external),
+        "stock" => stock_effect(&plugin.path, sample_rate).map(InsertEffect::external),
         _ => None,
     }
+}
+
+/// Object-safe wrapper so a boxed stock processor can sit in an insert slot.
+struct StockProcessor(Box<dyn Processor>);
+
+impl Processor for StockProcessor {
+    fn process(
+        &mut self,
+        context: &BlockContext,
+        inputs: Inputs<'_>,
+        output: &mut AudioBlock,
+    ) -> Result<(), rustdaw_engine::EngineError> {
+        self.0.process(context, inputs, output)
+    }
+
+    fn latency(&self) -> u32 {
+        self.0.latency()
+    }
+
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+}
+
+/// Build one stock effect clone by its key. Unknown keys return `None`.
+fn stock_effect(name: &str, sample_rate: u32) -> Option<StockProcessor> {
+    let processor: Box<dyn Processor> = match name.to_ascii_lowercase().as_str() {
+        "gross_beat" | "gross beat" => Box::new(rustdaw_stock::GrossBeat::new(sample_rate).ok()?),
+        "soundgoodizer" => Box::new(rustdaw_stock::Soundgoodizer::new(sample_rate).ok()?),
+        "maximus" => Box::new(rustdaw_stock::Maximus::new(sample_rate).ok()?),
+        "parametric_eq2" | "parametric eq 2" => {
+            Box::new(rustdaw_stock::ParametricEq2::new(sample_rate).ok()?)
+        }
+        "fruity_limiter" | "fruity limiter" => {
+            Box::new(rustdaw_stock::FruityLimiter::new(sample_rate).ok()?)
+        }
+        _ => return None,
+    };
+    Some(StockProcessor(processor))
 }
 
 fn live_note_on(event: &LiveMidiEvent, id: u64, track: u32) -> NoteEvent {

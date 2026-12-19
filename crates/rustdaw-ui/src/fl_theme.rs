@@ -1,58 +1,78 @@
-//! FL Studio-style palette and painted controls.
+//! FL Studio 2026 palette and painted controls.
 //!
-//! The editor does not use the default egui sliders in the main workspace.
-//! Knobs, faders, meters, step buttons and transport buttons are drawn with
-//! `egui::Painter` so they keep the flat, compact FL look.
+//! The colours are sampled from the installed FL Studio 2026 default theme
+//! (slate panels, `#192227` browser, `#34444E` playlist lanes, orange
+//! `#FFA557`/`#B34300` accents, `#8DBC4A` LEDs). See
+//! `docs/re-notes/22-fl-ui-2026.md` for the measurements.
+//!
+//! The editor does not use default egui sliders in the main workspace. Knobs,
+//! faders, meters, step buttons, transport buttons and the scope are drawn
+//! with `egui::Painter`.
 
 use eframe::egui;
 use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect, Response, Sense, Stroke, Vec2};
 
-/// Window background.
-pub const BG: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
+/// Window background (gap between panels).
+pub const BG: Color32 = Color32::from_rgb(0x2b, 0x35, 0x3c);
 /// Standard panel face.
-pub const PANEL: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
+pub const PANEL: Color32 = Color32::from_rgb(0x3e, 0x46, 0x4b);
 /// Raised control face.
-pub const PANEL_LIGHT: Color32 = Color32::from_rgb(0x3d, 0x3d, 0x3d);
-/// Recessed strip.
-pub const DEEP: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
-/// Alternate row.
-pub const ROW: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
-/// Panel header.
-pub const HEADER: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
+pub const PANEL_LIGHT: Color32 = Color32::from_rgb(0x4a, 0x53, 0x58);
+/// Recessed strip, grid wells and value fields.
+pub const DEEP: Color32 = Color32::from_rgb(0x16, 0x1f, 0x24);
+/// Browser tree background.
+pub const BROWSER_BG: Color32 = Color32::from_rgb(0x19, 0x22, 0x27);
+/// Mixer body.
+#[allow(dead_code)]
+pub const MIXER_BG: Color32 = Color32::from_rgb(0x2f, 0x36, 0x3b);
+/// Playlist lane (even row).
+pub const ROW: Color32 = Color32::from_rgb(0x34, 0x44, 0x4e);
+/// Playlist lane (odd row).
+pub const LANE_B: Color32 = Color32::from_rgb(0x2e, 0x3e, 0x48);
+/// Panel header / title strip.
+pub const HEADER: Color32 = Color32::from_rgb(0x31, 0x3c, 0x45);
 /// Thin panel border.
-pub const BORDER: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
+pub const BORDER: Color32 = Color32::from_rgb(0x1b, 0x25, 0x2b);
 /// Grid line.
-pub const GRID: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
+pub const GRID: Color32 = Color32::from_rgb(0x3f, 0x50, 0x5b);
+/// Strong beat grid line.
+pub const GRID_STRONG: Color32 = Color32::from_rgb(0x4a, 0x5d, 0x69);
+/// Groove and separator colour.
+pub const GROOVE: Color32 = Color32::from_rgb(0x59, 0x62, 0x67);
 /// Main text.
-pub const TEXT: Color32 = Color32::from_rgb(0xcc, 0xcc, 0xcc);
+pub const TEXT: Color32 = Color32::from_rgb(0xbe, 0xcd, 0xd4);
 /// Strong text.
-pub const WHITE: Color32 = Color32::from_rgb(0xf2, 0xf2, 0xf2);
+pub const WHITE: Color32 = Color32::from_rgb(0xe6, 0xee, 0xf2);
 /// Secondary text.
-pub const MUTED: Color32 = Color32::from_rgb(0x8f, 0x8f, 0x8f);
-/// FL Studio orange.
-pub const ORANGE: Color32 = Color32::from_rgb(0xff, 0x66, 0x00);
+pub const MUTED: Color32 = Color32::from_rgb(0x81, 0x89, 0x8d);
+/// FL Studio 2026 orange accent.
+pub const ORANGE: Color32 = Color32::from_rgb(0xe0, 0x86, 0x2f);
 /// Bright orange for hover text and caps.
-pub const ORANGE_LIGHT: Color32 = Color32::from_rgb(0xff, 0x9a, 0x4d);
-/// Dark orange face.
-pub const ORANGE_DARK: Color32 = Color32::from_rgb(0x9a, 0x3d, 0x00);
+pub const ORANGE_LIGHT: Color32 = Color32::from_rgb(0xff, 0xa5, 0x57);
+/// Dark orange face (selected rows and active buttons).
+pub const ORANGE_DARK: Color32 = Color32::from_rgb(0xb3, 0x43, 0x00);
 /// Peak meter green.
-pub const GREEN: Color32 = Color32::from_rgb(0x4c, 0xd1, 0x37);
+pub const GREEN: Color32 = Color32::from_rgb(0x95, 0xd9, 0x37);
+/// LED green.
+pub const LED_GREEN: Color32 = Color32::from_rgb(0x8d, 0xbc, 0x4a);
 /// Peak meter yellow.
 pub const YELLOW: Color32 = Color32::from_rgb(0xe8, 0xd2, 0x1c);
 /// Peak meter red.
-pub const RED: Color32 = Color32::from_rgb(0xe8, 0x3b, 0x2f);
+pub const RED: Color32 = Color32::from_rgb(0xf0, 0x55, 0x4d);
 /// Selection blue.
-pub const BLUE: Color32 = Color32::from_rgb(0x4c, 0x91, 0xd1);
+pub const BLUE: Color32 = Color32::from_rgb(0x5a, 0x9b, 0xd8);
+/// Unlit step cell.
+pub const STEP_OFF: Color32 = Color32::from_rgb(0x39, 0x42, 0x46);
 /// Clip fill colors, cycled by pattern id.
 pub const CLIP_COLORS: [Color32; 8] = [
-    Color32::from_rgb(0x8a, 0x4e, 0x1f),
-    Color32::from_rgb(0x24, 0x6b, 0x7a),
-    Color32::from_rgb(0x4d, 0x6b, 0x24),
-    Color32::from_rgb(0x6e, 0x35, 0x6e),
-    Color32::from_rgb(0x7a, 0x3d, 0x3d),
-    Color32::from_rgb(0x3a, 0x55, 0x7a),
-    Color32::from_rgb(0x6b, 0x5a, 0x22),
-    Color32::from_rgb(0x3d, 0x6b, 0x4e),
+    Color32::from_rgb(0x6e, 0x9b, 0x3a),
+    Color32::from_rgb(0xc9, 0x7a, 0x2e),
+    Color32::from_rgb(0x4a, 0x86, 0xc5),
+    Color32::from_rgb(0x9b, 0x59, 0xb6),
+    Color32::from_rgb(0xc0, 0x50, 0x4d),
+    Color32::from_rgb(0x3d, 0x99, 0x70),
+    Color32::from_rgb(0xb7, 0x95, 0x0b),
+    Color32::from_rgb(0x7f, 0x6f, 0xa8),
 ];
 
 /// Apply the FL palette, small type and square control style.
@@ -107,8 +127,8 @@ pub fn apply(ctx: &egui::Context) {
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     visuals.widgets.inactive.rounding = egui::Rounding::same(2.0);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(0x4a, 0x4a, 0x4a);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x4a, 0x4a, 0x4a);
+    visuals.widgets.hovered.bg_fill = GROOVE;
+    visuals.widgets.hovered.weak_bg_fill = GROOVE;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ORANGE_DARK);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, WHITE);
     visuals.widgets.hovered.rounding = egui::Rounding::same(2.0);
@@ -149,35 +169,66 @@ pub fn section(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(9.0).color(MUTED).strong());
 }
 
+/// Top-bar menu title (FILE, EDIT, ADD, ...). Orange caps, like FL 2026.
+#[allow(dead_code)]
+pub fn menu_title(ui: &mut egui::Ui, text: &str, open: bool) -> Response {
+    let width = (text.len() as f32 * 6.9 + 12.0).max(34.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    let painter = ui.painter();
+    let fill = if open {
+        ORANGE_DARK
+    } else if response.hovered() {
+        PANEL_LIGHT
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        painter.rect_filled(rect, 1.0, fill);
+    }
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(9.5),
+        if open || response.hovered() {
+            ORANGE_LIGHT
+        } else {
+            ORANGE
+        },
+    );
+    response
+}
+
 /// LED dot used by channel rows and status displays.
 pub fn led(painter: &egui::Painter, center: Pos2, color: Color32, on: bool) {
     let color = if on {
         color
     } else {
-        Color32::from_rgb(0x2b, 0x2b, 0x2b)
+        Color32::from_rgb(0x28, 0x31, 0x36)
     };
-    painter.circle_filled(center, 4.5, Color32::from_rgb(0x16, 0x16, 0x16));
+    painter.circle_filled(center, 4.5, DEEP);
     painter.circle_filled(center, 3.2, color);
     if on {
         painter.circle_filled(center - Vec2::new(1.0, 1.0), 1.1, WHITE);
     }
 }
 
-/// One 28x24 transport button with a painted icon.
+/// One FL transport button with a painted icon. Play lights orange, record
+/// lights red.
 pub fn transport_button(ui: &mut egui::Ui, icon: TransportIcon, active: bool) -> Response {
-    let size = Vec2::new(26.0, 26.0);
+    let size = Vec2::new(28.0, 22.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter();
     let fill = if active {
         ORANGE_DARK
     } else if response.hovered() {
-        Color32::from_rgb(0x4a, 0x4a, 0x4a)
+        GROOVE
     } else {
         PANEL_LIGHT
     };
     painter.rect_filled(rect, 2.0, fill);
     painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, BORDER));
-    let color = if active { WHITE } else { TEXT };
+    let color = if active { ORANGE_LIGHT } else { TEXT };
     let center = rect.center();
     match icon {
         TransportIcon::Play => {
@@ -219,9 +270,9 @@ pub fn mini_button(ui: &mut egui::Ui, glyph: &str, danger: bool) -> Response {
     let painter = ui.painter();
     let fill = if response.hovered() {
         if danger {
-            Color32::from_rgb(0x6a, 0x2a, 0x24)
+            Color32::from_rgb(0x6a, 0x38, 0x2a)
         } else {
-            Color32::from_rgb(0x4a, 0x4a, 0x4a)
+            GROOVE
         }
     } else {
         PANEL_LIGHT
@@ -238,15 +289,51 @@ pub fn mini_button(ui: &mut egui::Ui, glyph: &str, danger: bool) -> Response {
     response
 }
 
+/// Tiny painted up or down arrow, used by the pattern selector.
+pub fn arrow_button(ui: &mut egui::Ui, up: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(14.0, 11.0), Sense::click());
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        1.0,
+        if response.hovered() {
+            GROOVE
+        } else {
+            PANEL_LIGHT
+        },
+    );
+    painter.rect_stroke(rect, 1.0, Stroke::new(1.0_f32, BORDER));
+    let center = rect.center();
+    let points = if up {
+        vec![
+            center + Vec2::new(-4.0, 2.0),
+            center + Vec2::new(4.0, 2.0),
+            center + Vec2::new(0.0, -3.0),
+        ]
+    } else {
+        vec![
+            center + Vec2::new(-4.0, -2.0),
+            center + Vec2::new(4.0, -2.0),
+            center + Vec2::new(0.0, 3.0),
+        ]
+    };
+    painter.add(egui::Shape::convex_polygon(
+        points,
+        ORANGE_LIGHT,
+        Stroke::NONE,
+    ));
+    response
+}
+
 /// FL orange tab or mode chip.
 pub fn chip(ui: &mut egui::Ui, text: &str, active: bool) -> Response {
     let width = (text.len() as f32 * 6.4 + 14.0).max(34.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 19.0), Sense::click());
     let painter = ui.painter();
     let fill = if active {
         ORANGE
     } else if response.hovered() {
-        Color32::from_rgb(0x46, 0x46, 0x46)
+        GROOVE
     } else {
         PANEL_LIGHT
     };
@@ -256,18 +343,25 @@ pub fn chip(ui: &mut egui::Ui, text: &str, active: bool) -> Response {
         rect.center(),
         Align2::CENTER_CENTER,
         text,
-        FontId::proportional(9.5),
+        FontId::proportional(9.0),
         if active { Color32::BLACK } else { TEXT },
     );
     response
 }
 
 /// Flat highlighted view tab with an orange underline.
+#[allow(dead_code)]
 pub fn view_tab(ui: &mut egui::Ui, text: &str, active: bool) -> Response {
     let width = (text.len() as f32 * 6.2 + 18.0).max(52.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
     let painter = ui.painter();
-    let fill = if active { PANEL_LIGHT } else { HEADER };
+    let fill = if active {
+        PANEL_LIGHT
+    } else if response.hovered() {
+        PANEL
+    } else {
+        HEADER
+    };
     painter.rect_filled(rect, 0.0, fill);
     painter.line_segment(
         [rect.left_top(), rect.left_bottom()],
@@ -280,14 +374,14 @@ pub fn view_tab(ui: &mut egui::Ui, text: &str, active: bool) -> Response {
                 rect.right_bottom(),
             ),
             0.0,
-            ORANGE,
+            ORANGE_LIGHT,
         );
     }
     painter.text(
         rect.center() - Vec2::new(0.0, 1.0),
         Align2::CENTER_CENTER,
         text,
-        FontId::proportional(9.5),
+        FontId::proportional(9.0),
         if active { WHITE } else { MUTED },
     );
     response
@@ -296,6 +390,7 @@ pub fn view_tab(ui: &mut egui::Ui, text: &str, active: bool) -> Response {
 /// Circular FL-style knob with a notch and a 270 degree value ring.
 ///
 /// Drag up or down to change the value. Double-click restores `default`.
+/// Right-click opens the caller's context menu (for "Create automation clip").
 pub fn knob(
     ui: &mut egui::Ui,
     value: &mut f32,
@@ -320,9 +415,14 @@ pub fn knob(
     let radius = size * 0.42;
     let center = Pos2::new(rect.center().x, rect.top() + radius + 1.0);
     let painter = ui.painter();
-    painter.circle_filled(center, radius + 3.0, Color32::from_rgb(0x18, 0x18, 0x18));
+    painter.circle_filled(center, radius + 3.0, DEEP);
     painter.circle_filled(center, radius, PANEL_LIGHT);
     painter.circle_stroke(center, radius, Stroke::new(1.0_f32, BORDER));
+    painter.circle_stroke(
+        center - Vec2::new(0.5, 0.5),
+        radius - 1.0,
+        Stroke::new(1.0_f32, GROOVE.gamma_multiply(0.6)),
+    );
     let fraction = ((*value - min) / (max - min).max(f32::EPSILON)).clamp(0.0, 1.0);
     let start = 135.0_f32;
     let sweep = 270.0_f32;
@@ -384,7 +484,7 @@ pub fn fader(ui: &mut egui::Ui, value_db: &mut f32, height: f32) -> Response {
             Pos2::new(groove_x + 3.0, bottom),
         ),
         2.0,
-        Color32::from_rgb(0x14, 0x14, 0x14),
+        DEEP,
     );
     painter.line_segment(
         [Pos2::new(groove_x, top), Pos2::new(groove_x, bottom)],
@@ -412,23 +512,23 @@ pub fn fader(ui: &mut egui::Ui, value_db: &mut f32, height: f32) -> Response {
     let t = ((max - *value_db) / (max - min)).clamp(0.0, 1.0);
     let y = top + t * (bottom - top);
     let cap = Rect::from_center_size(Pos2::new(groove_x, y), Vec2::new(17.0, 10.0));
-    painter.rect_filled(cap, 2.0, Color32::from_rgb(0x9a, 0x9a, 0x9a));
+    painter.rect_filled(cap, 2.0, Color32::from_rgb(0xa7, 0xb3, 0xb9));
     painter.rect_stroke(cap, 2.0, Stroke::new(1.0_f32, BORDER));
     painter.line_segment(
         [
             Pos2::new(cap.left() + 2.0, cap.center().y),
             Pos2::new(cap.right() - 2.0, cap.center().y),
         ],
-        Stroke::new(1.0_f32, ORANGE),
+        Stroke::new(1.0_f32, ORANGE_DARK),
     );
-    response.on_hover_text(format!("Fader: {:.1} dB", *value_db))
+    response.on_hover_text(format!("Fader: {:.1} dB (double-click 0 dB)", *value_db))
 }
 
 /// Vertical green-to-red peak meter.
 pub fn meter(ui: &mut egui::Ui, peak: f32, rms: f32, height: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(9.0, height), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, 1.0, Color32::from_rgb(0x15, 0x15, 0x15));
+    painter.rect_filled(rect, 1.0, DEEP);
     let segments = 26;
     let gap = 1.0;
     let segment_height = (rect.height() - gap * (segments - 1) as f32) / segments as f32;
@@ -452,7 +552,7 @@ pub fn meter(ui: &mut egui::Ui, peak: f32, rms: f32, height: f32) -> Response {
             if lit {
                 color
             } else {
-                Color32::from_rgb(0x22, 0x2c, 0x22)
+                Color32::from_rgb(0x22, 0x30, 0x28)
             },
         );
     }
@@ -481,7 +581,7 @@ pub fn meter(ui: &mut egui::Ui, peak: f32, rms: f32, height: f32) -> Response {
 
 /// Horizontal level bar for CPU and memory readouts.
 pub fn bar_meter(ui: &mut egui::Ui, label: &str, value: f32, width: f32, color: Color32) {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 12.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 14.0), Sense::hover());
     let painter = ui.painter();
     painter.text(
         Pos2::new(rect.left(), rect.top()),
@@ -491,10 +591,10 @@ pub fn bar_meter(ui: &mut egui::Ui, label: &str, value: f32, width: f32, color: 
         MUTED,
     );
     let bar = Rect::from_min_max(
-        Pos2::new(rect.left() + 25.0, rect.top() + 3.0),
-        Pos2::new(rect.right(), rect.bottom() - 1.0),
+        Pos2::new(rect.left() + 25.0, rect.top() + 2.0),
+        Pos2::new(rect.right(), rect.bottom() - 2.0),
     );
-    painter.rect_filled(bar, 1.0, Color32::from_rgb(0x16, 0x16, 0x16));
+    painter.rect_filled(bar, 1.0, DEEP);
     let filled = Rect::from_min_max(
         bar.left_top(),
         Pos2::new(
@@ -503,14 +603,76 @@ pub fn bar_meter(ui: &mut egui::Ui, label: &str, value: f32, width: f32, color: 
         ),
     );
     painter.rect_filled(filled, 1.0, color);
-    painter.text(
-        Pos2::new(rect.left() + 25.0, rect.top() + 13.0),
-        Align2::LEFT_TOP,
-        format!("{:.0}%", value.clamp(0.0, 1.0) * 100.0),
-        FontId::proportional(7.0),
-        MUTED,
+}
+
+/// Oscilloscope display used by the toolbar and plugin windows.
+#[allow(dead_code)]
+pub fn scope(ui: &mut egui::Ui, samples: &[f32], width: f32, height: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, 2.0, DEEP);
+    painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, BORDER));
+    let middle = rect.center().y;
+    painter.line_segment(
+        [
+            Pos2::new(rect.left() + 1.0, middle),
+            Pos2::new(rect.right() - 1.0, middle),
+        ],
+        Stroke::new(1.0_f32, GRID),
     );
-    let _ = response;
+    if samples.len() >= 2 {
+        let scale = rect.height() * 0.45;
+        let step = (samples.len() as f32 / rect.width().max(1.0)).max(1.0);
+        let mut previous: Option<Pos2> = None;
+        let mut index = 0_usize;
+        while index < samples.len() {
+            let x = rect.left() + 1.0 + index as f32 / samples.len() as f32 * (rect.width() - 2.0);
+            let value = samples[index].clamp(-1.0, 1.0);
+            let point = Pos2::new(x, middle - value * scale);
+            if let Some(previous) = previous {
+                painter.line_segment([previous, point], Stroke::new(1.0_f32, GREEN));
+            }
+            previous = Some(point);
+            index += step as usize;
+        }
+    }
+    response
+}
+
+/// Envelope or response curve panel for the visual FL plugins.
+#[allow(dead_code)]
+pub fn curve_panel(ui: &mut egui::Ui, points: &[(f32, f32)], width: f32, height: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, 2.0, DEEP);
+    painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, BORDER));
+    for index in 1..4 {
+        let x = rect.left() + rect.width() * index as f32 / 4.0;
+        let y = rect.top() + rect.height() * index as f32 / 4.0;
+        painter.line_segment(
+            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+            Stroke::new(1.0_f32, GRID),
+        );
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            Stroke::new(1.0_f32, GRID),
+        );
+    }
+    if points.len() >= 2 {
+        let to_pos = |x: f32, y: f32| {
+            Pos2::new(
+                rect.left() + x.clamp(0.0, 1.0) * rect.width(),
+                rect.bottom() - y.clamp(0.0, 1.0) * rect.height(),
+            )
+        };
+        let mut previous = to_pos(points[0].0, points[0].1);
+        for &(x, y) in &points[1..] {
+            let point = to_pos(x, y);
+            painter.line_segment([previous, point], Stroke::new(1.5_f32, ORANGE_LIGHT));
+            previous = point;
+        }
+    }
+    response
 }
 
 /// Tiny horizontal send slider used inside a mixer strip menu.
@@ -534,7 +696,7 @@ pub fn mini_slider(ui: &mut egui::Ui, value: &mut f32, label: &str, width: f32) 
         FontId::proportional(8.0),
         MUTED,
     );
-    painter.rect_filled(track, 1.0, Color32::from_rgb(0x18, 0x18, 0x18));
+    painter.rect_filled(track, 1.0, DEEP);
     painter.rect_filled(
         Rect::from_min_max(
             track.left_top(),
@@ -556,9 +718,9 @@ pub fn round_toggle(ui: &mut egui::Ui, text: &str, active: bool, color: Color32)
     let fill = if active {
         color
     } else if response.hovered() {
-        Color32::from_rgb(0x50, 0x50, 0x50)
+        GROOVE
     } else {
-        Color32::from_rgb(0x2a, 0x2a, 0x2a)
+        PANEL_LIGHT
     };
     painter.circle_filled(rect.center(), 7.0, fill);
     painter.circle_stroke(rect.center(), 7.0, Stroke::new(1.0_f32, BORDER));
@@ -585,40 +747,40 @@ pub fn step_button(
     let fill = if on {
         color
     } else if response.hovered() {
-        Color32::from_rgb(0x48, 0x48, 0x48)
+        GROOVE
     } else {
-        Color32::from_rgb(0x25, 0x25, 0x25)
+        STEP_OFF
     };
-    painter.rect_filled(rect, 2.0, fill);
+    painter.rect_filled(rect, 3.0, fill);
+    if on {
+        painter.rect_filled(
+            Rect::from_min_max(
+                rect.left_top() + Vec2::new(2.0, 1.0),
+                Pos2::new(rect.right() - 2.0, rect.top() + 3.0),
+            ),
+            1.0,
+            Color32::from_white_alpha(48),
+        );
+    }
     let stroke = if current {
         Stroke::new(1.0_f32, WHITE)
     } else {
         Stroke::new(1.0_f32, BORDER)
     };
-    painter.rect_stroke(rect, 2.0, stroke);
-    if on {
-        painter.rect_filled(
-            Rect::from_min_max(
-                Pos2::new(rect.left() + 2.0, rect.top() + 2.0),
-                Pos2::new(rect.right() - 2.0, rect.top() + 4.0),
-            ),
-            0.0,
-            ORANGE_LIGHT,
-        );
-    }
+    painter.rect_stroke(rect, 3.0, stroke);
     response
 }
 
 /// Paint a tiny piano keyboard icon.
 pub fn piano_icon(painter: &egui::Painter, rect: Rect) {
-    painter.rect_filled(rect, 1.0, Color32::from_rgb(0x1d, 0x1d, 0x1d));
+    painter.rect_filled(rect, 1.0, Color32::from_rgb(0x1d, 0x25, 0x2a));
     painter.rect_stroke(rect, 1.0, Stroke::new(1.0_f32, BORDER));
     let whites = 7;
     for index in 1..whites {
         let x = rect.left() + rect.width() * index as f32 / whites as f32;
         painter.line_segment(
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-            Stroke::new(1.0_f32, Color32::from_rgb(0x66, 0x66, 0x66)),
+            Stroke::new(1.0_f32, GROOVE),
         );
     }
     for index in [0, 1, 3, 4, 5] {
@@ -629,12 +791,12 @@ pub fn piano_icon(painter: &egui::Painter, rect: Rect) {
                 Vec2::new(3.0, rect.height() * 0.55),
             ),
             0.0,
-            Color32::from_rgb(0x0c, 0x0c, 0x0c),
+            Color32::from_rgb(0x0c, 0x12, 0x15),
         );
     }
 }
 
-/// A thin separator line in the FL border color.
+/// A thin separator line in the FL border colour.
 pub fn separator(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().line_segment(
@@ -648,12 +810,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn palette_matches_fl_studio() {
-        assert_eq!(BG, Color32::from_rgb(42, 42, 42));
-        assert_eq!(PANEL, Color32::from_rgb(51, 51, 51));
-        assert_eq!(BORDER, Color32::from_rgb(26, 26, 26));
-        assert_eq!(ORANGE, Color32::from_rgb(255, 102, 0));
-        assert_eq!(TEXT, Color32::from_rgb(204, 204, 204));
+    fn palette_matches_fl_studio_2026() {
+        assert_eq!(BG, Color32::from_rgb(0x2b, 0x35, 0x3c));
+        assert_eq!(PANEL, Color32::from_rgb(0x3e, 0x46, 0x4b));
+        assert_eq!(ROW, Color32::from_rgb(0x34, 0x44, 0x4e));
+        assert_eq!(DEEP, Color32::from_rgb(0x16, 0x1f, 0x24));
+        assert_eq!(BORDER, Color32::from_rgb(0x1b, 0x25, 0x2b));
+        assert_eq!(ORANGE, Color32::from_rgb(0xe0, 0x86, 0x2f));
+        assert_eq!(ORANGE_LIGHT, Color32::from_rgb(0xff, 0xa5, 0x57));
+        assert_eq!(TEXT, Color32::from_rgb(0xbe, 0xcd, 0xd4));
     }
 
     #[test]
@@ -673,7 +838,11 @@ mod tests {
                 chip(ui, "PAT", true);
                 view_tab(ui, "PLAYLIST", true);
                 let _ = transport_button(ui, TransportIcon::Play, true);
+                let _ = menu_title(ui, "FILE", false);
+                let _ = arrow_button(ui, true);
                 bar_meter(ui, "CPU", 0.5, 60.0, GREEN);
+                scope(ui, &[0.0, 0.5, -0.5, 0.25, -0.25, 0.0], 80.0, 22.0);
+                curve_panel(ui, &[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)], 80.0, 40.0);
                 let icon = Rect::from_min_size(Pos2::new(4.0, 4.0), Vec2::splat(24.0));
                 led(ui.painter(), icon.center(), ORANGE, true);
                 piano_icon(ui.painter(), icon);
